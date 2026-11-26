@@ -23,6 +23,9 @@ public interface AgentSkillRepository extends JpaRepository<AgentSkill, UUID> {
 
     boolean existsBySkillId(UUID skillId);
 
+    /** The bindings of one skill on a page of agents — `needsReinstall` is read off them. */
+    List<AgentSkill> findBySkillIdAndAgentIdIn(UUID skillId, Collection<UUID> agentIds);
+
     @Query("""
             SELECT a.agentId, s.id, s.name
             FROM AgentSkill a

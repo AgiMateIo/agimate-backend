@@ -26,6 +26,8 @@ import ru.agimate.controlapi.controller.manage.dto.SkillOriginResponse;
 import ru.agimate.controlapi.controller.manage.dto.SkillResponse;
 import ru.agimate.controlapi.controller.manage.dto.UpdateSkillConnectorsRequest;
 import ru.agimate.controlapi.controller.manage.dto.UpdateSkillRequest;
+import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.AgentSkill;
 import ru.agimate.controlapi.database.entities.App;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ConnectionSkill;
@@ -123,11 +125,26 @@ public class SkillService {
     }
 
     public Page<AgentSummaryResponse> getSkillAgents(UUID id, UUID userId, String search, int page, int size) {
-        findAccessibleSkill(id, userId);
+        Skill skill = findAccessibleSkill(id, userId);
         String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
         PageRequest pageRequest = PageRequests.of(page, size, Sort.by("name").ascending());
-        return agentRepository.findBySkillId(id, userId, normalizedSearch, pageRequest)
-                .map(AgentSummaryResponse::from);
+        Page<Agent> agents = agentRepository.findBySkillId(id, userId, normalizedSearch, pageRequest);
+
+        // The update mark lives on the binding, not the agent: a second read of the same
+        // page of agents keeps the paged query (and its sort) untouched.
+        List<UUID> agentIds = agents.getContent().stream().map(Agent::getId).toList();
+        Map<UUID, AgentSkill> bindings = agentIds.isEmpty()
+                ? Map.of()
+                : agentSkillRepository.findBySkillIdAndAgentIdIn(id, agentIds).stream()
+                        .collect(Collectors.toMap(AgentSkill::getAgentId, binding -> binding, (a, b) -> a));
+
+        int version = skill.getVersion();
+        return agents.map(agent -> {
+            AgentSkill binding = bindings.get(agent.getId());
+            boolean needsReinstall = binding != null
+                    && (binding.getInstalledSkillVersion() == null || version > binding.getInstalledSkillVersion());
+            return AgentSummaryResponse.from(agent, needsReinstall);
+        });
     }
 
     @Transactional

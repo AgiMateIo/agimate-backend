@@ -23,10 +23,13 @@ import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.controller.manage.dto.CreateSkillRequest;
+import ru.agimate.controlapi.controller.manage.dto.AgentSummaryResponse;
 import ru.agimate.controlapi.controller.manage.dto.SkillDetailResponse;
 import ru.agimate.controlapi.controller.manage.dto.SkillResponse;
 import ru.agimate.controlapi.controller.manage.dto.UpdateSkillConnectorsRequest;
 import ru.agimate.controlapi.controller.manage.dto.UpdateSkillRequest;
+import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.AgentSkill;
 import ru.agimate.controlapi.database.entities.App;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ConnectionSkill;
@@ -59,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -599,6 +603,57 @@ class SkillServiceTest {
             assertEquals("AgiMate Desktop", detail.origin().title());
             assertEquals("1.4.2", detail.origin().version());
             assertEquals("MacBook", detail.origin().deviceName());
+        }
+    }
+
+    @Nested
+    @DisplayName("обновление навыка у агентов")
+    class Reinstall {
+
+        private Skill skillAtVersion(int version) {
+            return Skill.builder().id(SKILL_ID).userId(USER_ID).name("test-skill").title("Test")
+                    .version(version).connectors(ConnectorRequirement.ofCodes(List.of("board"))).build();
+        }
+
+        private Agent agent(String name) {
+            return Agent.builder().id(UUID.randomUUID()).userId(USER_ID).name(name).build();
+        }
+
+        private AgentSkill binding(UUID agentId, Integer installedVersion) {
+            return AgentSkill.builder().id(UUID.randomUUID()).userId(USER_ID).agentId(agentId)
+                    .skillId(SKILL_ID).installedSkillVersion(installedVersion).build();
+        }
+
+        @Test
+        @DisplayName("агент с устаревшей привязкой помечен needsReinstall, с текущей — нет")
+        void marksAgentsBehindTheSkillVersion() {
+            Agent behind = agent("Behind");
+            Agent current = agent("Current");
+            when(skillRepository.findByIdNotDeleted(SKILL_ID)).thenReturn(Optional.of(skillAtVersion(3)));
+            when(agentRepository.findBySkillId(eq(SKILL_ID), eq(USER_ID), isNull(), any()))
+                    .thenReturn(new PageImpl<>(List.of(behind, current)));
+            when(agentSkillRepository.findBySkillIdAndAgentIdIn(eq(SKILL_ID), any()))
+                    .thenReturn(List.of(binding(behind.getId(), 2), binding(current.getId(), 3)));
+
+            Page<AgentSummaryResponse> page = service.getSkillAgents(SKILL_ID, USER_ID, null, 0, 20);
+
+            assertTrue(page.getContent().get(0).needsReinstall());
+            assertFalse(page.getContent().get(1).needsReinstall());
+        }
+
+        @Test
+        @DisplayName("привязка без installedSkillVersion считается устаревшей")
+        void nullInstalledVersionCountsAsBehind() {
+            Agent agent = agent("Old binding");
+            when(skillRepository.findByIdNotDeleted(SKILL_ID)).thenReturn(Optional.of(skillAtVersion(1)));
+            when(agentRepository.findBySkillId(eq(SKILL_ID), eq(USER_ID), isNull(), any()))
+                    .thenReturn(new PageImpl<>(List.of(agent)));
+            when(agentSkillRepository.findBySkillIdAndAgentIdIn(eq(SKILL_ID), any()))
+                    .thenReturn(List.of(binding(agent.getId(), null)));
+
+            Page<AgentSummaryResponse> page = service.getSkillAgents(SKILL_ID, USER_ID, null, 0, 20);
+
+            assertTrue(page.getContent().getFirst().needsReinstall());
         }
     }
 }

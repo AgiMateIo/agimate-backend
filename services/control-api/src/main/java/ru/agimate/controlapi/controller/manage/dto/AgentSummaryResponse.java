@@ -20,15 +20,24 @@ public record AgentSummaryResponse(
         String instructions,
 
         @Schema(description = "Whether the agent is enabled")
-        boolean enabled
+        boolean enabled,
+
+        @Schema(description = "Whether the skill advanced since this agent installed it — only meaningful "
+                + "in a skill's own agent listing, false everywhere else")
+        boolean needsReinstall
 ) {
     public static AgentSummaryResponse from(Agent agent) {
+        return from(agent, false);
+    }
+
+    public static AgentSummaryResponse from(Agent agent, boolean needsReinstall) {
         return new AgentSummaryResponse(
                 agent.getId(),
                 agent.getName(),
                 agent.getDescription(),
                 agent.getInstructions(),
-                agent.isEnabled()
+                agent.isEnabled(),
+                needsReinstall
         );
     }
 }
