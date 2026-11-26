@@ -356,6 +356,28 @@ public class AgentSkillService {
     }
 
     /**
+     * Accept the current version of one skill on the agent — the same act {@link #markSkillsInstalled}
+     * performs for every binding, scoped to one. Other bindings keep their installed version, so a
+     * user accepts a change to the skill they are looking at and nothing else.
+     */
+    @Transactional
+    public void markSkillInstalled(UUID agentId, UUID skillId, UUID userId) {
+        verifyAgentOwnership(agentId, userId);
+
+        AgentSkill agentSkill = agentSkillRepository.findByAgentIdAndSkillId(agentId, skillId)
+                .orElseThrow(() -> new NotFoundStatusException("Skill is not bound to this agent"));
+        Skill skill = skillRepository.findByIdNotDeleted(skillId)
+                .orElseThrow(() -> new NotFoundStatusException("Skill not found"));
+
+        agentSkill.setInstalledSkillVersion(skill.getVersion());
+        agentSkillRepository.save(agentSkill);
+        applyPolicies(agentId, skill, agentSkillConnectionRepository.findByAgentSkillId(agentSkill.getId()));
+
+        log.info("Accepted skill {} at version {} on agent {} for user {}",
+                skillId, skill.getVersion(), agentId, userId);
+    }
+
+    /**
      * Replace the skill's instance references — «this skill now works with that telegram». Same rules
      * as on binding; the set is replaced whole, so a key left out goes back to having no answer.
      */

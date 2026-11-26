@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.controller.manage.dto.AgentSkillResponse;
 import ru.agimate.controlapi.controller.manage.dto.SkillConnectorStatus;
 import ru.agimate.controlapi.controller.manage.dto.SkillBindingPlanResponse;
@@ -166,6 +167,46 @@ class AgentSkillServiceTest {
         ArgumentCaptor<List<AgentSkillConnection>> captor = ArgumentCaptor.forClass(List.class);
         verify(agentSkillConnectionRepository).saveAll(captor.capture());
         return captor.getValue();
+    }
+
+    @Nested
+    @DisplayName("принятие текущей версии")
+    class InstallVersion {
+
+        private void boundSkill(int version) {
+            Skill skill = Skill.builder().id(SKILL_ID).userId(USER_ID).name("skill").version(version)
+                    .connectors(List.of()).build();
+            when(skillRepository.findByIdNotDeleted(SKILL_ID)).thenReturn(Optional.of(skill));
+        }
+
+        @Test
+        @DisplayName("обновление одного навыка не трогает соседние привязки")
+        void acceptsOneBindingOnly() {
+            boundSkill(4);
+            AgentSkill target = AgentSkill.builder().id(AGENT_SKILL_ID).agentId(AGENT_ID).userId(USER_ID)
+                    .skillId(SKILL_ID).installedSkillVersion(2).build();
+            AgentSkill neighbour = AgentSkill.builder().id(UUID.randomUUID()).agentId(AGENT_ID).userId(USER_ID)
+                    .skillId(UUID.randomUUID()).installedSkillVersion(2).build();
+            when(agentSkillRepository.findByAgentIdAndSkillId(AGENT_ID, SKILL_ID)).thenReturn(Optional.of(target));
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(target, neighbour));
+            when(agentSkillConnectionRepository.findByAgentSkillId(AGENT_SKILL_ID)).thenReturn(List.of());
+
+            service.markSkillInstalled(AGENT_ID, SKILL_ID, USER_ID);
+
+            assertEquals(Integer.valueOf(4), target.getInstalledSkillVersion());
+            assertEquals(Integer.valueOf(2), neighbour.getInstalledSkillVersion());
+            verify(agentSkillRepository).save(target);
+            verify(agentSkillRepository, never()).saveAll(anyList());
+        }
+
+        @Test
+        @DisplayName("навык не привязан к агенту → 404")
+        void rejectsUnboundSkill() {
+            when(agentSkillRepository.findByAgentIdAndSkillId(AGENT_ID, SKILL_ID)).thenReturn(Optional.empty());
+
+            assertThrows(NotFoundStatusException.class,
+                    () -> service.markSkillInstalled(AGENT_ID, SKILL_ID, USER_ID));
+        }
     }
 
     @Nested

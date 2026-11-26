@@ -113,4 +113,17 @@ public class ManageAgentSkillController {
         agentSkillService.markSkillsInstalled(agentId, userId);
         return SuccessResponse.empty();
     }
+
+    @Operation(summary = "Accept the current version of one skill on the agent (clears its needsReinstall, "
+            + "resets that skill's access rules to what its author declares); other bindings are untouched")
+    @PostMapping("/{skillId}/refresh")
+    public SuccessResponse<Void> refreshSkillVersion(
+            @AuthenticationPrincipal AgimateUserPrincipal principal,
+            @PathVariable UUID agentId,
+            @PathVariable UUID skillId
+    ) {
+        UUID userId = UUID.fromString(principal.id());
+        agentSkillService.markSkillInstalled(agentId, skillId, userId);
+        return SuccessResponse.empty();
+    }
 }
