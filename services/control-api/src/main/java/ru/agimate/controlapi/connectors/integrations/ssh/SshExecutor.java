@@ -18,6 +18,9 @@ import org.apache.sshd.common.kex.KeyExchangeFactory;
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.common.signature.BuiltinSignatures;
 import org.apache.sshd.common.signature.Signature;
+import org.apache.sshd.core.CoreModuleProperties;
+import org.apache.sshd.sftp.client.SftpClient;
+import org.apache.sshd.sftp.client.SftpClientFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -25,7 +28,9 @@ import ru.agimate.common.net.PublicTargets;
 import ru.agimate.common.net.TargetNotAllowedException;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -41,6 +46,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,6 +84,8 @@ public class SshExecutor {
     static final String AUTHENTICATION_FAILED = "SSH authentication failed";
     private static final String COMMAND_NOT_STARTED = "Unable to start the SSH command";
     private static final String UNKNOWN_OUTCOME = "The SSH command outcome is unknown after a connection failure";
+    static final String TIMED_OUT = "SSH file transfer timed out";
+    private static final String TRANSFER_FAILED = "SSH file transfer failed";
 
     /**
      * The wire names of the SHA-1 algorithms: {@code ssh-rsa}/{@code ssh-dss} and their certificate
@@ -89,8 +99,19 @@ public class SshExecutor {
     private static final List<KeyExchangeFactory> KEY_EXCHANGE_FACTORIES = modernKeyExchanges();
 
     private final Supplier<SshClient> clientFactory;
+    private final Supplier<SftpClientFactory> sftpFactory;
     private final PublicTargets targets;
     private final Semaphore nodePermits = new Semaphore(NODE_PERMITS);
+    /**
+     * The forced abort of a transfer at its deadline: a read that never returns cannot be stopped by a
+     * check between reads, so the channel and the stream are closed from here. One daemon thread.
+     */
+    private static final ScheduledExecutorService DEADLINES =
+            Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "ssh-transfer-deadline");
+                thread.setDaemon(true);
+                return thread;
+            });
     // Deliberately permanent: eviction could hand out a second semaphore while the old one still
     // holds permits, breaking the two-per-connection cap. Entries are bounded by the connection ids
     // actually used, a few dozen bytes each, so never evicting is cheap.
@@ -98,11 +119,17 @@ public class SshExecutor {
 
     @Autowired
     public SshExecutor(@Value("${app.net.allow-private-targets:false}") boolean allowPrivateTargets) {
-        this(SshClient::setUpDefaultClient, new PublicTargets(allowPrivateTargets));
+        this(SshClient::setUpDefaultClient, SftpClientFactory::instance, new PublicTargets(allowPrivateTargets));
     }
 
     SshExecutor(Supplier<SshClient> clientFactory, PublicTargets targets) {
+        this(clientFactory, SftpClientFactory::instance, targets);
+    }
+
+    SshExecutor(Supplier<SshClient> clientFactory, Supplier<SftpClientFactory> sftpFactory,
+                PublicTargets targets) {
         this.clientFactory = clientFactory;
+        this.sftpFactory = sftpFactory;
         this.targets = targets;
     }
 
@@ -144,6 +171,146 @@ public class SshExecutor {
             }
         } finally {
             nodePermits.release();
+        }
+    }
+
+    /** One remote file open for reading: the stream is read inside {@link FileAction} only. */
+    public record RemoteFile(long size, InputStream content) {
+    }
+
+    /** What the caller does with the open file. The executor owns the resources either way. */
+    @FunctionalInterface
+    public interface FileAction<T> {
+        T apply(RemoteFile file) throws IOException;
+    }
+
+    /**
+     * Opens one regular file for reading and hands it to {@code action}; the session, channel, stream
+     * and both permits stay inside the executor and are released in {@code finally}. The deadline is
+     * enforced here, not by the reader: a check between reads cannot stop a read that never returns, so
+     * at the deadline the channel and stream are closed from the schedule thread and the blocked read
+     * fails with a timeout.
+     */
+    public <T> T withFile(String connectionId, SshConnectionConfig config, String remotePath,
+                          Duration timeout, FileAction<T> action) {
+        if (connectionId == null || connectionId.isBlank()) {
+            throw new ConnectorException("SSH connection is not available");
+        }
+        requirePinnedHostKey(config);
+        acquireNodePermit();
+        try {
+            Semaphore permits = connectionPermits.computeIfAbsent(connectionId,
+                    id -> new Semaphore(CONNECTION_PERMITS));
+            if (!permits.tryAcquire()) {
+                throw new ConnectorException(BUSY_CONNECTION);
+            }
+            try {
+                return runWithFile(config, remotePath, timeout, action);
+            } finally {
+                permits.release();
+            }
+        } finally {
+            nodePermits.release();
+        }
+    }
+
+    private <T> T runWithFile(SshConnectionConfig config, String remotePath, Duration timeout,
+                              FileAction<T> action) {
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        OpenedSession opened = openSession(config);
+        SftpClient sftp = null;
+        InputStream content = null;
+        ScheduledFuture<?> abort = null;
+        try {
+            sftp = sftpFactory.get().createSftpClient(opened.session());
+            // A peer that stops sending must not park the read for longer than the transfer budget.
+            CoreModuleProperties.NIO2_READ_TIMEOUT.set(opened.session(), timeout);
+            SftpClient.Attributes attributes = sftp.stat(remotePath);
+            if (!attributes.isRegularFile()) {
+                throw new ConnectorException("SSH path is not a regular file: " + remotePath);
+            }
+            content = sftp.read(remotePath);
+            DeadlineStream stream = new DeadlineStream(content, deadlineNanos);
+            SftpClient abortChannel = sftp;
+            InputStream abortStream = content;
+            abort = DEADLINES.schedule(() -> {
+                closeQuietly(abortStream);
+                closeQuietly(abortChannel);
+            }, timeout.toNanos(), TimeUnit.NANOSECONDS);
+            try {
+                return action.apply(new RemoteFile(attributes.getSize(), stream));
+            } catch (ConnectorException e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
+                throw transferFailure(e, deadlineNanos);
+            }
+        } catch (IOException e) {
+            throw new ConnectorException(TRANSFER_FAILED + ": " + e.getMessage(), e);
+        } finally {
+            if (abort != null) {
+                abort.cancel(false);
+            }
+            closeQuietly(content);
+            closeQuietly(sftp);
+            opened.close();
+        }
+    }
+
+    private static ConnectorException transferFailure(Exception failure, long deadlineNanos) {
+        if (System.nanoTime() - deadlineNanos >= 0) {
+            return new ConnectorException(TIMED_OUT);
+        }
+        return new ConnectorException(TRANSFER_FAILED + ": " + failure.getMessage(), failure);
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        if (stream == null) {
+            return;
+        }
+        try {
+            stream.close();
+        } catch (IOException | RuntimeException ignored) {
+            // The transfer's outcome is already decided; a failing close changes nothing.
+        }
+    }
+
+    private static void closeQuietly(SftpClient sftp) {
+        if (sftp == null) {
+            return;
+        }
+        try {
+            sftp.close();
+        } catch (IOException | RuntimeException ignored) {
+            // The channel is already failing; the caller reports the safe outcome.
+        }
+    }
+
+    /** Rejects a read past the deadline even when the peer is merely slow rather than silent. */
+    private static final class DeadlineStream extends FilterInputStream {
+
+        private final long deadlineNanos;
+
+        DeadlineStream(InputStream content, long deadlineNanos) {
+            super(content);
+            this.deadlineNanos = deadlineNanos;
+        }
+
+        @Override
+        public int read() throws IOException {
+            ensureWithinDeadline();
+            return super.read();
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            ensureWithinDeadline();
+            return super.read(buffer, offset, length);
+        }
+
+        private void ensureWithinDeadline() {
+            if (System.nanoTime() - deadlineNanos >= 0) {
+                throw new ConnectorException(TIMED_OUT);
+            }
         }
     }
 

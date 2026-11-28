@@ -18,6 +18,9 @@ import org.apache.sshd.common.config.keys.PublicKeyEntryResolver;
 import org.apache.sshd.common.kex.KeyExchangeFactory;
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.common.signature.Signature;
+import org.apache.sshd.sftp.client.SftpClient;
+import org.apache.sshd.sftp.client.SftpClientFactory;
+import org.apache.sshd.sftp.common.SftpConstants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -856,5 +859,205 @@ class SshExecutorTest {
         SshExecutor permissive = new SshExecutor(true);
         PublicTargets permissiveTargets = (PublicTargets) targetsField.get(permissive);
         assertTrue(permissiveTargets.allowsPrivate());
+    }
+
+    // ---- SFTP -------------------------------------------------------------
+
+    @Nested
+    @DisplayName("SFTP-скачивание")
+    class SftpDownload {
+
+        private static final String CONNECTION = "conn";
+        private static final String REMOTE = "/srv/app.log";
+
+        @Test
+        @DisplayName("отдаёт размер и содержимое, закрывает ресурсы после callback")
+        void withFilePassesSizeAndContent() throws Exception {
+            byte[] bytes = "hello".getBytes(StandardCharsets.UTF_8);
+            SftpStub stub = new SftpStub().regularFile(bytes);
+
+            byte[] read = executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                    file -> {
+                        assertEquals(bytes.length, file.size());
+                        return file.content().readAllBytes();
+                    });
+
+            assertArrayEquals(bytes, read);
+            verify(stub.sftp, times(1)).close();
+            assertTrue(stub.content.closed);
+        }
+
+        @Test
+        @DisplayName("каталог отвергается")
+        void refusesDirectory() throws Exception {
+            SftpStub stub = new SftpStub();
+            stub.attributes(SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY, 0);
+
+            ConnectorException e = assertThrows(ConnectorException.class,
+                    () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                            file -> file.size()));
+
+            assertTrue(e.getMessage().contains("not a regular file"));
+            verify(stub.sftp, never()).read(anyString());
+        }
+
+        @Test
+        @DisplayName("без закреплённого ключа скачивание не начинается")
+        void requiresPinnedHostKey() throws Exception {
+            SftpStub stub = new SftpStub();
+
+            assertThrows(ConnectorException.class,
+                    () -> executor(stub).withFile(CONNECTION, learningConfig(), REMOTE, Duration.ofSeconds(5),
+                            file -> file.size()));
+            verify(stub.factory, never()).createSftpClient(any(ClientSession.class));
+        }
+
+        @Test
+        @DisplayName("исключение в callback освобождает permits")
+        void exceptionInCallbackReleasesPermits() throws Exception {
+            SftpStub stub = new SftpStub().regularFile(new byte[]{1});
+
+            // Two failures exhaust the per-connection pair unless each call gives its permit back.
+            for (int i = 0; i < 2; i++) {
+                assertThrows(ConnectorException.class,
+                        () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                                file -> {
+                                    throw new IllegalStateException("boom");
+                                }));
+            }
+            long size = executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                    file -> file.size());
+            assertEquals(1L, size);
+        }
+
+        @Test
+        @DisplayName("исключение в callback закрывает поток и канал")
+        void exceptionInCallbackClosesResources() throws Exception {
+            SftpStub stub = new SftpStub().regularFile(new byte[]{1});
+
+            assertThrows(ConnectorException.class,
+                    () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                            file -> {
+                                throw new IllegalStateException("boom");
+                            }));
+
+            assertTrue(stub.content.closed);
+            verify(stub.sftp, times(1)).close();
+        }
+
+        @Test
+        @DisplayName("зависшее чтение обрывается дедлайном и не держит permit")
+        void stalledReadIsAbortedByDeadline() throws Exception {
+            SftpStub stub = new SftpStub();
+            SshExecutor executor = executor(stub);
+            BlockingStream blocked = new BlockingStream();
+            stub.attributes(SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 5);
+            when(stub.sftp.read(REMOTE)).thenReturn(blocked);
+
+            ConnectorException e = assertThrows(ConnectorException.class,
+                    () -> executor.withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofMillis(150),
+                            file -> file.content().read()));
+
+            assertTrue(e.getMessage().contains("timed out"), e.getMessage());
+            assertTrue(blocked.closed);
+            // The permit is back: a fresh call on the same executor and connection is not "busy".
+            String next = "/srv/next.log";
+            stub.regularFile(next, new byte[]{1});
+            long size = executor.withFile(CONNECTION, passwordConfig(), next, Duration.ofSeconds(5),
+                    file -> file.size());
+            assertEquals(1L, size);
+        }
+
+        private SshExecutor executor(SftpStub stub) throws Exception {
+            return new SshExecutor(() -> stub.client.client, () -> stub.factory, publicTargets(publicAddress()));
+        }
+
+        private static final class SftpStub {
+
+            final ClientStub client = new ClientStub();
+            final SftpClientFactory factory = mock(SftpClientFactory.class);
+            final SftpClient sftp = mock(SftpClient.class);
+            final TrackingStream content = new TrackingStream();
+
+            SftpStub() throws IOException {
+                lenient().when(factory.createSftpClient(any(ClientSession.class))).thenReturn(sftp);
+            }
+
+            SftpStub regularFile(byte[] bytes) throws IOException {
+                return regularFile(REMOTE, bytes);
+            }
+
+            SftpStub regularFile(String path, byte[] bytes) throws IOException {
+                content.reset(bytes);
+                attributes(path, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, bytes.length);
+                when(sftp.read(path)).thenReturn(content);
+                return this;
+            }
+
+            void attributes(int type, long size) throws IOException {
+                attributes(REMOTE, type, size);
+            }
+
+            void attributes(String path, int type, long size) throws IOException {
+                SftpClient.Attributes attrs = new SftpClient.Attributes();
+                attrs.setType(type);
+                // MINA derives isRegularFile()/isDirectory() from the mode bits, not from the SFTP type.
+                attrs.setPermissions(switch (type) {
+                    case SftpConstants.SSH_FILEXFER_TYPE_REGULAR -> SftpConstants.S_IFREG | 0644;
+                    case SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY -> SftpConstants.S_IFDIR | 0755;
+                    default -> SftpConstants.S_IFLNK | 0777;
+                });
+                attrs.setSize(size);
+                when(sftp.stat(path)).thenReturn(attrs);
+            }
+        }
+    }
+
+    /** Records close and serves bytes; the same instance proves both sides of the resources contract. */
+    private static final class TrackingStream extends InputStream {
+
+        private byte[] bytes = new byte[0];
+        private int position;
+        volatile boolean closed;
+
+        void reset(byte[] bytes) {
+            this.bytes = bytes;
+            this.position = 0;
+            this.closed = false;
+        }
+
+        @Override
+        public int read() {
+            return position < bytes.length ? bytes[position++] & 0xFF : -1;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    /** A read that never returns until the deadline closes the stream — the peer that stopped sending. */
+    private static final class BlockingStream extends InputStream {
+
+        private final CountDownLatch closedLatch = new CountDownLatch(1);
+        volatile boolean closed;
+
+        @Override
+        public int read() throws IOException {
+            try {
+                closedLatch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+            throw new IOException("stream closed");
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+            closedLatch.countDown();
+        }
     }
 }

@@ -98,6 +98,8 @@ dependencies {
     // the BOM pins the whole family.
     implementation(platform("org.bouncycastle:bc-jdk18on-bom:1.87"))
     implementation("org.apache.sshd:sshd-core:2.20.1")
+    // The SFTP subsystem is a separate artefact (SCP and SFTP are not part of sshd-core).
+    implementation("org.apache.sshd:sshd-sftp:2.20.1")
     implementation("org.bouncycastle:bcprov-jdk18on")
     implementation("org.bouncycastle:bcpkix-jdk18on")
 
