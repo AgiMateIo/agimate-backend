@@ -28,20 +28,35 @@ public record ConnectorToolSpec(
          */
         Disclosure disclosure,
         /** The tool's view link and visibility; {@code null} — a foreign tool that declared neither. */
-        ToolUi ui
+        ToolUi ui,
+        /**
+         * Connector code the agent must have bound ({@code @Tool(requiresConnector)}); {@code null} —
+         * no requirement. Enforced by the catalogues and at the execution boundary, not here.
+         */
+        String requiresConnector
 ) {
+
+    /** A spec with a view but without a connector requirement. */
+    public ConnectorToolSpec(String name, String title, String description, JsonSchema inputSchema,
+                             JsonSchema outputSchema, ToolAnnotationsSpec annotations, Map<String, String> meta,
+                             Integer timeoutSeconds, Disclosure disclosure, ToolUi ui) {
+        this(name, title, description, inputSchema, outputSchema, annotations, meta, timeoutSeconds, disclosure,
+                ui, null);
+    }
 
     /** A spec without a view. */
     public ConnectorToolSpec(String name, String title, String description, JsonSchema inputSchema,
                              JsonSchema outputSchema, ToolAnnotationsSpec annotations, Map<String, String> meta,
                              Integer timeoutSeconds, Disclosure disclosure) {
-        this(name, title, description, inputSchema, outputSchema, annotations, meta, timeoutSeconds, disclosure, null);
+        this(name, title, description, inputSchema, outputSchema, annotations, meta, timeoutSeconds, disclosure,
+                null, null);
     }
 
     /** A spec without a per-tool override — the connector's axis applies. */
     public ConnectorToolSpec(String name, String title, String description, JsonSchema inputSchema,
                              JsonSchema outputSchema, ToolAnnotationsSpec annotations, Map<String, String> meta,
                              Integer timeoutSeconds) {
-        this(name, title, description, inputSchema, outputSchema, annotations, meta, timeoutSeconds, null, null);
+        this(name, title, description, inputSchema, outputSchema, annotations, meta, timeoutSeconds, null, null,
+                null);
     }
 }

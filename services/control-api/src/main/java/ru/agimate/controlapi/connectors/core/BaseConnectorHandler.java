@@ -120,7 +120,8 @@ public abstract class BaseConnectorHandler implements ConnectorHandler, ToolProv
                     case LAZY -> Disclosure.LAZY;
                 },
                 new ToolUi(tool.view().isBlank() ? null : tool.view(),
-                        Arrays.stream(tool.visibility()).map(ToolVisibility::wireValue).toList()));
+                        Arrays.stream(tool.visibility()).map(ToolVisibility::wireValue).toList()),
+                tool.requiresConnector().isBlank() ? null : tool.requiresConnector());
     }
 
     private static ToolAnnotationsSpec toAnnotationsSpec(ToolAnnotations a) {

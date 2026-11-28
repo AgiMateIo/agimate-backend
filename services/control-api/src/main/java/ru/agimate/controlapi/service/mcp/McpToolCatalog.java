@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
+import ru.agimate.controlapi.connectors.core.ToolAvailability;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentConnection;
@@ -21,6 +22,7 @@ import ru.agimate.controlapi.service.tool.ToolDefinitionService;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -68,6 +70,7 @@ public class McpToolCatalog {
     /** {@link ToolAudience#MODEL} for {@code /mcp}, where the client is a model; views list wider. */
     public Map<String, ToolEntry> forAgent(Agent agent, ToolAudience audience) {
         Map<String, ToolEntry> catalog = new LinkedHashMap<>();
+        Set<String> boundConnectorCodes = connectionRepository.findActiveBoundConnectorCodes(agent.getId());
         for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
             Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
             if (connection == null || !connection.isUsable()) {
@@ -78,12 +81,13 @@ public class McpToolCatalog {
             if (connector == null || connector.getDefinitionBinding() == null) {
                 continue;
             }
-            addTools(catalog, agent, connection, audience);
+            addTools(catalog, agent, connection, audience, boundConnectorCodes);
         }
         return catalog;
     }
 
-    private void addTools(Map<String, ToolEntry> catalog, Agent agent, Connection connection, ToolAudience audience) {
+    private void addTools(Map<String, ToolEntry> catalog, Agent agent, Connection connection,
+                          ToolAudience audience, Set<String> boundConnectorCodes) {
         Map<String, ConnectorToolSpec> tools = toolDefinitionService.getTools(
                 agent.getUserId(), connection.getConnectorCode(), connection.getId(), audience);
 
@@ -98,6 +102,9 @@ public class McpToolCatalog {
                 : connection.getFullCode();
 
         tools.forEach((toolName, spec) -> {
+            if (!ToolAvailability.visible(spec, boundConnectorCodes)) {
+                return;
+            }
             if (!accessEvaluator.evaluate(agent.getId(), connection.getId(), PolicyKind.TOOL, toolName).allowed()) {
                 return;
             }

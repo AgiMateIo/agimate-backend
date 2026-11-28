@@ -10,12 +10,16 @@ import ru.agimate.common.util.UUIDUtils;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.AccessEffect;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
+import ru.agimate.controlapi.connectors.core.ToolAvailability;
+import ru.agimate.controlapi.connectors.core.ToolRequirements;
 import ru.agimate.controlapi.connectors.core.execution.ToolExecutionService;
 import ru.agimate.controlapi.controller.agent.dto.ToolCallRequest;
 import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.enums.ToolCallInitiator;
+import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.ConnectorService;
 import ru.agimate.controlapi.service.channel.InputFilterEvaluator;
@@ -36,6 +40,8 @@ public class AgentToolCallService {
     private final ConnectionAccessEvaluator accessEvaluator;
     private final ConnectorService connectorService;
     private final ToolExecutionService toolExecutionService;
+    private final ToolRequirements toolRequirements;
+    private final ConnectionRepository connectionRepository;
 
     private sealed interface EvaluationResult {
         record Created(ToolCallLog log, AccessDecision decision) implements EvaluationResult {}
@@ -54,6 +60,14 @@ public class AgentToolCallService {
 
         AccessDecision decision = accessEvaluator.evaluate(
                 agent.getId(), request.getConnectionId(), PolicyKind.TOOL, request.getName());
+        // The tool's own prerequisite: a hidden tool stays refused even when the call names it directly
+        // (the agent key, a stale client) and ABAC would have allowed the call.
+        String requiredConnector = toolRequirements.requiredConnector(connectorCodeOf(request), request.getName());
+        if (decision.allowed() && requiredConnector != null && !ToolAvailability.allows(requiredConnector,
+                connectionRepository.findActiveBoundConnectorCodes(agent.getId()))) {
+            decision = AccessDecision.deny("Tool '" + request.getName() + "' requires the '"
+                    + requiredConnector + "' connector, which is not bound to this agent");
+        }
         // params_filter constrains the call's arguments: it is permitted only if they pass the filter.
         if (decision.allowed() && decision.paramsFilter() != null
                 && !InputFilterEvaluator.matches(decision.paramsFilter(), request.getInput())) {
@@ -70,6 +84,26 @@ public class AgentToolCallService {
             var raced = toolCallLogService.findByExternalIdAndAgentId(request.getId(), agent.getId())
                     .orElseThrow(() -> e);
             return classifyExisting(raced, request);
+        }
+    }
+
+    /**
+     * The connector the call names — from the request, or derived from the connection exactly as the
+     * dispatch does; {@code null} when neither is resolvable, which leaves the call to fail later.
+     */
+    private String connectorCodeOf(ToolCallRequest request) {
+        if (request.getConnectorCode() != null && !request.getConnectorCode().isBlank()) {
+            return request.getConnectorCode();
+        }
+        if (request.getConnectionId() == null || request.getConnectionId().isBlank()) {
+            return null;
+        }
+        try {
+            return connectionRepository.findByIdNotDeleted(UUID.fromString(request.getConnectionId()))
+                    .map(Connection::getConnectorCode)
+                    .orElse(null);
+        } catch (IllegalArgumentException e) {
+            return null;
         }
     }
 

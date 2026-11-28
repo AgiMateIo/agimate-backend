@@ -3,6 +3,7 @@ package ru.agimate.controlapi.service.mcp;
 import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -33,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -205,5 +207,58 @@ class McpToolCatalogTest {
         Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
 
         assertEquals(JsonSchema.any(null), result.get("mcp_context7__resolve-library-id").spec().inputSchema());
+    }
+
+    @Nested
+    @DisplayName("требование к коннектору")
+    class RequiresConnector {
+
+        private static final UUID SSH_ID = UUID.randomUUID();
+
+        private void sshBinding() {
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(SSH_ID).build()));
+            when(connectionRepository.findByIdNotDeleted(SSH_ID)).thenReturn(Optional.of(Connection.builder()
+                    .id(SSH_ID)
+                    .connectorCode("ssh")
+                    .fullCode("ssh_box")
+                    .userId(USER_ID)
+                    .enabled(true)
+                    .build()));
+            when(connectorRepository.findById("ssh")).thenReturn(Optional.of(Connector.builder()
+                    .code("ssh")
+                    .definitionBinding(DefinitionBinding.STATIC)
+                    .build()));
+            Map<String, ConnectorToolSpec> tools = new LinkedHashMap<>();
+            tools.put("run_command", spec("run_command"));
+            tools.put("download_file", new ConnectorToolSpec("download_file", null, null, JsonSchema.any(null),
+                    null, null, null, null, null, null, "files"));
+            when(toolDefinitionService.getTools(USER_ID, "ssh", SSH_ID, ToolAudience.MODEL)).thenReturn(tools);
+        }
+
+        @Test
+        @DisplayName("тул с requiresConnector не виден без привязки files")
+        void requiredConnectorHidesToolWithoutBinding() {
+            sshBinding();
+            when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("mcp", "ssh"));
+
+            Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
+
+            assertTrue(result.containsKey("ssh_box__run_command"));
+            assertFalse(result.containsKey("ssh_box__download_file"));
+        }
+
+        @Test
+        @DisplayName("с привязкой files тул виден")
+        void requiredConnectorShowsToolWithBinding() {
+            sshBinding();
+            when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID))
+                    .thenReturn(Set.of("mcp", "ssh", "files"));
+
+            Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
+
+            assertTrue(result.containsKey("ssh_box__download_file"));
+        }
     }
 }

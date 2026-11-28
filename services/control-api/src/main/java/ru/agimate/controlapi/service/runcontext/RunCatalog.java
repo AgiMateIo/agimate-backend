@@ -13,6 +13,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
+import ru.agimate.controlapi.connectors.core.ToolAvailability;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
@@ -172,7 +173,8 @@ public class RunCatalog {
         // INSTANCE) enters the selection past the skill gate.
         UUID ownConnectionId = effective.ownConnectionTools() ? tryParseUuid(trigger.connectionId()) : null;
 
-        List<RunTool> tools = collectTools(connections, scope.requiredConnections(), ownConnectionId,
+        List<RunTool> tools = collectTools(connections, scope.requiredConnections(),
+                connectionRepository.findActiveBoundConnectorCodes(agentId), ownConnectionId,
                 sessionAwareConnectionId, promptSessionId);
         return new Catalog(spec, effective, trigger, channels, scope.skills(), scope.withheld(), connections, tools,
                 onDemand(connections, scope.requiredConnections(), SKILL_LOADER),
@@ -195,7 +197,8 @@ public class RunCatalog {
                 .orElseThrow(() -> new NotFoundStatusException("Agent not found: " + agentId));
         Scope scope = skillScope(agent.getId(), true);
         List<Connection> connections = connectionRepository.findActiveBoundToAgent(agentId);
-        List<RunTool> tools = collectTools(connections, scope.requiredConnections(), null, null, null);
+        List<RunTool> tools = collectTools(connections, scope.requiredConnections(),
+                connectionRepository.findActiveBoundConnectorCodes(agentId), null, null, null);
         return new Catalog(null, null, null, null, scope.skills(), scope.withheld(), connections, tools,
                 onDemand(connections, scope.requiredConnections(), SKILL_LOADER),
                 onDemand(connections, scope.requiredConnections(), TOOL_LOADER));
@@ -354,8 +357,8 @@ public class RunCatalog {
      * walks the same list the same way.
      */
     private List<RunTool> collectTools(List<Connection> connections, Set<UUID> requiredConnections,
-                                       UUID ownConnectionId, UUID sessionAwareConnectionId,
-                                       UUID promptSessionId) {
+                                       Set<String> boundConnectorCodes, UUID ownConnectionId,
+                                       UUID sessionAwareConnectionId, UUID promptSessionId) {
         List<RunTool> tools = new ArrayList<>();
         Set<String> llmNames = new HashSet<>();
         for (Connection connection : connections) {
@@ -380,6 +383,9 @@ public class RunCatalog {
             String namespace = namespaceOf(connection);
             Disclosure connectorAxis = connector.getDisclosure() != null ? connector.getDisclosure() : Disclosure.EAGER;
             specs.forEach((name, spec) -> {
+                if (!ToolAvailability.visible(spec, boundConnectorCodes)) {
+                    return;
+                }
                 String llmName = ToolNames.unique(llmNames, ToolNames.sanitize(
                         (namespace.isBlank() ? connection.getConnectorCode() : namespace) + "." + name));
                 llmNames.add(llmName);

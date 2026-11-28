@@ -35,6 +35,12 @@ public @interface Tool {
     ToolDisclosure disclosure() default ToolDisclosure.INHERIT;
 
     /**
+     * Connector code the agent must have bound to list or call the tool; empty — no requirement.
+     * Catalogues hide the tool and the execution boundary refuses it while the code is unbound.
+     */
+    String requiresConnector() default "";
+
+    /**
      * The worker's budget for awaiting the result, in seconds. {@code 0} — the worker's default
      * ({@code agent.tool.poll-timeout}, 60s). For long tools (media generation and the like) — up to
      * 30 minutes: anything larger is clamped by the worker. The budget bounds the wait only; the

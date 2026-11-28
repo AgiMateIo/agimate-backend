@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Аудит поведенческих подсказок тулов. Обе аннотации пессимистичны по умолчанию
@@ -115,6 +116,25 @@ class ToolSafetyHintsTest {
     void destructiveIsDeclared() {
         assertEquals(new TreeSet<>(DESTRUCTIVE),
                 collect(a -> !a.readOnlyHint() && a.destructiveHint()));
+    }
+
+    /** Коды коннекторов, которые тулы вправе требовать; новое требование — осознанная правка набора. */
+    private static final Set<String> REQUIRED_CONNECTORS = Set.of("files");
+
+    @Test
+    @DisplayName("requiresConnector ссылается на объявленный код коннектора")
+    void requiresConnectorIsDeclared() {
+        Set<String> found = new TreeSet<>();
+        for (Class<?> service : TOOL_SERVICES) {
+            for (Method method : service.getDeclaredMethods()) {
+                Tool tool = method.getAnnotation(Tool.class);
+                if (tool != null && !tool.requiresConnector().isBlank()) {
+                    found.add(tool.requiresConnector());
+                }
+            }
+        }
+        assertTrue(REQUIRED_CONNECTORS.containsAll(found),
+                "requiresConnector outside the declared set: " + found);
     }
 
     private static Set<String> collect(java.util.function.Predicate<ToolAnnotations> matches) {

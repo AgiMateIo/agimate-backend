@@ -14,6 +14,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -86,6 +87,22 @@ public interface ConnectionRepository extends JpaRepository<Connection, UUID> {
             ORDER BY c.connectorCode, c.createdAt
             """)
     List<Connection> findActiveBoundToAgent(@Param("agentId") UUID agentId);
+
+    /**
+     * Codes of the connector instances bound to an agent — the single input of the per-tool connector
+     * requirement ({@code @Tool(requiresConnector)}). Deliberately wider than
+     * {@link #findActiveBoundToAgent} in no way: same predicates, so every surface that hides or
+     * refuses a tool answers the same question.
+     */
+    @Query("""
+            SELECT DISTINCT c.connectorCode FROM Connection c, AgentConnection ac
+            WHERE ac.connectionId = c.id
+              AND ac.agentId = :agentId
+              AND ac.deletedAt IS NULL
+              AND c.deletedAt IS NULL
+              AND c.enabled = true
+            """)
+    Set<String> findActiveBoundConnectorCodes(@Param("agentId") UUID agentId);
 
     /**
      * Atomic materialisation of a mode row: an INSERT that silently loses the race on the partial

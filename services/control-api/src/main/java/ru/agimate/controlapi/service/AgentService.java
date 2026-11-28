@@ -16,6 +16,7 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.rest.error.ValidationErrorStatusException;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
+import ru.agimate.controlapi.connectors.core.ToolAvailability;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
 import ru.agimate.controlapi.controller.agent.dto.AgentConfigResponse;
 import ru.agimate.controlapi.controller.agent.dto.AgentContextResponse;
@@ -258,6 +259,7 @@ public class AgentService {
 
     private Set<String> availableNames(Agent agent, PolicyKind kind) {
         Set<String> names = new LinkedHashSet<>();
+        Set<String> boundConnectorCodes = connectionRepository.findActiveBoundConnectorCodes(agent.getId());
         for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
             Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
             if (connection == null || !connection.isUsable()) {
@@ -267,7 +269,7 @@ public class AgentService {
             if (connector == null || connector.getDefinitionBinding() == null) {
                 continue;
             }
-            for (String name : namesFor(connector, connection, kind)) {
+            for (String name : namesFor(connector, connection, kind, boundConnectorCodes)) {
                 if (accessEvaluator.evaluate(agent.getId(), connection.getId(), kind, name).allowed()) {
                     names.add(name);
                 }
@@ -276,10 +278,14 @@ public class AgentService {
         return names;
     }
 
-    private Set<String> namesFor(Connector connector, Connection connection, PolicyKind kind) {
+    private Set<String> namesFor(Connector connector, Connection connection, PolicyKind kind,
+                                 Set<String> boundConnectorCodes) {
         if (kind == PolicyKind.TOOL) {
             return toolDefinitionService.getTools(connection, ConnectorEnvFactory.listing(connection.getId()),
-                    ToolAudience.MODEL).keySet();
+                            ToolAudience.MODEL).entrySet().stream()
+                    .filter(tool -> ToolAvailability.visible(tool.getValue(), boundConnectorCodes))
+                    .map(Map.Entry::getKey)
+                    .collect(Collectors.toSet());
         }
         return switch (connector.getDefinitionBinding()) {
             case STATIC -> connectorRegistry.findCapability(connector.getCode(), TriggerProvider.class)
