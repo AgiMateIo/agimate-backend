@@ -2,7 +2,6 @@ package ru.agimate.controlapi.connectors.integrations.ssh;
 
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 
-import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
@@ -42,32 +41,8 @@ public record SshCommand(String command, Duration timeout) {
      * silently truncated.
      */
     static int timeoutSeconds(Object raw) {
-        if (raw == null) {
-            return DEFAULT_TIMEOUT_SECONDS;
-        }
-        Long seconds = null;
-        if (raw instanceof Byte || raw instanceof Short || raw instanceof Integer || raw instanceof Long) {
-            seconds = ((Number) raw).longValue();
-        } else if (raw instanceof BigInteger value) {
-            seconds = value.bitLength() < Long.SIZE ? value.longValue() : null;
-        } else if (raw instanceof String value) {
-            String trimmed = value.trim();
-            if (!trimmed.isEmpty()) {
-                try {
-                    seconds = Long.parseLong(trimmed);
-                } catch (NumberFormatException e) {
-                    throw invalidTimeout();
-                }
-            }
-        }
-        if (seconds == null || seconds < MIN_TIMEOUT_SECONDS || seconds > MAX_TIMEOUT_SECONDS) {
-            throw invalidTimeout();
-        }
-        return (int) (long) seconds;
-    }
-
-    private static ConnectorException invalidTimeout() {
-        return new ConnectorException("SSH command timeout must be a whole number between 1 and 1800 seconds");
+        return SshTimeouts.coerce(raw, DEFAULT_TIMEOUT_SECONDS,
+                "SSH command timeout must be a whole number between 1 and 1800 seconds");
     }
 
     /** Lengths and timeout only: a logged record must not repeat the command text. */
