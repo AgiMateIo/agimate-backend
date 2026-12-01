@@ -5,6 +5,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.tool.ToolCallback;
@@ -94,23 +95,27 @@ public class LlmMessageMapper {
     }
 
     /**
-     * An assistant turn on the way back to the provider. The reasoning it emitted rides in the
-     * message metadata under {@link #REASONING_CONTENT_KEY}, which is where Spring AI's OpenAI
-     * module looks before putting {@code reasoning_content} on the assistant object of the request:
-     * a provider in thinking mode wants its own reasoning back when the request carries tools, and
-     * DeepSeek answers 400 to a history it has been stripped from. Echoed exactly as it arrived and
-     * for every provider — the request repeats what that provider said over the same wire, so there
-     * is nothing to decide per model.
+     * An assistant turn on the way back to the provider. The reasoning it emitted rides in a
+     * {@link ReasoningPart}, which is what Spring AI's OpenAI module replays as
+     * {@code reasoning_content}: a provider in thinking mode wants its own reasoning back when the
+     * request carries tools, and DeepSeek answers 400 to a history it has been stripped from. Echoed
+     * exactly as it arrived and for every provider — the request repeats what that provider said over
+     * the same wire, so there is nothing to decide per model.
+     *
+     * <p>The metadata key ({@link #REASONING_CONTENT_KEY}) is the 2.0.x shape of the same contract
+     * and is deprecated for removal in Spring AI 2.2; the module still reads it as a fallback.
      */
     private static Message assistantMessage(AgentChatMessage m) {
-        return AssistantMessage.builder()
+        AssistantMessage.Builder message = AssistantMessage.builder()
                 .content(nullToEmpty(m.text()))
                 .toolCalls(m.toolCalls().stream()
                         .map(tc -> new AssistantMessage.ToolCall(tc.id(), "function", tc.name(), tc.argumentsJson()))
                         .toList()
-                )
-                .properties(m.thinking() ? Map.of(REASONING_CONTENT_KEY, m.reasoning()) : Map.of())
-                .build();
+                );
+        if (m.thinking()) {
+            message.reasoning(ReasoningPart.of(m.reasoning()));
+        }
+        return message.build();
     }
 
     private static boolean hasImageParts(List<AgentChatMessage> messages) {
@@ -167,13 +172,11 @@ public class LlmMessageMapper {
     }
 
     /**
-     * Metadata key Spring AI's OpenAI module reads and writes the provider's reasoning content
-     * under — on the way in from the response, and on the way back out into the request's
-     * {@code reasoning_content}. Its own constant is private, so this is a copy of a contract
-     * nothing checks at compile time — hence the fallback in {@link #reasoning}: a rename on a
-     * Spring AI upgrade degrades to «found it under another reasoning-named key» instead of
-     * silently declaring that no model ever reasons. Outbound there is no such fallback, so
-     * {@code OpenAiMessageReasoningSerializationTest} pins the key against the real request builder.
+     * The 2.0.x metadata key for the provider's reasoning content. Spring AI 2.1 builds responses
+     * into message parts and deprecates this key for removal in 2.2; it is still written and still
+     * read on replay, so {@link #reasoning} keeps it as the fallback behind
+     * {@link #reasoningDelta}. The constant is private upstream, so this copy is a contract nothing
+     * checks at compile time — hence the reasoning-named scan in {@link #reasoning}.
      */
     private static final String REASONING_CONTENT_KEY = "reasoningContent";
 
@@ -233,14 +236,37 @@ public class LlmMessageMapper {
     }
 
     /**
-     * The model's reasoning content for this turn, or {@code null} when it did not reason (the
-     * common case: most providers return reasoning only when the request asks for it). Reasoning
-     * models — DeepSeek, Ollama and the gateways in front of them — surface it in the assistant
-     * metadata.
+     * The reasoning this chunk adds, from the message parts Spring AI 2.1 builds a response into:
+     * the part carries the delta, so appending it is the caller's job. {@code null} when the chunk
+     * has no reasoning part at all — the caller then falls back to {@link #reasoning}.
+     */
+    public String reasoningDelta(ChatResponse response) {
+        if (response.getResult() == null || response.getResult().getOutput() == null) {
+            return null;
+        }
+        List<ReasoningPart> parts = response.getResult().getOutput().getReasoning();
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder();
+        for (ReasoningPart part : parts) {
+            // Whitespace is a real delta (a line break between thoughts); only an empty part is nothing.
+            if (part.text() != null && !part.text().isEmpty()) {
+                text.append(part.text());
+            }
+        }
+        return text.isEmpty() ? null : text.toString();
+    }
+
+    /**
+     * The reasoning running total from the 2.0.x assistant metadata, or {@code null} when the model
+     * did not reason (the common case: most providers return reasoning only when the request asks
+     * for it). Kept as the fallback behind {@link #reasoningDelta} until Spring AI 2.2 removes
+     * {@link #REASONING_CONTENT_KEY}.
      *
-     * <p>Spring AI always puts {@link #REASONING_CONTENT_KEY} there (an empty string when the
-     * provider sent none), so its presence settles the answer; only when the key is absent entirely
-     * do we scan for another reasoning-named string — that is the shape a rename upstream would take.
+     * <p>Spring AI always puts the key there (an empty string when the provider sent none), so its
+     * presence settles the answer; only when the key is absent entirely do we scan for another
+     * reasoning-named string — that is the shape a rename upstream would take.
      */
     public String reasoning(ChatResponse response) {
         Map<String, Object> metadata = response.getResult().getOutput().getMetadata();

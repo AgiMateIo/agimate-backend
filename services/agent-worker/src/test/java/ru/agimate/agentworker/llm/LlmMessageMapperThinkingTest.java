@@ -3,6 +3,7 @@ package ru.agimate.agentworker.llm;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import ru.agimate.agentworker.agent.TestTemplates;
@@ -19,18 +20,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Чтение рассуждения из ответа провайдера. Текст живёт на самом сообщении: он и питает 💭-маркер
  * ({@code thinking()} выводится из него), и уезжает обратно провайдеру следующим запросом —
- * {@code OpenAiMessageReasoningSerializationTest} проверяет вторую половину пути. Ключ метаданных,
- * из-под которого он читается, — приватная константа Spring AI, так что здесь заперта наша половина
- * этого договора.
+ * {@code OpenAiMessageReasoningSerializationTest} проверяет вторую половину пути.
+ *
+ * <p>Основной путь — {@link ReasoningPart}, штатная модель Spring AI 2.1. Метаданные
+ * {@code reasoningContent} остаются фолбэком на 2.0.x и будут удалены в 2.2; их ключ — приватная
+ * константа Spring AI, так что здесь заперта наша половина этого договора.
  */
-@DisplayName("LlmMessageMapper — рассуждение из reasoning-метаданных ответа")
+@DisplayName("LlmMessageMapper — рассуждение из частей ответа, с фолбэком на metadata")
 class LlmMessageMapperThinkingTest {
 
     private static final String CALL_ID = "wf-llm-1";
 
     private final LlmMessageMapper mapper = new LlmMessageMapper(TestTemplates.of("ru"));
 
-    /** As {@code OpenAiChatModel} builds it: the reasoning key is always present, empty when absent on the wire. */
+    /** As Spring AI 2.1 builds it: the reasoning rides in a ReasoningPart. */
+    private static ChatResponse responseFromParts(String reasoning) {
+        AssistantMessage assistant = AssistantMessage.builder()
+                .content("готово")
+                .reasoning(ReasoningPart.of(reasoning))
+                .toolCalls(List.of())
+                .build();
+        return new ChatResponse(List.of(new Generation(assistant)));
+    }
+
+    /** The 2.0.x shape: the reasoning key is always present, empty when absent on the wire. */
     private static ChatResponse response(Map<String, Object> metadata) {
         AssistantMessage assistant = AssistantMessage.builder()
                 .content("готово")
@@ -56,7 +69,24 @@ class LlmMessageMapperThinkingTest {
     }
 
     @Test
-    @DisplayName("непустой reasoningContent → текст рассуждения на сообщении, thinking = true")
+    @DisplayName("ReasoningPart → текст рассуждения на сообщении, thinking = true")
+    void reasoningPartKeptOnTheMessage() {
+        AgentChatMessage msg = turn(responseFromParts("сначала подумаю"), CALL_ID);
+
+        assertEquals("сначала подумаю", msg.reasoning());
+        assertTrue(msg.thinking());
+        assertEquals("готово", msg.text());
+    }
+
+    @Test
+    @DisplayName("пустая ReasoningPart → thinking = false")
+    void blankReasoningPartLeavesFlagOff() {
+        assertFalse(turn(responseFromParts(""), CALL_ID).thinking());
+        assertFalse(turn(responseFromParts("   "), CALL_ID).thinking());
+    }
+
+    @Test
+    @DisplayName("непустой reasoningContent (2.0.x) → текст рассуждения на сообщении, thinking = true")
     void reasoningContentKeptOnTheMessage() {
         AgentChatMessage msg = turn(response(metadata("reasoningContent", "сначала подумаю")), CALL_ID);
 

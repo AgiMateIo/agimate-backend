@@ -15,11 +15,11 @@ import java.util.concurrent.TimeUnit;
  * transport can tell the answer arrived in pieces.
  *
  * <p>Stateful and single-threaded by construction: one instance per streaming attempt, fed from the
- * subscriber. Text arrives as deltas and is concatenated here. Reasoning does not: Spring AI's
- * {@code ChunkMerger} folds {@code reasoning_content} into every chunk that follows, so each chunk
- * carries the reasoning so far and the last one carries all of it — appending the chunks would
- * repeat it quadratically. Tool calls arrive whole, because the same merger buffers a tool-call
- * sequence and merges its deltas before emitting — so nothing here re-implements that merge either.
+ * subscriber. Text arrives as deltas and is concatenated here. Reasoning arrives the same way:
+ * Spring AI 2.1 carries it in {@code ReasoningPart} deltas, so they are appended. The 2.0.x
+ * metadata key is the fallback and holds the running total instead — there the latest value
+ * supersedes, because appending the same total on every chunk would repeat it quadratically. Tool
+ * calls arrive whole: the module drops the partial argument deltas before {@code getToolCalls()}.
  *
  * <p>Everything it holds is the answer being written, and it holds only that: no chunk is retained
  * past {@link #accept}, so what stays in memory is the size of the turn, not of the stream.
@@ -64,12 +64,24 @@ public final class StreamAssembler {
                 text.append(delta.getText());
                 carried = true;
             }
-            String thought = mapper.reasoning(chunk);
-            if (thought != null && !thought.equals(reasoning)) {
-                // The running total, not a delta (see the class javadoc): the latest chunk supersedes,
-                // and a repeat of the total on a later chunk is nothing new.
-                reasoning = thought;
-                carried = true;
+            String thoughtDelta = mapper.reasoningDelta(chunk);
+            if (thoughtDelta != null) {
+                // A delta (see the class javadoc): append, or a chunk in the middle of the sequence
+                // would overwrite everything before it. Whitespace inside the reasoning is kept, but
+                // a delta that is only whitespace is not reasoning on its own.
+                String appended = reasoning == null ? thoughtDelta : reasoning + thoughtDelta;
+                if (!appended.isBlank()) {
+                    reasoning = appended;
+                    carried = true;
+                }
+            } else {
+                String thought = mapper.reasoning(chunk);
+                if (thought != null && !thought.equals(reasoning)) {
+                    // 2.0.x fallback: the running total, so the latest chunk supersedes and a repeat
+                    // of the total on a later chunk is nothing new.
+                    reasoning = thought;
+                    carried = true;
+                }
             }
             for (AssistantMessage.ToolCall call : delta.getToolCalls()) {
                 // A merged tool-call chunk repeats nothing, but a stray nameless delta would produce a

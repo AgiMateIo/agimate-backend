@@ -3,6 +3,7 @@ package ru.agimate.agentworker.llm;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.DefaultUsage;
@@ -35,10 +36,28 @@ class StreamAssemblerTest {
         return new AssistantMessage(value);
     }
 
+    /** The 2.0.x shape: the metadata key carries the running total. */
     private static AssistantMessage thought(String value) {
         return AssistantMessage.builder()
                 .content("")
                 .properties(Map.of("reasoningContent", value))
+                .build();
+    }
+
+    /** The 2.1 shape: a ReasoningPart carries the delta. */
+    private static AssistantMessage partThought(String value) {
+        return AssistantMessage.builder()
+                .content("")
+                .reasoning(ReasoningPart.of(value))
+                .build();
+    }
+
+    /** Both shapes on one chunk, as 2.1 emits them for one release: delta in the part, total in metadata. */
+    private static AssistantMessage partThought(String value, String metadataTotal) {
+        return AssistantMessage.builder()
+                .content("")
+                .reasoning(ReasoningPart.of(value))
+                .properties(Map.of("reasoningContent", metadataTotal))
                 .build();
     }
 
@@ -58,12 +77,12 @@ class StreamAssemblerTest {
     }
 
     /**
-     * Чанки построены так, как их отдаёт Spring AI: {@code reasoning_content} в каждом — накопленный
-     * итог, а не дельта (это закреплено на живом стабе в {@code LlmCallTest}). Тест на дельтах
-     * прошёл бы и при склейке — и пропустил бы квадратичное размножение.
+     * Фолбэк на 2.0.x: {@code reasoning_content} в каждом чанке — накопленный итог, а не дельта
+     * (это закреплено на живом стабе в {@code LlmCallTest}). Тест на дельтах прошёл бы и при
+     * склейке — и пропустил бы квадратичное размножение.
      */
     @Test
-    @DisplayName("рассуждение берётся последним накопленным, не склеивается из чанков")
+    @DisplayName("2.0.x-фолбэк: рассуждение берётся последним накопленным, не склеивается из чанков")
     void takesTheLastReasoning() {
         StreamAssembler assembler = new StreamAssembler(mapper);
 
@@ -78,6 +97,41 @@ class StreamAssemblerTest {
         assertEquals("сна\n\nчала", turn.reasoning());
         assertTrue(turn.thinking());
         assertEquals("ответ", turn.text());
+    }
+
+    @Test
+    @DisplayName("2.1: ReasoningPart-дельты склеиваются, как текст")
+    void concatenatesReasoningDeltas() {
+        StreamAssembler assembler = new StreamAssembler(mapper);
+
+        assembler.accept(chunk(partThought("сна"), null));
+        assembler.accept(chunk(partThought("\n\n"), null));
+        assembler.accept(chunk(partThought("чала"), null));
+
+        AgentChatMessage turn = assembler.message("run-1-0");
+        assertEquals("сна\n\nчала", turn.reasoning());
+        assertTrue(turn.thinking());
+    }
+
+    @Test
+    @DisplayName("2.1: дельта из части побеждает накопленный metadata на том же чанке — без удвоения")
+    void partsWinOverTheMetadataTotal() {
+        StreamAssembler assembler = new StreamAssembler(mapper);
+
+        assembler.accept(chunk(partThought("сна", "сна"), null));
+        assertTrue(assembler.accept(chunk(partThought("чала", "сначала"), null)), "дельта продолжения");
+        assertFalse(assembler.accept(chunk(thought("сначала"), null)), "повтор итога без дельты");
+
+        assertEquals("сначала", assembler.message("run-1-0").reasoning());
+    }
+
+    @Test
+    @DisplayName("2.1: пустая ReasoningPart рассуждением не считается")
+    void blankReasoningPartIgnored() {
+        StreamAssembler assembler = new StreamAssembler(mapper);
+
+        assertFalse(assembler.accept(chunk(partThought("   "), null)));
+        assertNull(assembler.message("run-1-0").reasoning());
     }
 
     @Test
