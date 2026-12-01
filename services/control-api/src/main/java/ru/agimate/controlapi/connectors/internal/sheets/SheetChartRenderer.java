@@ -1,8 +1,8 @@
 package ru.agimate.controlapi.connectors.internal.sheets;
 
-import org.knowm.xchart.BitmapEncoder;
 import org.knowm.xchart.CategoryChart;
 import org.knowm.xchart.CategoryChartBuilder;
+import org.knowm.xchart.ChartEncoder;
 import org.knowm.xchart.PieChart;
 import org.knowm.xchart.PieChartBuilder;
 import org.knowm.xchart.XYChart;
@@ -80,7 +80,7 @@ public class SheetChartRenderer {
                 chart.addSeries(categories.get(i), value);
             }
         }
-        if (chart.getSeriesMap().isEmpty()) {
+        if (chart.getSeriesCollection().isEmpty()) {
             throw new ConnectorException("Nothing to draw: all values are empty or non-positive");
         }
         return bytes(chart);
@@ -95,7 +95,8 @@ public class SheetChartRenderer {
 
     private static byte[] bytes(org.knowm.xchart.internal.chartpart.Chart<?, ?> chart) {
         try {
-            return BitmapEncoder.getBitmapBytes(chart, BitmapEncoder.BitmapFormat.PNG);
+            // ChartEncoder is the 4.x replacement for the deprecated BitmapEncoder.
+            return ChartEncoder.getBytes(chart, "png");
         } catch (IOException e) {
             throw new ConnectorException("Failed to render chart: " + e.getMessage(), e);
         }

@@ -5,9 +5,9 @@ plugins {
 
 group = "ru.agimate"
 
-// Codegen tool versions; runtime artifact versions come from the root constraints block —
-// keep the two in sync when bumping.
-val grpcVersion = "1.84.1"
+// Codegen tool versions; runtime artifact versions come from the root build's grpc-java.version
+// BOM property and constraints — keep the two in sync when bumping.
+val grpcVersion = "1.86.0"
 val protobufVersion = "4.36.2"
 
 java {

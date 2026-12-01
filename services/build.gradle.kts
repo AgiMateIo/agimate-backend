@@ -12,6 +12,9 @@ plugins {
  */
 allprojects {
     version = findProperty("buildVersion") ?: "0.5.3"
+    // Spring Boot's BOM imports grpc-bom through this property, and the dependency-management
+    // rule it creates wins over our own constraints — so this is what actually selects gRPC.
+    extra["grpc-java.version"] = "1.86.0"
 }
 
 allprojects {
@@ -30,12 +33,12 @@ allprojects {
                 // gRPC/protobuf — one version for agentworker-proto, control-api and agent-worker
                 // (gRPC artifacts must move in lockstep). Codegen tool artifacts (protoc,
                 // protoc-gen-grpc-java) live in libs/agentworker-proto — bump them together.
-                implementation("io.grpc:grpc-netty-shaded:1.84.1")
-                implementation("io.grpc:grpc-protobuf:1.84.1")
-                implementation("io.grpc:grpc-stub:1.84.1")
-                implementation("io.grpc:grpc-services:1.84.1")
-                implementation("io.grpc:grpc-inprocess:1.84.1")
-                implementation("io.grpc:grpc-testing:1.84.1")
+                implementation("io.grpc:grpc-netty-shaded:1.86.0")
+                implementation("io.grpc:grpc-protobuf:1.86.0")
+                implementation("io.grpc:grpc-stub:1.86.0")
+                implementation("io.grpc:grpc-services:1.86.0")
+                implementation("io.grpc:grpc-inprocess:1.86.0")
+                implementation("io.grpc:grpc-testing:1.86.0")
                 implementation("com.google.protobuf:protobuf-java:4.36.2")
                 implementation("com.google.protobuf:protobuf-java-util:4.36.2")
 
@@ -75,12 +78,12 @@ allprojects {
 
                 // Рендер PNG-графиков sheets-коннектора: Apache 2.0, поверх Java2D. Транзитивы
                 // есть — бэкенды SVG/EPS и PDF; они отрезаны в control-api, см. там же почему
-                implementation("org.knowm.xchart:xchart:3.8.8")
+                implementation("org.knowm.xchart:xchart:4.0.4")
 
                 // Импорт/экспорт xlsx в sheets-коннекторе: Apache 2.0, стриминговый, без xmlbeans
                 // (Apache POI тянет десятки мегабайт ради формата, нужного только на краях потока)
-                implementation("org.dhatim:fastexcel:0.19.0")
-                implementation("org.dhatim:fastexcel-reader:0.19.0")
+                implementation("org.dhatim:fastexcel:0.20.3")
+                implementation("org.dhatim:fastexcel-reader:0.20.3")
             }
         }
     }
