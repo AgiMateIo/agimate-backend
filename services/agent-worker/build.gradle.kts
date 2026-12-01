@@ -4,7 +4,7 @@ plugins {
     id("io.spring.dependency-management")
 }
 
-val springAiVersion = "2.0.2"
+val springAiVersion = "2.1.0"
 
 group = "ru.agimate.agentworker"
 

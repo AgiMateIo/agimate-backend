@@ -78,7 +78,7 @@ dependencies {
     implementation("org.dhatim:fastexcel-reader")
 
     // S3-совместимое хранилище файлового слоя коннекторов (docs/connectors/files.md)
-    implementation(platform("software.amazon.awssdk:bom:2.59.4"))
+    implementation(platform("software.amazon.awssdk:bom:2.59.14"))
     implementation("software.amazon.awssdk:s3")
 
     implementation("dev.dbos:transact:1.3.0")

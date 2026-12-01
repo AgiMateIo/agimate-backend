@@ -1,5 +1,5 @@
 # Multi-stage build for control-api
-FROM eclipse-temurin:25-jdk AS builder
+FROM eclipse-temurin:25.0.5.1_2-jdk AS builder
 
 # Temurin 25 offers the hybrid X25519MLKEM768 group by default, and the deploy runner's
 # network path terminates the TLS 1.3 handshake to Maven Central when it is offered —
@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew :control-api:bootJar --no-
 # library is built against glibc and dies in relocation on musl (__isnan: symbol not found),
 # surfacing as a JVM SIGSEGV as soon as the SSL context is built. Kept in step with the other
 # two services — agent-worker hits the same wall from the client side.
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25.0.5.1_2-jre
 
 WORKDIR /app
 

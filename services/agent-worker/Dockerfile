@@ -1,5 +1,5 @@
 # Multi-stage build for agent-worker
-FROM eclipse-temurin:25-jdk AS builder
+FROM eclipse-temurin:25.0.5.1_2-jdk AS builder
 
 # Temurin 25 offers the hybrid X25519MLKEM768 group by default, and the deploy runner's
 # network path terminates the TLS 1.3 handshake to Maven Central when it is offered —
@@ -46,7 +46,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew :agent-worker:bootJar --no
 # which surfaces as a JVM SIGSEGV inside netty_internal_tcnative_SSLContext_JNI_OnLoad the
 # moment a TLS context is created. Invisible locally, where compose runs the worker with
 # AGENT_GRPC_USE_TLS=false over a shared loopback and no SSL context is ever built.
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25.0.5.1_2-jre
 
 WORKDIR /app
 

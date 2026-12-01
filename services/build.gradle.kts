@@ -1,6 +1,6 @@
 plugins {
     java
-    id("org.springframework.boot") version "4.1.2" apply false
+    id("org.springframework.boot") version "4.2.0" apply false
     id("org.asciidoctor.jvm.convert") version "4.0.5" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
 }
@@ -39,7 +39,7 @@ allprojects {
                 implementation("com.google.protobuf:protobuf-java:4.36.2")
                 implementation("com.google.protobuf:protobuf-java-util:4.36.2")
 
-                implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.0")
+                implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1")
                 implementation("org.springframework.boot:spring-boot-dependencies")
                 implementation("org.springframework.boot:spring-boot-starter-data-jpa")
                 implementation("org.springframework.boot:spring-boot-starter-web")

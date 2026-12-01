@@ -1,5 +1,5 @@
 # Multi-stage build for user-api
-FROM eclipse-temurin:25-jdk AS builder
+FROM eclipse-temurin:25.0.5.1_2-jdk AS builder
 
 # Temurin 25 offers the hybrid X25519MLKEM768 group by default, and the deploy runner's
 # network path terminates the TLS 1.3 handshake to Maven Central when it is offered —
@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew :user-api:bootJar --no-dae
 # netty-tcnative (its native TLS library is glibc-linked and faults on musl). user-api does
 # not terminate TLS itself today, but one base image across the three services means a gRPC
 # or TLS dependency added here later cannot reintroduce the same crash.
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25.0.5.1_2-jre
 
 WORKDIR /app
 

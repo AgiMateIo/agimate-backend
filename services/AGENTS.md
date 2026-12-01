@@ -8,7 +8,7 @@ only matter when you change Java code.
 
 Run every Gradle command from `services/`.
 
-- **Toolchain:** Java **25** (every module sets `languageVersion = 25`). Gradle 9.8 is the wrapper;
+- **Toolchain:** Java **25** (every module sets `languageVersion = 25`). Gradle 9.9.3 is the wrapper;
   Gradle detects JDK 25 in the usual install locations, but exporting `JAVA_HOME` removes ambiguity
   when the shell default is 21.
 - **No infrastructure needed:** `build` and `test` never touch PostgreSQL, Centrifugo or
