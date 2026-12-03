@@ -2,7 +2,7 @@ package ru.agimate.agentworker.config;
 
 import dev.dbos.transact.DBOS;
 import dev.dbos.transact.config.DBOSConfig;
-import dev.dbos.transact.workflow.Queue;
+import dev.dbos.transact.workflow.QueueOptions;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
@@ -17,11 +17,11 @@ import ru.agimate.agentworker.workers.AgentRunWorkflow;
 import ru.agimate.agentworker.workers.Queues;
 
 /**
- * Composition root for the DBOS surface. Builds the {@link DBOS} instance, registers the queues and
- * the workflow proxies (matching control-api's producer contract — {@code AgentRunWorkflow}/
- * {@code run_agent}/{@code default} on the partitioned {@code agent_exec}), and launches/stops the
- * executor via Spring's lifecycle. Registration happens at construction (before launch);
- * {@code launch()} runs on {@link #start()} once the context is ready.
+ * Composition root for the DBOS surface. Builds the {@link DBOS} instance, registers the workflow
+ * proxies (matching control-api's producer contract — {@code AgentRunWorkflow}/{@code run_agent}/
+ * {@code default} on the partitioned {@code agent_exec}), and launches/stops the executor via
+ * Spring's lifecycle. The proxy is registered at construction; the database-backed queue is
+ * registered in {@link #start()} right after launch, as that API requires.
  */
 @Slf4j
 @Component
@@ -54,24 +54,6 @@ public class DbosRuntime implements SmartLifecycle {
         }
         this.dbos = new DBOS(config);
 
-        // The run queue is partitioned by session with concurrency=1: DBOS applies queue limits
-        // per partition, so this means exactly one executing run per session across the fleet. No
-        // worker-level cap is expressible on a partitioned queue (both concurrency and
-        // workerConcurrency are applied per partition) — per-worker load on the model provider is
-        // bounded by the LlmCall semaphore instead, and a run waiting on a model or a tool parks a
-        // virtual thread, not a platform one (on Java 21+ DBOS executes workflows on virtual threads);
-        // memory per run is bounded by the tool-output cap.
-        //
-        // The two claims above are about DBOS internals, not about our code, and nothing here
-        // fails loudly if they stop holding — a lost single-writer guarantee shows up as
-        // interleaved history, not as an exception. Read off dev.dbos:transact 1.3.0: a legacy
-        // partitioned queue still maps its concurrency onto partitionConcurrency
-        // (Queue.resolveLimits), QueuesDAO.startQueuedWorkflows enforces limits per that scope,
-        // and workflows run on newVirtualThreadPerTaskExecutor; re-read on the next version bump.
-        dbos.registerQueue(new Queue(Queues.RUN_QUEUE)
-                .withPartitioningEnabled(true)
-                .withConcurrency(1));
-
         AgentRunner runner = new AgentRunner(dbos, client,
                 new LlmCall(client, modelFactory, mapper, templates, props.getConcurrency().getLlm(),
                         props.getLlm()),
@@ -87,6 +69,23 @@ public class DbosRuntime implements SmartLifecycle {
     @Override
     public void start() {
         dbos.launch();
+
+        // Database-backed queues are registered after launch. partitionConcurrency applies per
+        // partition key, and the producer partitions by session, so this is exactly one executing
+        // run per session across the fleet. A queue-wide concurrency would bound the fleet instead,
+        // which the session contract does not ask for; per-worker load on the model provider is
+        // bounded by the LlmCall semaphore, a run waiting on a model or a tool parks a virtual
+        // thread (DBOS executes workflows on virtual threads), and memory per run is bounded by the
+        // tool-output cap.
+        //
+        // This is about DBOS internals, not our code, and nothing fails loudly if it stops
+        // holding — a lost single-writer guarantee shows up as interleaved history, not as an
+        // exception. Read off dev.dbos:transact 1.4.0: QueuesDAO.startQueuedWorkflows enforces the
+        // limit per partition and takes an advisory lock on the scope it spends, and the batched
+        // partitioned dequeue locks each partition it claims, so the limit is exact across
+        // executors; re-read on the next version bump.
+        dbos.registerQueue(Queues.RUN_QUEUE, new QueueOptions().withPartitionConcurrency(1));
+
         running = true;
         log.info("DBOS launched; listening on queue {} (workflow {})", Queues.RUN_QUEUE, Queues.RUN_WORKFLOW);
     }
