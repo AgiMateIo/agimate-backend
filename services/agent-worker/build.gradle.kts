@@ -46,7 +46,8 @@ dependencies {
     implementation("io.projectreactor:reactor-core")
 
     // DBOS durable workflows / queues (same lib the control-api producer uses).
-    implementation("dev.dbos:transact:1.3.0")
+    // Both services move together: a 1.4 DBOSClient refuses a system schema below version 130.
+    implementation("dev.dbos:transact:1.4.0")
 
     // Bounded cache for per-credentials chat models (reuses the underlying HTTP clients).
     implementation("com.github.ben-manes.caffeine:caffeine")

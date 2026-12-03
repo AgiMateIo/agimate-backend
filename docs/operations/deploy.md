@@ -107,7 +107,46 @@ one is sent through.
 
 **Startup order on a `dev.dbos:transact` upgrade: agent-worker first, then control-api.** Only the
 worker's DBOS runtime migrates the shared system schema at launch; control-api's `DBOSClient` never
-migrates and fails enqueues until the schema is current.
+migrates — since 1.4 it refuses to start against a schema below version 130.
+
+#### Upgrade runbook (1.4.0, schema 130)
+
+1. **Drain.** Stop the triggers and wait for the DBOS queues (`agent_exec`) to empty. On a mixed
+   1.3/1.4 fleet the queue concurrency limit is briefly not exact — 1.3 claimers do not take the
+   advisory lock — so runs must not be crossing the deploy. See
+   [contracts/worker-protocol.md](../contracts/worker-protocol.md#модель-согласованности).
+2. **agent-worker → 1.4.0.** `withMigrate(true)` applies migrations `125 → 130` on the first start.
+   Wait for `DBOS launched` in the log and check the version:
+
+   ```sql
+   SELECT version FROM "dbos".dbos_migrations ORDER BY version DESC LIMIT 1;  -- 130
+   ```
+
+   This release also moves `agent_exec` from a static in-memory queue to a database-backed one: the
+   worker registers it right after launch, so the row appears within a second and is what the
+   dequeue reads:
+
+   ```sql
+   SELECT name, partition_concurrency, partition_queue
+   FROM "dbos".queues WHERE name = 'agent_exec';
+   -- partition_concurrency = 1, partition_queue = false
+   ```
+
+3. **control-api → 1.4.0.** A 1.4 `DBOSClient` on schema 125 fails at start, so it must not go
+   before the worker has migrated. Enqueue needs no queue row, so the producer may stay up while
+   the worker is replaced; a run enqueued in that window waits and is picked up by the new worker.
+
+Migration 130 recreates the SQL function `send_message` (its fourth parameter is renamed
+`idempotency_key` → `message_id`). Java never calls it — `DBOSClient.send` inserts into
+`notifications` directly — so nothing in the code changes, and grants matter only if SQL outside
+this repository calls the function: it ends up owned by the role that ran the migration.
+
+Suspend mode — a `dev.dbos:transact-enterprise` feature that needs a key — stays off.
+
+**Rolling back to 1.3 needs no schema rollback:** migrations 126–130 remove nothing and a 1.3
+executor runs on schema 130. The 1.4 rollback caveats apply to suspend mode only, which we do not
+use. A 1.3 worker keeps its static `agent_exec` and ignores the database row; it logs a WARN about a
+database-backed queue sharing the static name — expected, not an error.
 
 ### Outbound TLS trust (control-api, agent-worker)
 

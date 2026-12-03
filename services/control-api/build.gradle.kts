@@ -81,7 +81,9 @@ dependencies {
     implementation(platform("software.amazon.awssdk:bom:2.59.14"))
     implementation("software.amazon.awssdk:s3")
 
-    implementation("dev.dbos:transact:1.3.0")
+    // The producer side of the DBOS queue. A 1.4 client never migrates and requires system schema
+    // version 130, so deploy order on a bump is agent-worker (migrates) first, control-api second.
+    implementation("dev.dbos:transact:1.4.0")
 
     implementation("org.opensolutionlab.httpclients:javacent:2.0.0")
 
