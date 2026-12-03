@@ -129,8 +129,14 @@ migrates — since 1.4 it refuses to start against a schema below version 130.
    ```sql
    SELECT name, partition_concurrency, partition_queue
    FROM "dbos".queues WHERE name = 'agent_exec';
-   -- partition_concurrency = 1, partition_queue = false
+   -- partition_concurrency = 1, partition_queue = true
    ```
+
+   `partition_queue` is a derived column in 1.4: `QueuesDAO.bindQueueParams` writes
+   `Queue.isPartitioned()` into it, i.e. "legacy flag or any per-partition limit", so it reads
+   `true` for a queue partitioned by its limits. Legacy mode is the row with the flag set and no
+   partition limit at all (`partition_queue = true AND partition_concurrency IS NULL`), and that is
+   what must not appear.
 
 3. **control-api → 1.4.0.** A 1.4 `DBOSClient` on schema 125 fails at start, so it must not go
    before the worker has migrated. Enqueue needs no queue row, so the producer may stay up while
