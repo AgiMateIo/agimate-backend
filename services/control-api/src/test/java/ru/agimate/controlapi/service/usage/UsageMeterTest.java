@@ -174,6 +174,90 @@ class UsageMeterTest {
     }
 
     @Nested
+    @DisplayName("недоверенный отчёт работника")
+    class UntrustedReport {
+
+        @Test
+        @DisplayName("отрицательная сумма — не факт: режим прайсера, cost_rub пуст")
+        void negativeReportedCostFallsBackToEstimate() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(new BigDecimal("-90"), null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyNoInteractions(moneyToPoints);
+        }
+
+        @Test
+        @DisplayName("нулевая сумма — не факт: бесплатный вызов не подменяет оценку")
+        void zeroReportedCostFallsBackToEstimate() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(BigDecimal.ZERO, null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyNoInteractions(moneyToPoints);
+        }
+
+        @Test
+        @DisplayName("сумма выше MAX_REPORTED_COST_RUB — не цена")
+        void overBoundReportedCostFallsBackToEstimate() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(LlmUsageReport.MAX_REPORTED_COST_RUB.add(BigDecimal.ONE), null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyNoInteractions(moneyToPoints);
+        }
+
+        @Test
+        @DisplayName("сумма с мантиссой длиннее 30 знаков — не цена")
+        void overPreciseReportedCostFallsBackToEstimate() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(new BigDecimal("1." + "0".repeat(29) + "1"), null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyNoInteractions(moneyToPoints);
+        }
+
+        @Test
+        @DisplayName("сумма ровно на верхней границе — ещё цена")
+        void costAtTheBoundIsAccepted() {
+            BigDecimal max = LlmUsageReport.MAX_REPORTED_COST_RUB;
+            when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
+            when(moneyToPoints.reported(max)).thenReturn(Optional.of(Points.of(new BigDecimal("100"))));
+            journalInsertReturns(1);
+
+            meter.recordLlm(llmReport(max, null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("100.000000"), PricingMode.REPORTED,
+                    max, new BigDecimal("90"), NOW);
+        }
+
+        @Test
+        @DisplayName("отрицательные токены обнуляются и в журнале, и в бакете")
+        void negativeTokensAreClampedToZero() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(-100, -20, -50, -30, null, null));
+
+            verifyLlmJournal(0, 0, 0, 0, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyLlmBucket(0L, new BigDecimal("1.500000"), BUCKET);
+        }
+
+        private void estimateWithInsert() {
+            when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
+            journalInsertReturns(1);
+        }
+    }
+
+    @Nested
     @DisplayName("тул-вызов")
     class ToolCall {
 
