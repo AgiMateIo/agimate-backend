@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Call ids are minted here, {@code runId-n} with {@code n} the ordinal of the call within the
  * run (replayed calls included), so a replay mints the same id — it seeds the tool call ids the
- * backend keys idempotency on, and keys {@code llm_usage_log}.
+ * backend keys idempotency on, and keys {@code usage_log}.
  */
 @Slf4j
 class LlmCallDispatcher implements AgiMateAgent.LlmCaller {

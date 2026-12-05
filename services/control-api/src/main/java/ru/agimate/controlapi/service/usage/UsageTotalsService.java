@@ -7,8 +7,8 @@ import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ToolScope;
@@ -34,7 +34,7 @@ import java.util.UUID;
 public class UsageTotalsService {
 
     private final UsageCounterRepository counterRepository;
-    private final LlmUsageLogRepository logRepository;
+    private final UsageLogRepository logRepository;
     private final PlatformLlmProviders platformLlmProviders;
     private final Clock clock;
 

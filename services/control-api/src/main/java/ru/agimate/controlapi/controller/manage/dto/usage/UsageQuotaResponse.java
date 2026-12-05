@@ -1,7 +1,7 @@
 package ru.agimate.controlapi.controller.manage.dto.usage;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
@@ -38,10 +38,10 @@ public record UsageQuotaResponse(
         @Schema(description = "Limit per window in the metric's units")
         long limitAmount
 ) {
-    public static UsageQuotaResponse from(LlmQuota quota) {
+    public static UsageQuotaResponse from(UsageQuota quota) {
         return new UsageQuotaResponse(
                 quota.getId(),
-                quota.getLlmProviderId(),
+                quota.getProviderId(),
                 quota.getResource(),
                 quota.getModelPurpose() == null ? null : LlmPurpose.valueOf(quota.getModelPurpose()),
                 quota.getConnectorCode(),

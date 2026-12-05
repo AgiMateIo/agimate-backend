@@ -5,7 +5,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
@@ -19,7 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> {
+public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
 
     /**
      * Idempotent insert of a journal record: a repeat by {@code call_id} is silently ignored.
@@ -29,10 +29,12 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
      */
     @Modifying
     @Query(value = """
-            INSERT INTO llm_usage_log (call_id, run_id, agent_id, user_id, llm_provider_id, model,
-                                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+            INSERT INTO usage_log (call_id, run_id, agent_id, user_id, provider_id, model,
+                                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                                   resource)
             VALUES (:callId, :runId, :agentId, :userId, :providerId, :model,
-                    :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens)
+                    :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens,
+                    'LLM')
             ON CONFLICT (call_id) DO NOTHING
             """, nativeQuery = true)
     int insertIgnoreDuplicate(@Param("callId") String callId,
@@ -56,11 +58,11 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
      */
     @Modifying
     @Query(value = """
-            INSERT INTO llm_usage_log (call_id, run_id, agent_id, user_id, llm_provider_id, model,
-                                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                                       resource, model_purpose, connector_code, tool_name, connection_id,
-                                       points, pricing_mode, cost_rub, rub_per_usd,
-                                       created_at, updated_at)
+            INSERT INTO usage_log (call_id, run_id, agent_id, user_id, provider_id, model,
+                                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                                   resource, model_purpose, connector_code, tool_name, connection_id,
+                                   points, pricing_mode, cost_rub, rub_per_usd,
+                                   created_at, updated_at)
             VALUES (:callId, :runId, :agentId, :userId, :providerId, :model,
                     :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens,
                     :resource, :modelPurpose, :connectorCode, :toolName, :connectionId,
@@ -93,16 +95,16 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
      * Journal tail of a provider over {@code [from, to)}: the part of a sliding window that no whole
      * bucket covers. Points and tokens are the same quantities the counters accumulate, so a window
      * is buckets plus this tail. The bounds are half-open on purpose — the tail ends exactly where
-     * the first full bucket begins. {@code provider_id} keeps its historical name until the rename.
+     * the first full bucket begins.
      */
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS requests
-            FROM llm_usage_log
+            FROM usage_log
             WHERE user_id = :userId
-              AND llm_provider_id = :providerId
+              AND provider_id = :providerId
               AND resource = 'LLM'
               AND created_at >= :from AND created_at < :to
             """, nativeQuery = true)
@@ -120,10 +122,10 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS requests
-            FROM llm_usage_log
+            FROM usage_log
             WHERE user_id = :userId
               AND model_purpose = :modelPurpose
-              AND llm_provider_id IN (:providerIds)
+              AND provider_id IN (:providerIds)
               AND resource = 'LLM'
               AND created_at >= :from AND created_at < :to
             """, nativeQuery = true)
@@ -139,7 +141,7 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS requests
-            FROM llm_usage_log
+            FROM usage_log
             WHERE user_id = :userId
               AND resource = 'TOOL'
               AND connector_code = :connectorCode
@@ -157,17 +159,17 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
      * half-open, like the single-scope tail; {@code providerIds} must be non-empty.
      */
     @Query("""
-            SELECT u.llmProviderId AS providerId,
+            SELECT u.providerId AS providerId,
                    COALESCE(SUM(u.points), 0) AS points,
                    COALESCE(SUM(u.inputTokens + u.outputTokens + COALESCE(u.cacheWriteTokens, 0)), 0)
                        AS tokens,
                    COUNT(u) AS requests
-            FROM LlmUsageLog u
+            FROM UsageLog u
             WHERE u.userId = :userId
-              AND u.llmProviderId IN :providerIds
+              AND u.providerId IN :providerIds
               AND u.resource = :resource
               AND u.createdAt >= :from AND u.createdAt < :to
-            GROUP BY u.llmProviderId
+            GROUP BY u.providerId
             """)
     List<ProviderUsageSumProjection> sumByProviders(@Param("userId") UUID userId,
                                                     @Param("providerIds") Collection<UUID> providerIds,
@@ -188,14 +190,14 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                    COALESCE(SUM(u.cacheReadTokens), 0) AS cacheReadTokens,
                    COALESCE(SUM(u.cacheWriteTokens), 0) AS cacheWriteTokens,
                    COUNT(u) AS calls
-            FROM LlmUsageLog u
+            FROM UsageLog u
             WHERE u.runId IN :runIds
             GROUP BY u.runId
             """)
     List<RunUsageProjection> sumByRunIds(@Param("runIds") Collection<UUID> runIds);
 
-    Optional<LlmUsageLog> findByCallId(String callId);
+    Optional<UsageLog> findByCallId(String callId);
 
     /** Per-turn spend: a turn carries the id of the LLM call that produced it. */
-    List<LlmUsageLog> findByCallIdIn(Collection<String> callIds);
+    List<UsageLog> findByCallIdIn(Collection<String> callIds);
 }

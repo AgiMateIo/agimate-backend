@@ -22,8 +22,8 @@ import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.Ll
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmProviderModel;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmProviderModelList;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmProviderSetup;
-import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmQuotaItem;
-import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmQuotaList;
+import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.UsageQuotaItem;
+import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.UsageQuotaList;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageItem;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageList;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageQuota;
@@ -31,7 +31,7 @@ import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.Ll
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentLlm;
 import ru.agimate.controlapi.database.entities.LlmProvider;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.entities.PlatformLlm;
 import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
@@ -269,13 +269,13 @@ public class PlatformLlmToolService {
                     + "spent, TOKENS — raw tokens) and per sliding window (THREE_HOURS, DAY, WEEK, "
                     + "MONTH — always ending now)",
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
-    public LlmQuotaList listLlmQuotas(@ToolParam("Provider public ID") String providerId) {
+    public UsageQuotaList listUsageQuotas(@ToolParam("Provider public ID") String providerId) {
         UUID id = requireOwnedProvider(providerId);
         var capped = PlatformToolsSupport.cap(usageQuotaService.list(new ProviderScope(id)).stream()
                 .limit(PlatformToolsSupport.MAX_LISTING + 1)
                 .map(this::toQuotaItem)
                 .toList());
-        return new LlmQuotaList(capped.items(), capped.truncated());
+        return new UsageQuotaList(capped.items(), capped.truncated());
     }
 
     @Tool(name = "create_llm_quota",
@@ -284,14 +284,14 @@ public class PlatformLlmToolService {
                     + "always ending now). Refused with a conflict when a quota for the same window "
                     + "and metric already exists — update it instead",
             annotations = @ToolAnnotations(destructiveHint = false, openWorldHint = false))
-    public LlmQuotaItem createLlmQuota(
+    public UsageQuotaItem createUsageQuota(
             @ToolParam("Provider public ID") String providerId,
             @ToolParam("Metric: POINTS or TOKENS") String metric,
             @ToolParam("Window: THREE_HOURS, DAY, WEEK or MONTH") String window,
             @ToolParam("Limit per window in the metric's units") Long limitAmount) {
         UUID id = requireOwnedProvider(providerId);
         long limit = requireLimit(limitAmount);
-        LlmQuota quota = PlatformToolsSupport.domain(() -> usageQuotaService.create(new ProviderScope(id),
+        UsageQuota quota = PlatformToolsSupport.domain(() -> usageQuotaService.create(new ProviderScope(id),
                 requireEnum(SlidingWindow.class, window, "window"),
                 requireEnum(QuotaMetric.class, metric, "metric"),
                 limit));
@@ -301,12 +301,12 @@ public class PlatformLlmToolService {
     @Tool(name = "update_llm_quota",
             description = "Update the limit of one of your LLM provider's quotas",
             annotations = @ToolAnnotations(destructiveHint = false, openWorldHint = false))
-    public LlmQuotaItem updateLlmQuota(
+    public UsageQuotaItem updateUsageQuota(
             @ToolParam("Provider public ID") String providerId,
             @ToolParam("Quota public ID") String quotaId,
             @ToolParam("New limit per window in the quota's metric units") Long limitAmount) {
         UUID id = requireOwnedProvider(providerId);
-        LlmQuota quota = requireQuotaOfProvider(id, quotaId);
+        UsageQuota quota = requireQuotaOfProvider(id, quotaId);
         return toQuotaItem(PlatformToolsSupport.domain(
                 () -> usageQuotaService.updateLimit(quota.getId(), requireLimit(limitAmount))));
     }
@@ -315,11 +315,11 @@ public class PlatformLlmToolService {
             description = "Delete a quota of one of your LLM providers; that window and metric become "
                     + "unlimited again",
             annotations = @ToolAnnotations(destructiveHint = true, openWorldHint = false))
-    public OperationResult deleteLlmQuota(
+    public OperationResult deleteUsageQuota(
             @ToolParam("Provider public ID") String providerId,
             @ToolParam("Quota public ID") String quotaId) {
         UUID id = requireOwnedProvider(providerId);
-        LlmQuota quota = requireQuotaOfProvider(id, quotaId);
+        UsageQuota quota = requireQuotaOfProvider(id, quotaId);
         PlatformToolsSupport.domain(() -> {
             usageQuotaService.delete(quota.getId());
             return null;
@@ -449,10 +449,10 @@ public class PlatformLlmToolService {
     }
 
     /** The quota must belong to the guarded provider: a resource quota has no provider and is not a tool's. */
-    private LlmQuota requireQuotaOfProvider(UUID providerId, String quotaId) {
-        LlmQuota quota = PlatformToolsSupport.domain(
+    private UsageQuota requireQuotaOfProvider(UUID providerId, String quotaId) {
+        UsageQuota quota = PlatformToolsSupport.domain(
                 () -> usageQuotaService.quota(PlatformToolsSupport.parseUuid(quotaId, "quotaId")));
-        if (!providerId.equals(quota.getLlmProviderId())) {
+        if (!providerId.equals(quota.getProviderId())) {
             throw new ConnectorException("Quota not found");
         }
         return quota;
@@ -528,8 +528,8 @@ public class PlatformLlmToolService {
                 e.isEnabled());
     }
 
-    private LlmQuotaItem toQuotaItem(LlmQuota q) {
-        return new LlmQuotaItem(q.getId().toString(), q.getWindow().name(), q.getMetric().name(),
+    private UsageQuotaItem toQuotaItem(UsageQuota q) {
+        return new UsageQuotaItem(q.getId().toString(), q.getWindow().name(), q.getMetric().name(),
                 q.getLimitAmount());
     }
 

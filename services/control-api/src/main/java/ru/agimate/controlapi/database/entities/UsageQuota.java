@@ -17,29 +17,24 @@ import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 
 import java.util.UUID;
 
 /**
- * Quota at a provider: either the platform one (free tier, USER — «N per user per window») or BYOK
- * (TOTAL — the wallet's ceiling, AGENT — a limit per agent), or a resource quota that is not tied to
- * a provider (an LLM purpose or a connector tool). Rows are templates with no {@code subject_id}:
- * {@code subject_kind} says whose usage the {@code limit_amount} bounds, while a resource row is
- * matched by {@code resource} and its purpose or tool. One active quota per scope, window and metric
- * — kept by the application until the shape-specific constraint arrives.
- *
- * <p>The columns keep their historical names ({@code win}, {@code limit_tokens}) until the rename
- * migration; the entity already uses the target vocabulary.
+ * Quota at a provider — the wallet's ceiling — or a resource quota that is not tied to a provider
+ * (an LLM purpose or a connector tool). A provider row leaves every resource field empty; a resource
+ * row is matched by {@code resource} and its purpose or tool instead of a provider. One active quota
+ * per scope, window and metric is kept by {@code uq_usage_quotas_key}, whose
+ * {@code UNIQUE NULLS NOT DISTINCT} shape JPA cannot express.
  */
 @Entity
-@Table(name = "llm_quotas")
+@Table(name = "usage_quotas")
 @Getter
 @Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class LlmQuota extends BaseEntity {
+public class UsageQuota extends BaseEntity {
 
     @Id
     @Generated
@@ -47,24 +42,19 @@ public class LlmQuota extends BaseEntity {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
-    @Column(name = "llm_provider_id")
-    private UUID llmProviderId;
+    @Column(name = "provider_id")
+    private UUID providerId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "subject_kind", columnDefinition = "TEXT")
-    private UsageSubjectKind subjectKind;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "win", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "window_kind", nullable = false, columnDefinition = "TEXT")
     private SlidingWindow window;
 
-    @Column(name = "limit_tokens", nullable = false)
+    @Column(name = "limit_amount", nullable = false)
     private Long limitAmount;
 
     /**
-     * A resource quota is matched by its shape instead of a subject: LLM rows carry a purpose, TOOL
-     * rows a connector and a tool, and both have no provider and no subject. A provider row leaves
-     * all four empty.
+     * A resource quota is matched by its shape: LLM rows carry a purpose, TOOL rows a connector and
+     * a tool, and both have no provider. A provider row leaves all four empty.
      */
     @Enumerated(EnumType.STRING)
     @Column(name = "resource", columnDefinition = "TEXT")

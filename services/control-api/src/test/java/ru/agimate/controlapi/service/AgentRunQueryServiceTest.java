@@ -23,11 +23,11 @@ import ru.agimate.controlapi.controller.manage.dto.AgentRunTurnResponse;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 
 import java.util.List;
 import java.util.Map;
@@ -57,7 +57,7 @@ class AgentRunQueryServiceTest {
 
     @Mock private AgentRunRepository agentRunRepository;
     @Mock private AgentRunTurnRepository turnRepository;
-    @Mock private LlmUsageLogRepository usageLogRepository;
+    @Mock private UsageLogRepository usageLogRepository;
 
     private AgentRunQueryService service;
 
@@ -228,7 +228,7 @@ class AgentRunQueryServiceTest {
             when(turnRepository.findRunTurnsNewestFirst(eq(RUN_ID), any()))
                     .thenReturn(new PageImpl<>(List.of(assistant, tool)));
             when(usageLogRepository.findByCallIdIn(List.of("wf-llm-9"))).thenReturn(List.of(
-                    LlmUsageLog.builder().callId("wf-llm-9").inputTokens(900).outputTokens(120)
+                    UsageLog.builder().callId("wf-llm-9").inputTokens(900).outputTokens(120)
                             .cacheReadTokens(600).build()));
 
             List<AgentRunTurnResponse> turns = service.listTurns(RUN_ID, USER_ID, 0, 50).getContent();

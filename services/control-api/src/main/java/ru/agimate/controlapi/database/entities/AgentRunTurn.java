@@ -99,7 +99,7 @@ public class AgentRunTurn extends BaseEntity {
     @Column(name = "model", columnDefinition = "TEXT")
     private String model;
 
-    /** DBOS workflow id of this turn's LLM call — the link to {@code llm_usage_log.call_id}. */
+    /** DBOS workflow id of this turn's LLM call — the link to {@code usage_log.call_id}. */
     @Column(name = "call_id", columnDefinition = "TEXT")
     private String callId;
 }

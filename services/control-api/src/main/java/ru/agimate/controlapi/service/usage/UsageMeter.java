@@ -5,8 +5,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -23,7 +23,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UsageMeter {
 
-    private final LlmUsageLogRepository logRepository;
+    private final UsageLogRepository logRepository;
     private final UsageCounterRepository counterRepository;
     private final LlmPricer llmPricer;
     private final ToolPricer toolPricer;

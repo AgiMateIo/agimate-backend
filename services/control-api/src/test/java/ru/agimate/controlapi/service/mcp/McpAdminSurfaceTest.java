@@ -43,7 +43,6 @@ import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderCatalogRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.database.repositories.StoredFileRepository;
 import ru.agimate.controlapi.database.repositories.ToolCallLogRepository;

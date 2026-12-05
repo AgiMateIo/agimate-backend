@@ -4,13 +4,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 
 import java.math.BigDecimal;
@@ -34,11 +33,11 @@ import java.util.UUID;
 @Transactional(readOnly = true, noRollbackFor = QuotaExceededException.class)
 public class UsageQuotaEnforcer {
 
-    private final LlmQuotaRepository quotaRepository;
+    private final UsageQuotaRepository quotaRepository;
     private final UsageTotalsService totalsService;
 
     public void check(QuotaScope scope, UUID userId) {
-        for (LlmQuota quota : quotas(scope)) {
+        for (UsageQuota quota : quotas(scope)) {
             UsageTotalsService.UsageSum used = totalsService.totals(scope, userId, quota.getWindow());
             BigDecimal amount = quota.getMetric() == QuotaMetric.TOKENS
                     ? BigDecimal.valueOf(used.tokens()) : used.points();
@@ -51,17 +50,9 @@ public class UsageQuotaEnforcer {
         }
     }
 
-    private List<LlmQuota> quotas(QuotaScope scope) {
+    private List<UsageQuota> quotas(QuotaScope scope) {
         return switch (scope) {
-            // Provider rows are the legacy USER/TOTAL wallet ceilings. AGENT rows are transitional:
-            // per-agent limits are collapsed in a later task, and enforcing one user-wide meanwhile
-            // would stop every other agent of that user. Resource rows have no subject and are
-            // matched by their own scope.
-            case QuotaScope.ProviderScope s -> quotaRepository.findAllByLlmProviderId(s.providerId())
-                    .stream()
-                    .filter(quota -> quota.getSubjectKind() != null
-                            && quota.getSubjectKind() != UsageSubjectKind.AGENT)
-                    .toList();
+            case QuotaScope.ProviderScope s -> quotaRepository.findAllByProviderId(s.providerId());
             case QuotaScope.LlmScope s -> quotaRepository.findAllByResourceAndModelPurpose(
                     UsageResource.LLM, s.purpose().name());
             case QuotaScope.ToolScope s -> quotaRepository.findAllByResourceAndConnectorCodeAndToolName(
@@ -70,7 +61,7 @@ public class UsageQuotaEnforcer {
     }
 
     /** Russian user-facing text: the run's ERROR message shows it verbatim. */
-    private static String message(LlmQuota quota) {
+    private static String message(UsageQuota quota) {
         return windowName(quota.getWindow()) + " лимит " + metricName(quota.getMetric())
                 + target(quota) + " исчерпан. Лимит освобождается по мере старения трат.";
     }
@@ -88,15 +79,14 @@ public class UsageQuotaEnforcer {
         return metric == QuotaMetric.TOKENS ? "токенов" : "трат";
     }
 
-    private static String target(LlmQuota quota) {
+    private static String target(UsageQuota quota) {
         if (quota.getResource() == UsageResource.LLM) {
             return " на модели для " + purposeName(quota.getModelPurpose());
         }
         if (quota.getResource() == UsageResource.TOOL) {
             return " на инструмент «" + quota.getConnectorCode() + "." + quota.getToolName() + "»";
         }
-        return quota.getSubjectKind() == UsageSubjectKind.TOTAL
-                ? " на провайдера" : " на пользователя";
+        return " на провайдера";
     }
 
     private static String purposeName(String purpose) {

@@ -6,11 +6,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.usage.ToolPrice;
 import ru.agimate.controlapi.service.usage.ToolPricer;
 
@@ -33,7 +33,7 @@ public class WebSearchQuotaBootstrap {
     private static final String CONNECTOR_CODE = WebConnectorService.CONNECTOR_CODE;
     private static final String TOOL_NAME = WebToolService.SEARCH_TOOL;
 
-    private final LlmQuotaRepository quotaRepository;
+    private final UsageQuotaRepository quotaRepository;
     private final ToolPricer toolPricer;
     private final WebProperties webProperties;
 
@@ -72,7 +72,7 @@ public class WebSearchQuotaBootstrap {
         if (exists) {
             return;
         }
-        quotaRepository.save(LlmQuota.builder()
+        quotaRepository.save(UsageQuota.builder()
                 .resource(UsageResource.TOOL)
                 .connectorCode(CONNECTOR_CODE)
                 .toolName(TOOL_NAME)

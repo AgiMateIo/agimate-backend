@@ -15,12 +15,11 @@ import ru.agimate.controlapi.controller.manage.dto.usage.CreateUsageQuotaRequest
 import ru.agimate.controlapi.controller.manage.dto.usage.UpdateUsageQuotaRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.UsageQuotaResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
@@ -78,14 +77,14 @@ class ManageUsageQuotaControllerTest {
                 .name("platform").build();
     }
 
-    private static LlmQuota providerQuota() {
-        return LlmQuota.builder().id(QUOTA_ID).llmProviderId(PROVIDER_ID)
-                .subjectKind(UsageSubjectKind.TOTAL).window(SlidingWindow.DAY)
+    private static UsageQuota providerQuota() {
+        return UsageQuota.builder().id(QUOTA_ID).providerId(PROVIDER_ID)
+                .window(SlidingWindow.DAY)
                 .metric(QuotaMetric.POINTS).limitAmount(100L).build();
     }
 
-    private static LlmQuota toolQuota() {
-        return LlmQuota.builder().id(QUOTA_ID).resource(UsageResource.TOOL)
+    private static UsageQuota toolQuota() {
+        return UsageQuota.builder().id(QUOTA_ID).resource(UsageResource.TOOL)
                 .connectorCode("web").toolName("web_search").window(SlidingWindow.DAY)
                 .metric(QuotaMetric.POINTS).limitAmount(5L).build();
     }
@@ -147,7 +146,7 @@ class ManageUsageQuotaControllerTest {
         @DisplayName("владелец меняет лимит и удаляет квоту")
         void ownerUpdatesAndDeletes() {
             when(usageQuotaService.quota(QUOTA_ID)).thenReturn(providerQuota());
-            when(usageQuotaService.scopeOf(any(LlmQuota.class))).thenReturn(new ProviderScope(PROVIDER_ID));
+            when(usageQuotaService.scopeOf(any(UsageQuota.class))).thenReturn(new ProviderScope(PROVIDER_ID));
             when(llmProviderService.requireOwnedOrPlatformAdmin(PROVIDER_ID, USER_ID, false))
                     .thenReturn(ownedProvider());
             when(usageQuotaService.updateLimit(QUOTA_ID, 50L)).thenReturn(providerQuota());

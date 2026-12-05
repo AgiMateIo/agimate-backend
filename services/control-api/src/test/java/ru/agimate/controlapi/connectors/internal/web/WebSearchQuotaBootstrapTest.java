@@ -8,12 +8,12 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.annotation.Order;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.usage.Points;
 import ru.agimate.controlapi.service.usage.ToolPrice;
 import ru.agimate.controlapi.service.usage.ToolPricer;
@@ -42,7 +42,7 @@ class WebSearchQuotaBootstrapTest {
     private static final int DAILY_LIMIT = 100;
 
     @Mock
-    private LlmQuotaRepository quotaRepository;
+    private UsageQuotaRepository quotaRepository;
 
     @Mock
     private ToolPricer toolPricer;
@@ -63,7 +63,7 @@ class WebSearchQuotaBootstrapTest {
 
         bootstrap.bootstrap(DAILY_LIMIT);
 
-        LlmQuota quota = captureSaved();
+        UsageQuota quota = captureSaved();
         assertEquals(UsageResource.TOOL, quota.getResource());
         assertEquals(CONNECTOR, quota.getConnectorCode());
         assertEquals(TOOL, quota.getToolName());
@@ -133,8 +133,8 @@ class WebSearchQuotaBootstrapTest {
                 .thenReturn(new ToolPrice(points, PricingMode.ESTIMATE));
     }
 
-    private LlmQuota captureSaved() {
-        ArgumentCaptor<LlmQuota> saved = ArgumentCaptor.forClass(LlmQuota.class);
+    private UsageQuota captureSaved() {
+        ArgumentCaptor<UsageQuota> saved = ArgumentCaptor.forClass(UsageQuota.class);
         verify(quotaRepository).save(saved.capture());
         return saved.getValue();
     }

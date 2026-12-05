@@ -13,7 +13,7 @@ import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmProviderModel;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.AgentSessionScope;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
@@ -23,7 +23,7 @@ import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.service.llm.ChatCompletionsHttp;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
@@ -68,7 +68,7 @@ class SessionCompactionServiceTest {
     @Mock private AgentSessionRepository sessionRepository;
     @Mock private AgentRunRepository runRepository;
     @Mock private AgentRunTurnRepository turnRepository;
-    @Mock private LlmUsageLogRepository usageLogRepository;
+    @Mock private UsageLogRepository usageLogRepository;
     @Mock private LlmProviderModelRepository providerModelRepository;
     @Mock private LlmModelDefaultsRepository modelDefaultsRepository;
     @Mock private LlmCredentialsResolver credentialsResolver;
@@ -104,8 +104,8 @@ class SessionCompactionServiceTest {
                 .role(AgentTurnRole.ASSISTANT).callId("call-1").build();
         when(turnRepository.findFirstByRunIdAndRoleAndTurnIndexGreaterThanEqualOrderByTurnIndexAsc(
                 runId, AgentTurnRole.ASSISTANT, 0)).thenReturn(Optional.of(answer));
-        when(usageLogRepository.findByCallId("call-1")).thenReturn(Optional.of(LlmUsageLog.builder()
-                .llmProviderId(PROVIDER_ID).model("m").inputTokens(tokens).build()));
+        when(usageLogRepository.findByCallId("call-1")).thenReturn(Optional.of(UsageLog.builder()
+                .providerId(PROVIDER_ID).model("m").inputTokens(tokens).build()));
         when(providerModelRepository.findByLlmProviderIdAndModel(PROVIDER_ID, "m"))
                 .thenReturn(Optional.of(LlmProviderModel.builder().contextWindow(100_000).build()));
     }

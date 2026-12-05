@@ -6,12 +6,11 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.controller.manage.dto.llm.AgentLlmResponse;
 import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.dto.llm.LlmUsageSnapshot;
 import ru.agimate.controlapi.service.usage.UsageTotalsService;
@@ -40,7 +39,7 @@ import java.util.stream.Collectors;
 public class LlmUsageQueryService {
 
     private final LlmProviderRepository llmProviderRepository;
-    private final LlmQuotaRepository quotaRepository;
+    private final UsageQuotaRepository quotaRepository;
     private final UsageTotalsService totalsService;
     private final Clock clock;
 
@@ -49,7 +48,7 @@ public class LlmUsageQueryService {
         if (subjects.isEmpty()) {
             return List.of();
         }
-        Map<UUID, List<LlmQuota>> quotas = providerQuotas(subjects);
+        Map<UUID, List<UsageQuota>> quotas = providerQuotas(subjects);
         Map<SlidingWindow, Map<UUID, UsageSum>> totals = totalsByWindow(subjects, userId);
         return subjects.stream()
                 .map(subject -> toResponse(subject,
@@ -67,7 +66,7 @@ public class LlmUsageQueryService {
         if (subjects.isEmpty()) {
             return List.of();
         }
-        Map<UUID, List<LlmQuota>> quotas = providerQuotas(subjects);
+        Map<UUID, List<UsageQuota>> quotas = providerQuotas(subjects);
         Map<SlidingWindow, Map<UUID, UsageSum>> totals = totalsByWindow(subjects, userId);
         return subjects.stream()
                 .map(subject -> toSnapshot(subject,
@@ -85,14 +84,13 @@ public class LlmUsageQueryService {
         return totals;
     }
 
-    /** Quotas are templates without a subject: the provider's non-AGENT rows bound every subject. */
-    private Map<UUID, List<LlmQuota>> providerQuotas(List<Subject> subjects) {
+    /** Quotas are templates without a subject: the provider's rows bound every subject. */
+    private Map<UUID, List<UsageQuota>> providerQuotas(List<Subject> subjects) {
         List<UUID> providerIds = subjects.stream().map(s -> s.provider().getId()).distinct().toList();
-        return quotaRepository.findAllByLlmProviderIdIn(providerIds).stream()
-                .filter(quota -> quota.getLlmProviderId() != null)
-                .filter(quota -> quota.getSubjectKind() != null
-                        && quota.getSubjectKind() != UsageSubjectKind.AGENT)
-                .collect(Collectors.groupingBy(LlmQuota::getLlmProviderId));
+        return quotaRepository.findAllByProviderIdIn(providerIds).stream()
+                // groupingBy throws on a null key; a resource row is never a provider's quota.
+                .filter(quota -> quota.getProviderId() != null)
+                .collect(Collectors.groupingBy(UsageQuota::getProviderId));
     }
 
     /** Which subject each provider is asked about — the perspective the class comment describes. */
@@ -110,7 +108,7 @@ public class LlmUsageQueryService {
         return subjects;
     }
 
-    private List<WindowUsage> windows(Subject subject, List<LlmQuota> quotas,
+    private List<WindowUsage> windows(Subject subject, List<UsageQuota> quotas,
                                       Map<SlidingWindow, Map<UUID, UsageSum>> totals) {
         LocalDateTime now = LocalDateTime.now(clock);
         UUID providerId = subject.provider().getId();
@@ -129,13 +127,13 @@ public class LlmUsageQueryService {
     }
 
     /** The usage the quota compares against, in the quota's own units. */
-    private static BigDecimal remaining(LlmQuota quota, UsageSum sum) {
+    private static BigDecimal remaining(UsageQuota quota, UsageSum sum) {
         BigDecimal used = quota.getMetric() == QuotaMetric.TOKENS
                 ? BigDecimal.valueOf(sum.tokens()) : sum.points();
         return BigDecimal.valueOf(quota.getLimitAmount()).subtract(used).max(BigDecimal.ZERO);
     }
 
-    private LlmUsageResponse toResponse(Subject subject, List<LlmQuota> quotas,
+    private LlmUsageResponse toResponse(Subject subject, List<UsageQuota> quotas,
                                         Map<SlidingWindow, Map<UUID, UsageSum>> totals) {
         LlmProvider provider = subject.provider();
         return new LlmUsageResponse(
@@ -151,7 +149,7 @@ public class LlmUsageQueryService {
                         .toList());
     }
 
-    private LlmUsageSnapshot toSnapshot(Subject subject, List<LlmQuota> quotas,
+    private LlmUsageSnapshot toSnapshot(Subject subject, List<UsageQuota> quotas,
                                         Map<SlidingWindow, Map<UUID, UsageSum>> totals) {
         LlmProvider provider = subject.provider();
         return new LlmUsageSnapshot(

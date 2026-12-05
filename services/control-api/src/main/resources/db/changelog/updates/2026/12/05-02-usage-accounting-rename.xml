@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Wave C of docs/decisions/llm-quota-by-purpose.md: the binary that read the old names is gone,
+         so the journal and the quotas take their canonical names. Indexes follow their table/column
+         automatically in PostgreSQL; only the constraint names below are new. -->
+
+    <changeSet id="rename-usage-accounting-tables" author="agimate">
+        <renameTable oldTableName="llm_usage_log" newTableName="usage_log"/>
+        <renameColumn tableName="usage_log" oldColumnName="llm_provider_id"
+                      newColumnName="provider_id" columnDataType="UUID"/>
+
+        <renameTable oldTableName="llm_quotas" newTableName="usage_quotas"/>
+        <renameColumn tableName="usage_quotas" oldColumnName="llm_provider_id"
+                      newColumnName="provider_id" columnDataType="UUID"/>
+        <renameColumn tableName="usage_quotas" oldColumnName="win"
+                      newColumnName="window_kind" columnDataType="TEXT"/>
+        <renameColumn tableName="usage_quotas" oldColumnName="limit_tokens"
+                      newColumnName="limit_amount" columnDataType="BIGINT"/>
+    </changeSet>
+
+    <!-- The old quota vocabulary had three subjects on one provider; the canonical row has one wallet
+         ceiling. AGENT rows cannot be mapped (a provider-wide limit would stop every other agent of
+         the user), so they are dropped. USER and TOTAL collapse to the same row: the stricter limit
+         wins, and the duplicate disappears. Window partitions treat NULL as equal, which is required
+         for the canonical rows created before this migration (they already have no subject). -->
+    <changeSet id="migrate-usage-quota-rows" author="agimate">
+        <sql>
+            DELETE FROM usage_quotas WHERE subject_kind = 'AGENT';
+
+            WITH limits AS (
+                SELECT id,
+                       MIN(limit_amount) OVER (
+                           PARTITION BY provider_id, resource, model_purpose, connector_code,
+                                        tool_name, window_kind, metric
+                       ) AS min_limit
+                FROM usage_quotas
+            )
+            UPDATE usage_quotas q
+            SET limit_amount = limits.min_limit
+            FROM limits
+            WHERE q.id = limits.id;
+
+            DELETE FROM usage_quotas q
+            USING (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY provider_id, resource, model_purpose, connector_code,
+                                        tool_name, window_kind, metric
+                           ORDER BY id
+                       ) AS rn
+                FROM usage_quotas
+            ) ranked
+            WHERE q.id = ranked.id AND ranked.rn > 1;
+
+            ALTER TABLE usage_quotas DROP COLUMN subject_kind;
+        </sql>
+    </changeSet>
+
+    <!-- One key for both scopes: a provider row has no resource fields, a resource row has no
+         provider. The NULLS NOT DISTINCT key is what lets an LLM and a TOOL row coexist with their
+         NULL columns unpadded — JPA cannot express it, so the entity declares no unique constraint. -->
+    <changeSet id="add-usage-quota-constraints" author="agimate">
+        <sql>
+            ALTER TABLE usage_quotas
+                ADD CONSTRAINT chk_usage_quotas_shape CHECK (
+                    (provider_id IS NOT NULL
+                        AND resource IS NULL AND model_purpose IS NULL
+                        AND connector_code IS NULL AND tool_name IS NULL)
+                    OR
+                    (provider_id IS NULL AND resource = 'LLM'
+                        AND model_purpose IS NOT NULL
+                        AND connector_code IS NULL AND tool_name IS NULL)
+                    OR
+                    (provider_id IS NULL AND resource = 'TOOL'
+                        AND connector_code IS NOT NULL AND tool_name IS NOT NULL
+                        AND model_purpose IS NULL)
+                );
+
+            ALTER TABLE usage_quotas
+                ADD CONSTRAINT uq_usage_quotas_key UNIQUE NULLS NOT DISTINCT
+                    (provider_id, resource, model_purpose, connector_code, tool_name,
+                     window_kind, metric);
+        </sql>
+    </changeSet>
+
+    <!-- Every pre-rename journal row is an LLM call: the tool resource only arrived with Wave B, and
+         those rows already carry it. Historical LLM rows cannot recover their purpose, so
+         model_purpose stays null for them; the shape check only pins the fields the resource owns. -->
+    <changeSet id="backfill-usage-log-resource" author="agimate">
+        <sql>
+            UPDATE usage_log SET resource = 'LLM' WHERE resource IS NULL;
+            ALTER TABLE usage_log ALTER COLUMN resource SET NOT NULL;
+        </sql>
+    </changeSet>
+
+    <changeSet id="add-usage-log-shape-constraint" author="agimate">
+        <sql>
+            ALTER TABLE usage_log
+                ADD CONSTRAINT chk_usage_log_shape CHECK (
+                    (resource = 'LLM'
+                        AND provider_id IS NOT NULL AND model IS NOT NULL
+                        AND connector_code IS NULL AND tool_name IS NULL)
+                    OR
+                    (resource = 'TOOL'
+                        AND provider_id IS NULL
+                        AND connector_code IS NOT NULL AND tool_name IS NOT NULL
+                        AND model_purpose IS NULL AND model IS NULL)
+                );
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

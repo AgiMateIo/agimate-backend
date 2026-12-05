@@ -1,7 +1,7 @@
 package ru.agimate.controlapi.controller.manage.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 
 @Schema(description = "What one turn spent on the model")
 public record TurnUsageResponse(
@@ -24,7 +24,7 @@ public record TurnUsageResponse(
      * No {@code calls} counter here, unlike the run's total: a turn is one call by construction, and a
      * field that is always 1 only invites the reader to wonder when it is not.
      */
-    public static TurnUsageResponse from(LlmUsageLog log) {
+    public static TurnUsageResponse from(UsageLog log) {
         long input = log.getInputTokens() == null ? 0 : log.getInputTokens();
         long output = log.getOutputTokens() == null ? 0 : log.getOutputTokens();
         return new TurnUsageResponse(

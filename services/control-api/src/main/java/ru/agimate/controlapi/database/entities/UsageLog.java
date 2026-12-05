@@ -28,7 +28,7 @@ import java.util.UUID;
  * incremented only for a new row.
  */
 @Entity
-@Table(name = "llm_usage_log", uniqueConstraints = {
+@Table(name = "usage_log", uniqueConstraints = {
         @UniqueConstraint(name = "uq_llm_usage_log_call_id", columnNames = {"call_id"})
 })
 @Getter
@@ -36,7 +36,7 @@ import java.util.UUID;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class LlmUsageLog extends BaseEntity {
+public class UsageLog extends BaseEntity {
 
     @Id
     @Generated
@@ -57,9 +57,9 @@ public class LlmUsageLog extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
-    /** Null for tool rows; history is backfilled to LLM when the table is renamed in Task 12. */
-    @Column(name = "llm_provider_id")
-    private UUID llmProviderId;
+    /** Null for tool rows. */
+    @Column(name = "provider_id")
+    private UUID providerId;
 
     /** Null for tool rows. */
     @Column(name = "model", columnDefinition = "TEXT")
@@ -78,7 +78,7 @@ public class LlmUsageLog extends BaseEntity {
     private Integer cacheWriteTokens;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "resource", columnDefinition = "TEXT")
+    @Column(name = "resource", nullable = false, columnDefinition = "TEXT")
     private UsageResource resource;
 
     @Column(name = "model_purpose", columnDefinition = "TEXT")

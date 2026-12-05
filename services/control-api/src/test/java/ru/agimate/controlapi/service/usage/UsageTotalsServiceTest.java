@@ -11,7 +11,7 @@ import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
 import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
@@ -46,7 +46,7 @@ class UsageTotalsServiceTest {
     @Mock
     private UsageCounterRepository counterRepository;
     @Mock
-    private LlmUsageLogRepository logRepository;
+    private UsageLogRepository logRepository;
     @Mock
     private PlatformLlmProviders platformLlmProviders;
 

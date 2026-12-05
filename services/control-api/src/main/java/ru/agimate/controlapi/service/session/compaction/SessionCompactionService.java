@@ -11,7 +11,7 @@ import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.entities.LlmModelDefaults;
 import ru.agimate.controlapi.database.entities.LlmProviderModel;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.AgentSessionScope;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
@@ -21,7 +21,7 @@ import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.service.llm.ChatCompletionsHttp;
 import ru.agimate.controlapi.service.llm.ExtraBodyMerge;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
@@ -117,7 +117,7 @@ public class SessionCompactionService {
     private final AgentSessionRepository sessionRepository;
     private final AgentRunRepository runRepository;
     private final AgentRunTurnRepository turnRepository;
-    private final LlmUsageLogRepository usageLogRepository;
+    private final UsageLogRepository usageLogRepository;
     private final LlmProviderModelRepository providerModelRepository;
     private final LlmModelDefaultsRepository modelDefaultsRepository;
     private final LlmCredentialsResolver credentialsResolver;
@@ -217,7 +217,7 @@ public class SessionCompactionService {
         if (summary.isPresent() && summary.get().getCreatedAt().isAfter(run.getCreatedAt())) {
             return false;
         }
-        Optional<LlmUsageLog> first = turnRepository
+        Optional<UsageLog> first = turnRepository
                 .findFirstByRunIdAndRoleAndTurnIndexGreaterThanEqualOrderByTurnIndexAsc(runId, AgentTurnRole.ASSISTANT, 0)
                 .map(AgentRunTurn::getCallId)
                 .flatMap(usageLogRepository::findByCallId);
@@ -240,8 +240,8 @@ public class SessionCompactionService {
     }
 
     /** The window of the model that answered: the provider's registry row, then the shared defaults. */
-    private Integer contextWindow(LlmUsageLog call) {
-        return providerModelRepository.findByLlmProviderIdAndModel(call.getLlmProviderId(), call.getModel())
+    private Integer contextWindow(UsageLog call) {
+        return providerModelRepository.findByLlmProviderIdAndModel(call.getProviderId(), call.getModel())
                 .map(LlmProviderModel::getContextWindow)
                 .or(() -> modelDefaultsRepository.findByModelIn(List.of(call.getModel())).stream()
                         .findFirst()

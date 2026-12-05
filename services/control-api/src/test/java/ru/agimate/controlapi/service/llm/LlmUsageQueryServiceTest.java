@@ -8,15 +8,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.controller.manage.dto.llm.AgentLlmResponse;
 import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.usage.UsageTotalsService;
 import ru.agimate.controlapi.service.usage.UsageTotalsService.UsageSum;
@@ -54,7 +53,7 @@ class LlmUsageQueryServiceTest {
     @Mock
     private LlmProviderRepository llmProviderRepository;
     @Mock
-    private LlmQuotaRepository quotaRepository;
+    private UsageQuotaRepository quotaRepository;
     @Mock
     private UsageTotalsService totalsService;
 
@@ -110,14 +109,12 @@ class LlmUsageQueryServiceTest {
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID)).thenReturn(List.of(byok));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(platform));
-        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of(
-                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+        when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
+                UsageQuota.builder().providerId(byokId)
                         .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(100L).build(),
-                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+                UsageQuota.builder().providerId(byokId)
                         .window(SlidingWindow.DAY).metric(QuotaMetric.TOKENS).limitAmount(1000L).build(),
-                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.AGENT)
-                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(1L).build(),
-                LlmQuota.builder().llmProviderId(platformId).subjectKind(UsageSubjectKind.USER)
+                UsageQuota.builder().providerId(platformId)
                         .window(SlidingWindow.MONTH).metric(QuotaMetric.TOKENS).limitAmount(500L).build()));
         stubTotals(List.of(byokId, platformId), Map.of(
                 byokId, totalsOf(SlidingWindow.DAY, new UsageSum(new BigDecimal("2.5"), 300, 7)),
@@ -136,7 +133,7 @@ class LlmUsageQueryServiceTest {
         assertEquals(0, day.points().compareTo(new BigDecimal("2.5")), day.points().toString());
         assertEquals(300L, day.tokens());
         assertEquals(7L, day.requests());
-        assertEquals(2, day.quotas().size(), "AGENT-строка не показывается");
+        assertEquals(2, day.quotas().size(), "обе квоты провайдера — POINTS и TOKENS");
         Map<QuotaMetric, LlmUsageResponse.QuotaUsage> quotas = day.quotas().stream()
                 .collect(Collectors.toMap(LlmUsageResponse.QuotaUsage::metric, q -> q));
         assertEquals(100L, quotas.get(QuotaMetric.POINTS).limitAmount());
@@ -167,7 +164,7 @@ class LlmUsageQueryServiceTest {
                 .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
-        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of());
+        when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(byokId),
                 Map.of(byokId, totalsOf(SlidingWindow.DAY, new UsageSum(BigDecimal.ONE, 10, 1))));
 
@@ -193,7 +190,7 @@ class LlmUsageQueryServiceTest {
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID)).thenReturn(List.of());
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(first, second, disabled));
-        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of());
+        when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(first.getId(), second.getId()), Map.of(
                 first.getId(), totalsOf(SlidingWindow.DAY, zero()),
                 second.getId(), totalsOf(SlidingWindow.DAY, zero())));
@@ -219,8 +216,8 @@ class LlmUsageQueryServiceTest {
                 .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
-        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of(
-                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+        when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
+                UsageQuota.builder().providerId(byokId)
                         .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(10L).build()));
         stubTotals(List.of(byokId),
                 Map.of(byokId, totalsOf(SlidingWindow.DAY, new UsageSum(new BigDecimal("3"), 30, 3))));
@@ -245,8 +242,8 @@ class LlmUsageQueryServiceTest {
                 .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
-        when(quotaRepository.findAllByLlmProviderIdIn(anyList())).thenReturn(List.of(
-                LlmQuota.builder().resource(UsageResource.LLM)
+        when(quotaRepository.findAllByProviderIdIn(anyList())).thenReturn(List.of(
+                UsageQuota.builder().resource(UsageResource.LLM)
                         .modelPurpose(LlmPurpose.CHAT.name()).window(SlidingWindow.DAY)
                         .metric(QuotaMetric.POINTS).limitAmount(10L).build()));
         stubTotals(List.of(byokId), Map.of(byokId, totalsOf(SlidingWindow.DAY, zero())));

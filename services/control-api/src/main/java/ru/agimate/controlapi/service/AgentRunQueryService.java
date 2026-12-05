@@ -17,11 +17,11 @@ import ru.agimate.controlapi.controller.manage.dto.RunUsageResponse;
 import ru.agimate.controlapi.controller.manage.dto.TurnUsageResponse;
 import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
-import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.RunStatus;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.database.projections.AgentRunProjection;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
 import ru.agimate.controlapi.service.trigger.RunActivityService;
@@ -53,7 +53,7 @@ public class AgentRunQueryService {
 
     private final AgentRunRepository agentRunRepository;
     private final AgentRunTurnRepository turnRepository;
-    private final LlmUsageLogRepository usageLogRepository;
+    private final UsageLogRepository usageLogRepository;
 
     /** Every filter is optional; {@code userId} is not — it is the ownership gate, not a filter. */
     public Page<AgentRunResponse> listRuns(UUID userId, UUID agentId, UUID sessionId, UUID originRunId,
@@ -147,7 +147,7 @@ public class AgentRunQueryService {
             return Map.of();
         }
         return usageLogRepository.findByCallIdIn(callIds).stream()
-                .collect(Collectors.toMap(LlmUsageLog::getCallId, TurnUsageResponse::from));
+                .collect(Collectors.toMap(UsageLog::getCallId, TurnUsageResponse::from));
     }
 
     /**

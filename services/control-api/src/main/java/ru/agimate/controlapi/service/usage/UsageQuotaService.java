@@ -7,13 +7,12 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
+import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ToolScope;
@@ -24,8 +23,8 @@ import java.util.UUID;
 /**
  * CRUD of the canonical quota — one row per {@link QuotaScope}, window and metric. The scope is a
  * provider's wallet or a resource (a model purpose or a connector tool); {@link UsageQuotaEnforcer}
- * does the checking, this class only keeps the rows. Until the shape-specific unique constraint
- * lands, a duplicate is refused by an existence check on the same scope, window and metric.
+ * does the checking, this class only keeps the rows. A duplicate is refused by the shape-specific
+ * {@code uq_usage_quotas_key} and, for a friendlier error, by an existence check here.
  */
 @Slf4j
 @Service
@@ -33,14 +32,12 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class UsageQuotaService {
 
-    private final LlmQuotaRepository quotaRepository;
+    private final UsageQuotaRepository quotaRepository;
 
-    /** The rows of one scope; the old AGENT rows are not part of the canonical provider scope. */
-    public List<LlmQuota> list(QuotaScope scope) {
+    /** The rows of one scope. */
+    public List<UsageQuota> list(QuotaScope scope) {
         return switch (scope) {
-            case ProviderScope s -> quotaRepository.findAllByLlmProviderId(s.providerId()).stream()
-                    .filter(UsageQuotaService::isCanonicalProviderRow)
-                    .toList();
+            case ProviderScope s -> quotaRepository.findAllByProviderId(s.providerId());
             case LlmScope s -> quotaRepository.findAllByResourceAndModelPurpose(
                     UsageResource.LLM, s.purpose().name());
             case ToolScope s -> quotaRepository.findAllByResourceAndConnectorCodeAndToolName(
@@ -49,33 +46,29 @@ public class UsageQuotaService {
     }
 
     /** Every resource quota — the admin's view when neither provider nor resource is asked for. */
-    public List<LlmQuota> listResourceQuotas() {
+    public List<UsageQuota> listResourceQuotas() {
         return quotaRepository.findAllByResourceIsNotNull();
     }
 
-    public LlmQuota quota(UUID quotaId) {
+    public UsageQuota quota(UUID quotaId) {
         return quotaRepository.findById(quotaId)
                 .orElseThrow(() -> new NotFoundStatusException("Quota not found"));
     }
 
     @Transactional
-    public LlmQuota create(QuotaScope scope, SlidingWindow window, QuotaMetric metric, long limitAmount) {
+    public UsageQuota create(QuotaScope scope, SlidingWindow window, QuotaMetric metric, long limitAmount) {
         if (limitAmount < 1) {
             throw new BadRequestStatusException("Quota limit must be positive");
         }
         if (list(scope).stream().anyMatch(q -> q.getWindow() == window && q.getMetric() == metric)) {
             throw new ConflictStatusException("Quota for this scope, window and metric already exists");
         }
-        LlmQuota.LlmQuotaBuilder builder = LlmQuota.builder()
+        UsageQuota.UsageQuotaBuilder builder = UsageQuota.builder()
                 .window(window)
                 .metric(metric)
                 .limitAmount(limitAmount);
         switch (scope) {
-            case ProviderScope s -> builder
-                    .llmProviderId(s.providerId())
-                    // The canonical provider scope is one wallet ceiling; the old USER/TOTAL split
-                    // collapses into it in the data migration.
-                    .subjectKind(UsageSubjectKind.TOTAL);
+            case ProviderScope s -> builder.providerId(s.providerId());
             case LlmScope s -> builder
                     .resource(UsageResource.LLM)
                     .modelPurpose(s.purpose().name());
@@ -84,18 +77,18 @@ public class UsageQuotaService {
                     .connectorCode(s.connectorCode())
                     .toolName(s.toolName());
         }
-        LlmQuota quota = quotaRepository.save(builder.build());
+        UsageQuota quota = quotaRepository.save(builder.build());
         log.info("Created usage quota id={} scope={} window={} metric={} limit={}",
                 quota.getId(), scope, window, metric, limitAmount);
         return quota;
     }
 
     @Transactional
-    public LlmQuota updateLimit(UUID quotaId, long limitAmount) {
+    public UsageQuota updateLimit(UUID quotaId, long limitAmount) {
         if (limitAmount < 1) {
             throw new BadRequestStatusException("Quota limit must be positive");
         }
-        LlmQuota quota = quota(quotaId);
+        UsageQuota quota = quota(quotaId);
         quota.setLimitAmount(limitAmount);
         quota = quotaRepository.save(quota);
         log.info("Updated usage quota id={} limit={}", quotaId, limitAmount);
@@ -109,9 +102,9 @@ public class UsageQuotaService {
     }
 
     /** The scope a stored row belongs to — the authorization step of update and delete. */
-    public QuotaScope scopeOf(LlmQuota quota) {
-        if (quota.getLlmProviderId() != null) {
-            return new ProviderScope(quota.getLlmProviderId());
+    public QuotaScope scopeOf(UsageQuota quota) {
+        if (quota.getProviderId() != null) {
+            return new ProviderScope(quota.getProviderId());
         }
         if (quota.getResource() == UsageResource.LLM) {
             return new LlmScope(LlmPurpose.valueOf(quota.getModelPurpose()));
@@ -163,10 +156,6 @@ public class UsageQuotaService {
                 yield new ToolScope(connector, tool);
             }
         };
-    }
-
-    private static boolean isCanonicalProviderRow(LlmQuota quota) {
-        return quota.getSubjectKind() != null && quota.getSubjectKind() != UsageSubjectKind.AGENT;
     }
 
     private static String blankToNull(String value) {

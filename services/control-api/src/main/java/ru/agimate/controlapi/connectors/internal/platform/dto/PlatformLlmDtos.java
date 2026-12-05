@@ -64,10 +64,10 @@ public final class PlatformLlmDtos {
 
     // ---- quotas ----------------------------------------------------------------------------
 
-    public record LlmQuotaList(List<LlmQuotaItem> items, boolean truncated) {
+    public record UsageQuotaList(List<UsageQuotaItem> items, boolean truncated) {
     }
 
-    public record LlmQuotaItem(String id, String window, String metric, long limitAmount) {
+    public record UsageQuotaItem(String id, String window, String metric, long limitAmount) {
     }
 
     // ---- agent LLM bindings ----------------------------------------------------------------

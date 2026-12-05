@@ -9,7 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.PricingMode;
-import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
 
 import java.math.BigDecimal;
@@ -50,7 +50,7 @@ class UsageMeterTest {
     private static final String TOOL_NAME = "send_message";
 
     @Mock
-    private LlmUsageLogRepository logRepository;
+    private UsageLogRepository logRepository;
     @Mock
     private UsageCounterRepository counterRepository;
     @Mock
