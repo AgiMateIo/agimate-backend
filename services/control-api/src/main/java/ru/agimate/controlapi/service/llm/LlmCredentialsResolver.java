@@ -18,6 +18,9 @@ import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.service.LlmProviderService;
+import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
+import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
+import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,7 +67,7 @@ public class LlmCredentialsResolver {
     private final LlmProviderRepository llmProviderRepository;
     private final LlmProviderModelRepository llmProviderModelRepository;
     private final LlmProviderService llmProviderService;
-    private final LlmQuotaService llmQuotaService;
+    private final UsageQuotaEnforcer quotaEnforcer;
 
     /**
      * Ceiling on the registry's output limit. The registry keeps what the listing's top hoster allows
@@ -105,7 +108,7 @@ public class LlmCredentialsResolver {
      * accepted, a dead binding being worse than a cold prompt cache.
      *
      * @throws QuotaExceededException       every candidate hit an exhausted quota; the text comes from
-     *                                      {@link LlmQuotaService} and reaches the user verbatim
+     *                                      {@link UsageQuotaEnforcer} and reaches the user verbatim
      * @throws LlmProviderDisabledException every candidate's provider is disabled
      * @throws NoCapableModelException      media: nothing eligible (its text is shown to the agent)
      * @throws NotFoundStatusException      CHAT/ROUTINE: nothing eligible (the worker shows its own text)
@@ -113,6 +116,12 @@ public class LlmCredentialsResolver {
     public ResolvedLlm resolveFor(UUID agentId, UUID userId, LlmPurpose purpose) {
         Agent agent = agentRepository.findById(agentId)
                 .orElseThrow(() -> new NotFoundStatusException("Agent not found"));
+        // The platform pays for the whole purpose chain, so the purpose-wide limit is checked once,
+        // before any candidate. BYOK never checks it: the agent's own keys are not the platform's
+        // budget, and an exhausted platform purpose must not refuse a BYOK agent.
+        if (agent.getLlmSource() == LlmSource.PLATFORM) {
+            quotaEnforcer.check(new LlmScope(purpose), userId);
+        }
         Chain chain = chainFor(agent, purpose);
         Candidate pick = firstEligible(chain, purpose, userId, agentId, agent.getLlmSource());
         return toResolved(pick, purpose, agent.getLlmSource());
@@ -319,7 +328,7 @@ public class LlmCredentialsResolver {
                 continue;
             }
             try {
-                llmQuotaService.check(provider, userId, agentId);
+                quotaEnforcer.check(new ProviderScope(provider.getId()), userId);
             } catch (QuotaExceededException e) {
                 quotaMessages.add(e.getMessage());
                 reasons.add(e.getMessage());

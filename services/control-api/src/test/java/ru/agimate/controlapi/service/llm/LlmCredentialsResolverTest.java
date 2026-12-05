@@ -27,6 +27,9 @@ import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
+import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
+import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
+import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 
 import java.util.Arrays;
 import java.util.List;
@@ -39,10 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -67,7 +70,7 @@ class LlmCredentialsResolverTest {
     @Mock
     private LlmProviderService llmProviderService;
     @Mock
-    private LlmQuotaService llmQuotaService;
+    private UsageQuotaEnforcer quotaEnforcer;
     @InjectMocks
     private LlmCredentialsResolver resolver;
 
@@ -208,7 +211,7 @@ class LlmCredentialsResolverTest {
             assertEquals("primary", resolved.model());
             assertEquals("sk-first", resolved.apiKey());
             assertFalse(resolved.platformFallback());
-            verify(llmQuotaService).check(first, userId, agentId);
+            verify(quotaEnforcer).check(new ProviderScope(first.getId()), userId);
             verifyNoInteractions(platformLlmRepository);
         }
 
@@ -228,7 +231,7 @@ class LlmCredentialsResolverTest {
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
 
-            verify(llmQuotaService, never()).check(eq(disabled), any(), any());
+            verify(quotaEnforcer, never()).check(new ProviderScope(disabled.getId()), userId);
         }
 
         @Test
@@ -261,14 +264,17 @@ class LlmCredentialsResolverTest {
             when(llmProviderModelRepository.findByLlmProviderIdAndModel(rich.getId(), "second"))
                     .thenReturn(Optional.empty());
             doThrow(new QuotaExceededException("Лимит «broke» исчерпан"))
-                    .when(llmQuotaService).check(broke, userId, agentId);
+                    .when(quotaEnforcer).check(new ProviderScope(broke.getId()), userId);
             when(llmProviderService.decryptApiKey(rich)).thenReturn("sk-rich");
 
             assertEquals("second", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
+            verify(quotaEnforcer).check(new ProviderScope(broke.getId()), userId);
+            verify(quotaEnforcer).check(new ProviderScope(rich.getId()), userId);
+            verify(quotaEnforcer, never()).check(any(LlmScope.class), any());
         }
 
         @Test
-        @DisplayName("все кандидаты упёрлись в квоту → QuotaExceededException с текстом LlmQuotaService")
+        @DisplayName("все кандидаты упёрлись в квоту → QuotaExceededException с текстом enforcer")
         void allQuotaExhausted() {
             LlmProvider first = provider("first");
             LlmProvider second = provider("second");
@@ -281,9 +287,9 @@ class LlmCredentialsResolverTest {
             when(llmProviderModelRepository.findByLlmProviderIdAndModel(second.getId(), "m2"))
                     .thenReturn(Optional.empty());
             doThrow(new QuotaExceededException("Дневной лимит «first» исчерпан"))
-                    .when(llmQuotaService).check(first, userId, agentId);
+                    .when(quotaEnforcer).check(new ProviderScope(first.getId()), userId);
             doThrow(new QuotaExceededException("Дневной лимит «second» исчерпан"))
-                    .when(llmQuotaService).check(second, userId, agentId);
+                    .when(quotaEnforcer).check(new ProviderScope(second.getId()), userId);
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
@@ -435,6 +441,40 @@ class LlmCredentialsResolverTest {
             assertThrows(LlmProviderDisabledException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
         }
+
+        @Test
+        @DisplayName("ресурсная квота назначения проверяется ровно один раз, провайдерская — по кандидату")
+        void purposeQuotaCheckedOnceProviderQuotaPerCandidate() {
+            platformAgent();
+            LlmProvider platform = platformProvider();
+            stubPlatformChain(LlmPurpose.CHAT,
+                    platformBinding(platform, "gone", LlmPurpose.CHAT, 0),
+                    platformBinding(platform, "alive", LlmPurpose.CHAT, 1));
+            stubProviders(platform);
+            stubRow(platform, model("gone", List.of("text"), List.of("text"),
+                    LlmProviderModelStatus.UNAVAILABLE));
+            stubRow(platform, textModel("alive"));
+            when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
+
+            assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
+
+            verify(quotaEnforcer, times(1)).check(new LlmScope(LlmPurpose.CHAT), userId);
+            verify(quotaEnforcer, times(1)).check(new ProviderScope(platform.getId()), userId);
+        }
+
+        @Test
+        @DisplayName("исчерпанная ресурсная квота назначения → отказ до выбора кандидата")
+        void purposeQuotaFailureStopsBeforeCandidates() {
+            platformAgent();
+            doThrow(new QuotaExceededException("Ресурсный лимит исчерпан"))
+                    .when(quotaEnforcer).check(new LlmScope(LlmPurpose.CHAT), userId);
+
+            assertThrows(QuotaExceededException.class,
+                    () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
+
+            verify(quotaEnforcer, never()).check(any(ProviderScope.class), any());
+            verify(llmProviderService, never()).decryptApiKey(any());
+        }
     }
 
     // ---- ROUTINE ---------------------------------------------------------------------------
@@ -472,7 +512,7 @@ class LlmCredentialsResolverTest {
 
             assertEquals("cheap-model", resolved.model());
             assertFalse(resolved.platformFallback());
-            verify(llmQuotaService).check(p, userId, agentId);
+            verify(quotaEnforcer).check(new ProviderScope(p.getId()), userId);
             verifyNoInteractions(platformLlmRepository);
         }
 

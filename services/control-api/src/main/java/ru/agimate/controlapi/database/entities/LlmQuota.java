@@ -17,15 +17,18 @@ import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 
 import java.util.UUID;
 
 /**
  * Quota at a provider: either the platform one (free tier, USER — «N per user per window») or BYOK
- * (TOTAL — the wallet's ceiling, AGENT — a limit per agent). Rows are templates with no
- * {@code subject_id}: {@code subject_kind} says whose usage the {@code limit_amount} bounds. One
- * active quota per (provider, subject, window) — UNIQUE.
+ * (TOTAL — the wallet's ceiling, AGENT — a limit per agent), or a resource quota that is not tied to
+ * a provider (an LLM purpose or a connector tool). Rows are templates with no {@code subject_id}:
+ * {@code subject_kind} says whose usage the {@code limit_amount} bounds, while a resource row is
+ * matched by {@code resource} and its purpose or tool. One active quota per (provider, subject,
+ * window) — UNIQUE.
  *
  * <p>The columns keep their historical names ({@code win}, {@code limit_tokens}) until the rename
  * migration; the entity already uses the target vocabulary.
@@ -61,6 +64,24 @@ public class LlmQuota extends BaseEntity {
 
     @Column(name = "limit_tokens", nullable = false)
     private Long limitAmount;
+
+    /**
+     * A resource quota is matched by its shape instead of a subject: LLM rows carry a purpose, TOOL
+     * rows a connector and a tool, and both have no provider and no subject. A provider row leaves
+     * all four empty.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resource", columnDefinition = "TEXT")
+    private UsageResource resource;
+
+    @Column(name = "model_purpose", columnDefinition = "TEXT")
+    private String modelPurpose;
+
+    @Column(name = "connector_code", columnDefinition = "TEXT")
+    private String connectorCode;
+
+    @Column(name = "tool_name", columnDefinition = "TEXT")
+    private String toolName;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "metric", nullable = false, columnDefinition = "TEXT")

@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmUsageLog;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
+import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -85,6 +86,66 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                      @Param("costRub") BigDecimal costRub,
                      @Param("rubPerUsd") BigDecimal rubPerUsd,
                      @Param("occurredAt") LocalDateTime occurredAt);
+
+    /**
+     * Journal tail of a provider over {@code [from, to)}: the part of a sliding window that no whole
+     * bucket covers. Points and tokens are the same quantities the counters accumulate, so a window
+     * is buckets plus this tail. The bounds are half-open on purpose — the tail ends exactly where
+     * the first full bucket begins. {@code provider_id} keeps its historical name until the rename.
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens
+            FROM llm_usage_log
+            WHERE user_id = :userId
+              AND llm_provider_id = :providerId
+              AND resource = 'LLM'
+              AND created_at >= :from AND created_at < :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByProvider(@Param("userId") UUID userId,
+                                     @Param("providerId") UUID providerId,
+                                     @Param("from") LocalDateTime from,
+                                     @Param("to") LocalDateTime to);
+
+    /**
+     * Journal tail of one model purpose across the given providers; {@code providerIds} must be
+     * non-empty — a native {@code IN (:providerIds)} renders {@code IN ()} otherwise.
+     */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens
+            FROM llm_usage_log
+            WHERE user_id = :userId
+              AND model_purpose = :modelPurpose
+              AND llm_provider_id IN (:providerIds)
+              AND resource = 'LLM'
+              AND created_at >= :from AND created_at < :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByLlmPurpose(@Param("userId") UUID userId,
+                                       @Param("modelPurpose") String modelPurpose,
+                                       @Param("providerIds") Collection<UUID> providerIds,
+                                       @Param("from") LocalDateTime from,
+                                       @Param("to") LocalDateTime to);
+
+    /** Journal tail of one connector tool over {@code [from, to)}. */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens
+            FROM llm_usage_log
+            WHERE user_id = :userId
+              AND resource = 'TOOL'
+              AND connector_code = :connectorCode
+              AND tool_name = :toolName
+              AND created_at >= :from AND created_at < :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByTool(@Param("userId") UUID userId,
+                                 @Param("connectorCode") String connectorCode,
+                                 @Param("toolName") String toolName,
+                                 @Param("from") LocalDateTime from,
+                                 @Param("to") LocalDateTime to);
 
     /**
      * Token spend of the given runs. A page of the runs listing is enriched with one call of this

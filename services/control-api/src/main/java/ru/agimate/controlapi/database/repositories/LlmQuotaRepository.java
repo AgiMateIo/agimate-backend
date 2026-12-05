@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 
 import java.util.Collection;
@@ -23,4 +24,12 @@ public interface LlmQuotaRepository extends JpaRepository<LlmQuota, UUID> {
     boolean existsByLlmProviderIdAndSubjectKindAndWindow(UUID llmProviderId,
                                                          UsageSubjectKind subjectKind,
                                                          SlidingWindow window);
+
+    /** A model-purpose quota: resource rows are not tied to a provider. */
+    List<LlmQuota> findAllByResourceAndModelPurpose(UsageResource resource, String modelPurpose);
+
+    /** A connector-tool quota. */
+    List<LlmQuota> findAllByResourceAndConnectorCodeAndToolName(UsageResource resource,
+                                                                String connectorCode,
+                                                                String toolName);
 }
