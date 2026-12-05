@@ -6,6 +6,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmUsageLog;
+import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
@@ -149,6 +151,29 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                                  @Param("toolName") String toolName,
                                  @Param("from") LocalDateTime from,
                                  @Param("to") LocalDateTime to);
+
+    /**
+     * Journal tail of several providers in one grouped query — the usage view's batch. The bounds are
+     * half-open, like the single-scope tail; {@code providerIds} must be non-empty.
+     */
+    @Query("""
+            SELECT u.llmProviderId AS providerId,
+                   COALESCE(SUM(u.points), 0) AS points,
+                   COALESCE(SUM(u.inputTokens + u.outputTokens + COALESCE(u.cacheWriteTokens, 0)), 0)
+                       AS tokens,
+                   COUNT(u) AS requests
+            FROM LlmUsageLog u
+            WHERE u.userId = :userId
+              AND u.llmProviderId IN :providerIds
+              AND u.resource = :resource
+              AND u.createdAt >= :from AND u.createdAt < :to
+            GROUP BY u.llmProviderId
+            """)
+    List<ProviderUsageSumProjection> sumByProviders(@Param("userId") UUID userId,
+                                                    @Param("providerIds") Collection<UUID> providerIds,
+                                                    @Param("resource") UsageResource resource,
+                                                    @Param("from") LocalDateTime from,
+                                                    @Param("to") LocalDateTime to);
 
     /**
      * Token spend of the given runs. A page of the runs listing is enriched with one call of this

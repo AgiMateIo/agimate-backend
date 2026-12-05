@@ -6,7 +6,6 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -27,17 +26,14 @@ import java.util.UUID;
  * (TOTAL — the wallet's ceiling, AGENT — a limit per agent), or a resource quota that is not tied to
  * a provider (an LLM purpose or a connector tool). Rows are templates with no {@code subject_id}:
  * {@code subject_kind} says whose usage the {@code limit_amount} bounds, while a resource row is
- * matched by {@code resource} and its purpose or tool. One active quota per (provider, subject,
- * window) — UNIQUE.
+ * matched by {@code resource} and its purpose or tool. One active quota per scope, window and metric
+ * — kept by the application until the shape-specific constraint arrives.
  *
  * <p>The columns keep their historical names ({@code win}, {@code limit_tokens}) until the rename
  * migration; the entity already uses the target vocabulary.
  */
 @Entity
-@Table(name = "llm_quotas", uniqueConstraints = {
-        @UniqueConstraint(name = "uq_llm_quotas_llm_provider_id_subject_kind_win",
-                columnNames = {"llm_provider_id", "subject_kind", "win"})
-})
+@Table(name = "llm_quotas")
 @Getter
 @Setter
 @Builder

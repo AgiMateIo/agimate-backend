@@ -200,6 +200,13 @@
         <dropNotNullConstraint tableName="llm_quotas" columnName="subject_kind"
                                columnDataType="TEXT"/>
 
+        <!-- The canonical key includes metric: a POINTS and a TOKENS quota coexist on one
+             provider/window, and resource rows have no provider at all. The old (provider, subject,
+             window) key would reject the second metric with a 500. Uniqueness stays application-level
+             until Task 12 collapses the legacy rows and adds uq_usage_quotas_key. -->
+        <dropUniqueConstraint tableName="llm_quotas"
+                              constraintName="uq_llm_quotas_llm_provider_id_subject_kind_win"/>
+
         <addColumn tableName="llm_quotas">
             <column name="resource" type="TEXT"/>
             <column name="model_purpose" type="TEXT"/>

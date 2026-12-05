@@ -6,11 +6,14 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageCounter;
+import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 @Repository
@@ -99,4 +102,27 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                                  @Param("toolName") String toolName,
                                  @Param("from") LocalDateTime from,
                                  @Param("to") LocalDateTime to);
+
+    /**
+     * Provider-scoped totals of several providers in one grouped query — the usage view's batch.
+     * {@code providerIds} must be non-empty. JPQL, unlike the native single-scope sums, so the
+     * projection aliases map onto {@link ProviderUsageSumProjection} regardless of the database.
+     */
+    @Query("""
+            SELECT c.providerId AS providerId,
+                   COALESCE(SUM(c.points), 0) AS points,
+                   COALESCE(SUM(c.tokens), 0) AS tokens,
+                   COALESCE(SUM(c.requests), 0) AS requests
+            FROM UsageCounter c
+            WHERE c.userId = :userId
+              AND c.providerId IN :providerIds
+              AND c.resource = :resource
+              AND c.bucketStart BETWEEN :from AND :to
+            GROUP BY c.providerId
+            """)
+    List<ProviderUsageSumProjection> sumByProviders(@Param("userId") UUID userId,
+                                                    @Param("providerIds") Collection<UUID> providerIds,
+                                                    @Param("resource") UsageResource resource,
+                                                    @Param("from") LocalDateTime from,
+                                                    @Param("to") LocalDateTime to);
 }
