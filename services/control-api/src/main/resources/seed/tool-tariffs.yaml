@@ -1,0 +1,11 @@
+# Price of one connector tool call in points; a point is one cent.
+#
+# A tool absent here is free. Only a BILLABLE tool (ToolProvider.usageMode) must have a row:
+# a billable tool without a price would silently bill zero, so startup fails when one is missing.
+# Rows written from this file carry price_origin=SEED and are re-applied on every start unless the
+# price was entered by hand (MANUAL). A row absent from this file is left untouched in the database.
+
+tariffs:
+  - connector_code: "web"
+    tool_name: "web_search"
+    points_per_call: 1

@@ -3,6 +3,7 @@ package ru.agimate.controlapi.database.repositories;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
@@ -32,4 +33,11 @@ public interface LlmQuotaRepository extends JpaRepository<LlmQuota, UUID> {
     List<LlmQuota> findAllByResourceAndConnectorCodeAndToolName(UsageResource resource,
                                                                 String connectorCode,
                                                                 String toolName);
+
+    /** Whether a resource quota of this exact shape already exists — the bootstrap must not duplicate it. */
+    boolean existsByResourceAndConnectorCodeAndToolNameAndWindowAndMetric(UsageResource resource,
+                                                                          String connectorCode,
+                                                                          String toolName,
+                                                                          SlidingWindow window,
+                                                                          QuotaMetric metric);
 }
