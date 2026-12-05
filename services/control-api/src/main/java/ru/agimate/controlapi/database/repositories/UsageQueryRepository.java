@@ -14,7 +14,8 @@ import java.util.UUID;
 /**
  * Reporting reads of the journal, grouped for the usage breakdown. One method per grouping rather
  * than a column whitelist: the grouping column is static SQL, so nothing user-supplied ever reaches
- * the query text.
+ * the query text. The {@code key} tie-break keeps groups with equal points in a stable order between
+ * requests.
  */
 @Repository
 public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
@@ -26,6 +27,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT agent_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
+                   -- metric excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -33,7 +36,7 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
             WHERE user_id = :userId
               AND created_at >= :from
             GROUP BY agent_id
-            ORDER BY points DESC
+            ORDER BY points DESC, key
             """, nativeQuery = true)
     List<BreakdownRow> byAgent(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
 
@@ -41,6 +44,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT model AS key,
                    COALESCE(SUM(points), 0) AS points,
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
+                   -- metric excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -50,7 +55,7 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
               AND model IS NOT NULL
               AND created_at >= :from
             GROUP BY model
-            ORDER BY points DESC
+            ORDER BY points DESC, key
             """, nativeQuery = true)
     List<BreakdownRow> byModel(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
 
@@ -58,6 +63,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT connection_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
+                   -- metric excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -67,7 +74,7 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
               AND connection_id IS NOT NULL
               AND created_at >= :from
             GROUP BY connection_id
-            ORDER BY points DESC
+            ORDER BY points DESC, key
             """, nativeQuery = true)
     List<BreakdownRow> byConnection(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
 }

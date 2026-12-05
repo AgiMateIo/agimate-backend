@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Usage breakdown cuts are user- and time-scoped over a 30-day default window. The journal
+         indexes that predate the cuts either lack user_id as a leading column (agent_time) or do not
+         carry the grouping column (model is absent from llm_boundary), so each of those cuts would
+         scan the user's whole journal. The tool cut gets its own covering index rather than reusing
+         idx_usage_log_connection_time: grouping by connection needs every TOOL row in the window,
+         not one connection's rows. -->
+    <changeSet id="usage-log-breakdown-indexes" author="agimate">
+        <sql>
+            CREATE INDEX idx_usage_log_agent_breakdown
+                ON usage_log (user_id, agent_id, created_at);
+
+            CREATE INDEX idx_usage_log_model_breakdown
+                ON usage_log (user_id, model, created_at)
+                WHERE resource = 'LLM';
+
+            CREATE INDEX idx_usage_log_tool_breakdown
+                ON usage_log (user_id, created_at)
+                INCLUDE (connection_id, points)
+                WHERE resource = 'TOOL';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
