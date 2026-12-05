@@ -172,7 +172,7 @@
         <sql>
             CREATE INDEX idx_usage_log_llm_boundary
                 ON llm_usage_log (user_id, model_purpose, created_at)
-                INCLUDE (provider_id, points)
+                INCLUDE (llm_provider_id, points)
                 WHERE resource = 'LLM';
 
             CREATE INDEX idx_usage_log_tool_boundary

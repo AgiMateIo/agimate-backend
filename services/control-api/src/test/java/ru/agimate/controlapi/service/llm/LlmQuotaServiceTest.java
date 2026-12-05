@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.LlmProvider;
@@ -156,6 +157,14 @@ class LlmQuotaServiceTest {
 
             assertThrows(ConflictStatusException.class,
                     () -> service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, SlidingWindow.DAY, 1000));
+        }
+
+        @Test
+        @DisplayName("окно, которое ещё не проверяется, → 400 и ничего не сохраняется")
+        void unsupportedWindowRejected() {
+            assertThrows(BadRequestStatusException.class,
+                    () -> service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, SlidingWindow.WEEK, 1000));
+            verifyNoInteractions(quotaRepository);
         }
 
         @Test

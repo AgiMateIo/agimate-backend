@@ -264,8 +264,8 @@ public class PlatformLlmToolService {
 
     @Tool(name = "list_llm_quotas",
             description = "List the token quotas of one of your LLM providers: per subject (USER, "
-                    + "AGENT, TOTAL — the whole provider's ceiling) and per sliding window "
-                    + "(THREE_HOURS, DAY, WEEK, MONTH)",
+                    + "AGENT, TOTAL — the whole provider's ceiling) and per calendar window "
+                    + "(DAY, MONTH)",
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
     public LlmQuotaList listLlmQuotas(@ToolParam("Provider public ID") String providerId) {
         UUID id = requireOwnedProvider(providerId);
@@ -278,14 +278,14 @@ public class PlatformLlmToolService {
 
     @Tool(name = "create_llm_quota",
             description = "Create a token quota on one of your LLM providers. subjectKind: USER, "
-                    + "AGENT or TOTAL (the whole provider's ceiling); window: THREE_HOURS, DAY, WEEK "
-                    + "or MONTH. Refused with a conflict when a quota for the same subject and window "
-                    + "already exists — update it instead",
+                    + "AGENT or TOTAL (the whole provider's ceiling); window: DAY or MONTH. Refused "
+                    + "with a conflict when a quota for the same subject and window already exists — "
+                    + "update it instead",
             annotations = @ToolAnnotations(destructiveHint = false, openWorldHint = false))
     public LlmQuotaItem createLlmQuota(
             @ToolParam("Provider public ID") String providerId,
             @ToolParam("Subject: USER, AGENT or TOTAL") String subjectKind,
-            @ToolParam("Window: THREE_HOURS, DAY, WEEK or MONTH") String window,
+            @ToolParam("Window: DAY or MONTH") String window,
             @ToolParam("Token limit per window") Long limitTokens) {
         UUID id = requireOwnedProvider(providerId);
         Long limit = requireLimit(limitTokens);

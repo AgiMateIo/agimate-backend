@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.LlmProvider;
@@ -102,6 +103,12 @@ public class LlmQuotaService {
     @Transactional
     public LlmQuota create(UUID providerId, UsageSubjectKind subjectKind,
                            SlidingWindow window, long limitAmount) {
+        // Only the calendar windows are enforceable until the sliding-window enforcer lands; a
+        // quota that would never be checked must not be creatable.
+        if (window != SlidingWindow.DAY && window != SlidingWindow.MONTH) {
+            throw new BadRequestStatusException(
+                    "Quota window " + window + " is not supported yet; use DAY or MONTH");
+        }
         if (quotaRepository.existsByLlmProviderIdAndSubjectKindAndWindow(providerId, subjectKind, window)) {
             throw new ConflictStatusException("Quota for this subject and window already exists");
         }

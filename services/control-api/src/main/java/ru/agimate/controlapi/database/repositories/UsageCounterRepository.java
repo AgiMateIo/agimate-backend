@@ -60,7 +60,10 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                                      @Param("from") LocalDateTime from,
                                      @Param("to") LocalDateTime to);
 
-    /** Platform spend for one model purpose across its enabled providers. */
+    /**
+     * Platform spend for one model purpose across its enabled providers; {@code providerIds} must be
+     * non-empty — a native {@code IN (:providerIds)} renders {@code IN ()} otherwise.
+     */
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
                    COALESCE(SUM(tokens), 0) AS tokens
