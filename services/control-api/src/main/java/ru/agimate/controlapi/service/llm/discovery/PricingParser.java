@@ -21,6 +21,13 @@ public class PricingParser {
     private static final BigDecimal POINTS_PER_USD = BigDecimal.valueOf(100);
     private static final BigDecimal POINTS_PER_USD_PER_TOKEN = BigDecimal.valueOf(100_000_000L);
 
+    /** Untrusted provider input: a rate above this is nonsense, not a price (1000 USD per token). */
+    private static final BigDecimal MAX_USD_PER_TOKEN = BigDecimal.valueOf(1000);
+    /** A single call cannot plausibly cost more than this (1,000,000 USD). */
+    private static final BigDecimal MAX_USD_PER_CALL = BigDecimal.valueOf(1_000_000);
+    /** Guards NUMERIC(20,6) against a mantissa that would round into an unbounded integer part. */
+    private static final int MAX_USD_PRECISION = 30;
+
     public static Optional<PriceRates> parse(Map<String, Object> rawMetadata) {
         if (rawMetadata == null) {
             return Optional.empty();
@@ -43,13 +50,13 @@ public class PricingParser {
         return Optional.of(new PriceRates(input, output, cacheRead, cacheWrite, call));
     }
 
-    /** The first parseable alias wins; an unusable one falls through to the next. */
+    /** The first usable alias wins; an unusable one falls through to the next. */
     private static BigDecimal points(Map<?, ?> prices, String... keys) {
         for (String key : keys) {
             if (!prices.containsKey(key)) {
                 continue;
             }
-            BigDecimal usdPerToken = decimal(prices.get(key));
+            BigDecimal usdPerToken = valid(decimal(prices.get(key)), MAX_USD_PER_TOKEN);
             if (usdPerToken != null) {
                 return Points.of(usdPerToken.multiply(POINTS_PER_USD_PER_TOKEN)).toBigDecimal();
             }
@@ -58,22 +65,36 @@ public class PricingParser {
     }
 
     private static BigDecimal callPoints(Object raw) {
-        BigDecimal usdPerCall = decimal(raw);
+        BigDecimal usdPerCall = valid(decimal(raw), MAX_USD_PER_CALL);
         return usdPerCall == null ? null : Points.of(usdPerCall.multiply(POINTS_PER_USD)).toBigDecimal();
     }
 
+    /**
+     * Untrusted input: negative, absurdly large or over-precise rates are «unknown», not a bill and
+     * not a persistence failure. A non-finite number cannot become a {@link BigDecimal} at all —
+     * that conversion is caught here rather than aborting the whole refresh.
+     */
     private static BigDecimal decimal(Object raw) {
-        if (raw instanceof Number number) {
-            return new BigDecimal(number.toString());
-        }
-        if (raw instanceof String text) {
-            try {
-                return new BigDecimal(text.strip());
-            } catch (NumberFormatException e) {
-                return null;
+        try {
+            if (raw instanceof Number number) {
+                return new BigDecimal(number.toString());
             }
+            if (raw instanceof String text) {
+                return new BigDecimal(text.strip());
+            }
+        } catch (NumberFormatException e) {
+            return null;
         }
         return null;
+    }
+
+    private static BigDecimal valid(BigDecimal usd, BigDecimal max) {
+        if (usd == null || usd.signum() < 0
+                || usd.precision() > MAX_USD_PRECISION
+                || usd.compareTo(max) > 0) {
+            return null;
+        }
+        return usd;
     }
 
     /**

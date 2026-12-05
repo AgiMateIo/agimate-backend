@@ -596,6 +596,37 @@ class LlmProviderServiceTest {
         }
 
         @Test
+        @DisplayName("частичный pricing обновляет пришедшие поля и не стирает сохранённые ставки")
+        void partialPricingKeepsStoredRates() {
+            mockProviderWithKey();
+            LlmProviderModel stored = LlmProviderModel.builder()
+                    .llmProviderId(provider.getId()).model("moonshotai/kimi-k2.5")
+                    .inputPointsPerMtok(new BigDecimal("100.000000"))
+                    .cacheReadPointsPerMtok(new BigDecimal("30.000000"))
+                    .callPoints(new BigDecimal("2.000000"))
+                    .priceOrigin(PriceOrigin.PROVIDER)
+                    .status(LlmProviderModelStatus.AVAILABLE)
+                    .build();
+            // The listing reports the input rate only — cache read and call must survive.
+            Map<String, Object> raw = Map.of("pricing", Map.of("prompt", "0.000003"));
+            when(modelDiscoveryService.discover(eq(provider), any())).thenReturn(List.of(
+                    new LlmModelInfo("moonshotai/kimi-k2.5", null, null, null,
+                            null, null, null, raw)));
+            when(llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()))
+                    .thenReturn(List.of(stored));
+            when(llmProviderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.refreshModels(provider.getId(), adminId, true);
+
+            assertEquals(new BigDecimal("300.000000"), stored.getInputPointsPerMtok());
+            assertEquals(new BigDecimal("30.000000"), stored.getCacheReadPointsPerMtok(),
+                    "отсутствующая в листинге ставка не обнуляется");
+            assertEquals(new BigDecimal("2.000000"), stored.getCallPoints(),
+                    "отсутствующая в листинге цена вызова не обнуляется");
+            assertEquals(PriceOrigin.PROVIDER, stored.getPriceOrigin());
+        }
+
+        @Test
         @DisplayName("ручная цена (MANUAL) не перетирается ценой из листинга")
         void keepsManualPriceOnRefresh() {
             mockProviderWithKey();

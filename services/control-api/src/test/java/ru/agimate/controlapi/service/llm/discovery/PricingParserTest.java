@@ -132,5 +132,38 @@ class PricingParserTest {
             assertNull(rates.inputPointsPerMtok());
             assertEquals(new BigDecimal("1500.000000"), rates.outputPointsPerMtok());
         }
+
+        @Test
+        @DisplayName("отрицательная ставка — unknown, а не отрицательный счёт")
+        void negativeRateIsRejected() {
+            assertTrue(PricingParser.parse(raw(Map.of("prompt", "-0.000003"))).isEmpty());
+        }
+
+        @Test
+        @DisplayName("бесконечность и переполнение не роняют разбор — ставка unknown")
+        void nonFiniteAndOverflowingNumbersAreRejected() {
+            assertTrue(PricingParser.parse(raw(Map.of("prompt", Double.POSITIVE_INFINITY))).isEmpty());
+            assertTrue(PricingParser.parse(raw(Map.of("prompt", "1e400"))).isEmpty());
+        }
+
+        @Test
+        @DisplayName("абсурдная величина отбрасывается, нормальная ставка рядом остаётся")
+        void absurdMagnitudeIsRejected() {
+            PricingParser.PriceRates rates = PricingParser.parse(raw(Map.of(
+                    "prompt", "1000000",
+                    "completion", "0.000015",
+                    "request", "2000000"))).orElseThrow();
+
+            assertNull(rates.inputPointsPerMtok());
+            assertEquals(new BigDecimal("1500.000000"), rates.outputPointsPerMtok());
+            assertNull(rates.callPoints());
+        }
+
+        @Test
+        @DisplayName("слишком длинная мантисса отбрасывается до NUMERIC(20,6)")
+        void excessivePrecisionIsRejected() {
+            assertTrue(PricingParser.parse(
+                    raw(Map.of("prompt", "1.234567890123456789012345678901"))).isEmpty());
+        }
     }
 }

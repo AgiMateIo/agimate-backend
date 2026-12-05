@@ -372,17 +372,38 @@ public class LlmProviderService {
         llmProviderModelRepository.saveAll(toSave);
     }
 
-    /** Hand-entered prices own the row; discovery must not mix its own rates into them. */
+    /**
+     * Hand-entered prices own the row; discovery must not mix its own rates into them. Per field: a
+     * listing that omits a class leaves the stored rate alone rather than nulling a known price.
+     */
     private static void applyPrices(LlmProviderModel row, PricingParser.PriceRates rates) {
         if (row.getPriceOrigin() == PriceOrigin.MANUAL) {
             return;
         }
-        row.setInputPointsPerMtok(rates.inputPointsPerMtok());
-        row.setOutputPointsPerMtok(rates.outputPointsPerMtok());
-        row.setCacheReadPointsPerMtok(rates.cacheReadPointsPerMtok());
-        row.setCacheWritePointsPerMtok(rates.cacheWritePointsPerMtok());
-        row.setCallPoints(rates.callPoints());
-        row.setPriceOrigin(PriceOrigin.PROVIDER);
+        boolean written = false;
+        if (rates.inputPointsPerMtok() != null) {
+            row.setInputPointsPerMtok(rates.inputPointsPerMtok());
+            written = true;
+        }
+        if (rates.outputPointsPerMtok() != null) {
+            row.setOutputPointsPerMtok(rates.outputPointsPerMtok());
+            written = true;
+        }
+        if (rates.cacheReadPointsPerMtok() != null) {
+            row.setCacheReadPointsPerMtok(rates.cacheReadPointsPerMtok());
+            written = true;
+        }
+        if (rates.cacheWritePointsPerMtok() != null) {
+            row.setCacheWritePointsPerMtok(rates.cacheWritePointsPerMtok());
+            written = true;
+        }
+        if (rates.callPoints() != null) {
+            row.setCallPoints(rates.callPoints());
+            written = true;
+        }
+        if (written) {
+            row.setPriceOrigin(PriceOrigin.PROVIDER);
+        }
     }
 
     /**
