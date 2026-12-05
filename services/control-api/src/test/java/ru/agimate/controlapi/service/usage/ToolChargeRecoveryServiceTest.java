@@ -108,6 +108,24 @@ class ToolChargeRecoveryServiceTest {
         }
 
         @Test
+        @DisplayName("смешанная порция: бесплатная строка не списывается, платная — списывается")
+        void freeRowDoesNotConsumeTheBatch() {
+            ToolCallLog priced = toolCall(TOOL_CALL_ID, TOOL_NAME);
+            ToolCallLog free = toolCall(UUID.randomUUID(), "free_tool");
+            when(queryRepository.findUnchargedToolCalls(FROM, UsageCallIds.TOOL_PREFIX, LIMIT))
+                    .thenReturn(List.of(free, priced));
+            when(toolPricer.toolPrice(CONNECTOR_CODE, "free_tool"))
+                    .thenReturn(new ToolPrice(Points.ZERO, PricingMode.FREE));
+            when(toolPricer.toolPrice(CONNECTOR_CODE, TOOL_NAME)).thenReturn(billable());
+            when(usageMeter.recordTool(any())).thenReturn(false);
+
+            assertEquals(1, service.recover(FROM, LIMIT));
+            ArgumentCaptor<ToolUsageReport> report = ArgumentCaptor.forClass(ToolUsageReport.class);
+            verify(usageMeter).recordTool(report.capture());
+            assertEquals(TOOL_CALL_ID, report.getValue().toolCallId());
+        }
+
+        @Test
         @DisplayName("сбой на одной строке не обрывает остальные")
         void oneFailureDoesNotStopTheRest() {
             ToolCallLog broken = toolCall();
@@ -130,14 +148,18 @@ class ToolChargeRecoveryServiceTest {
     }
 
     private static ToolCallLog toolCall() {
+        return toolCall(TOOL_CALL_ID, TOOL_NAME);
+    }
+
+    private static ToolCallLog toolCall(UUID id, String name) {
         return ToolCallLog.builder()
-                .id(TOOL_CALL_ID)
+                .id(id)
                 .userId(USER_ID)
                 .agentId(AGENT_ID)
                 .runId(RUN_ID)
                 .connectionId(CONNECTION_ID.toString())
                 .connectorCode(CONNECTOR_CODE)
-                .name(TOOL_NAME)
+                .name(name)
                 .finishAt(FINISH_AT)
                 .build();
     }

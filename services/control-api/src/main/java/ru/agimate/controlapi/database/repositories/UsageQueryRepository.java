@@ -80,15 +80,21 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     List<BreakdownRow> byConnection(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
 
     /**
-     * Finished tool calls with no journal row — the crash-after-the-tool-was-paid case. The prefix
-     * is a parameter rather than a literal so the journal key has one definition,
-     * {@link ru.agimate.controlapi.service.usage.UsageCallIds#TOOL_PREFIX}. Oldest first: those are
-     * the closest to falling out of the recovery window for good.
+     * Finished billable tool calls with no journal row — the crash-after-the-tool-was-paid case.
+     * Only tools with a positive tariff are considered: a free or untariffed call never gets a
+     * journal row, so it would be returned on every run and, being older, could starve a crashed
+     * billable call out of the window. The prefix is a parameter rather than a literal so the
+     * journal key has one definition, {@link ru.agimate.controlapi.service.usage.UsageCallIds#TOOL_PREFIX}.
+     * Oldest first: those are the closest to falling out of the recovery window for good.
      */
     @Query(value = """
             SELECT t.* FROM tool_call_logs t
             WHERE t.finish_at IS NOT NULL
               AND t.finish_at >= :from
+              AND EXISTS (SELECT 1 FROM tool_tariffs tt
+                          WHERE tt.connector_code = t.connector_code
+                            AND tt.tool_name = t.name
+                            AND tt.points_per_call > 0)
               AND NOT EXISTS (SELECT 1 FROM usage_log u WHERE u.call_id = :toolPrefix || t.id::text)
             ORDER BY t.finish_at
             LIMIT :limit

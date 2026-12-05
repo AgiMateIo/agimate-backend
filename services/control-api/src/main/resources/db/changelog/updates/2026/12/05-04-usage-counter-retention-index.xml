@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <changeSet id="usage-counter-retention-index" author="agimate">
+        <!-- The retention purge picks its batch with `bucket_start < cutoff ORDER BY bucket_start`;
+             all existing counter indexes lead with user_id, so that selection is a table-wide scan
+             and sort on every batch. -->
+        <sql>
+            CREATE INDEX idx_usage_counters_bucket_start ON usage_counters (bucket_start);
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
