@@ -24,11 +24,12 @@ public class MediaConnectorService extends BaseConnectorHandler implements Inter
 
     /**
      * Deadline of the whole generation attempt, past which recovery declares the row {@code unknown}.
-     * The transport's worst case is a 25-minute synchronous read or a 20-minute poll budget on top of
-     * a 25-minute read — 45 minutes. The tool's own timeout is a display-and-detach budget; the policy
-     * deadline must exceed the transport, or a late image would be dropped after the provider was paid.
+     * The transport's worst case is a 20-minute poll budget, a possible one-read-timeout overshoot,
+     * a 25-minute read and a 2-minute image fetch — about 72 minutes. The tool's own timeout is a
+     * display-and-detach budget; the policy deadline must exceed the transport, or a late image
+     * would be dropped after the provider was paid.
      */
-    static final Duration GENERATION_POLICY_BUDGET = Duration.ofMinutes(50);
+    static final Duration GENERATION_POLICY_BUDGET = Duration.ofMinutes(90);
 
     /** Generation pays a model call the platform cannot get back — a replay pays the provider twice. */
     private static final Set<String> GENERATION_TOOLS =

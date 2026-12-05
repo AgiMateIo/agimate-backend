@@ -218,5 +218,14 @@ class MediaEndpointTransportTest {
             assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "not a price"))));
             assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", true))));
         }
+
+        @Test
+        @DisplayName("нулевая, отрицательная или запредельная сумма отбрасывается с предупреждением")
+        void unusableReportedCostIsDropped() {
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", 0))));
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", -5))));
+            assertNull(MediaEndpointTransport.costRub(
+                    Map.of("usage", Map.of("cost_rub", new BigDecimal("1000001")))));
+        }
     }
 }

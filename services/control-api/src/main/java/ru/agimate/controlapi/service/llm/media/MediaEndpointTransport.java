@@ -14,6 +14,7 @@ import ru.agimate.controlapi.database.enums.MediaTransportType;
 import ru.agimate.controlapi.service.http.PublicOnlyHttp;
 import ru.agimate.controlapi.service.llm.ExtraBodyMerge;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -244,17 +245,23 @@ public class MediaEndpointTransport implements MediaTransport {
     /**
      * The provider's own price of the call, in roubles. Providers disagree on the type — a number in
      * most answers, a decimal string in some — and an unreadable amount is no report at all: the meter
-     * falls back to the price tables instead of writing a guess.
+     * falls back to the price tables instead of writing a guess. A parsed but nonsensical amount is
+     * also dropped, with a warning — an anomalous provider price must be visible, not silent.
      */
     static BigDecimal costRub(Map<String, Object> response) {
         if (!(response.get("usage") instanceof Map<?, ?> usage)) {
             return null;
         }
         Object value = usage.get("cost_rub");
-        if (value instanceof Number number) {
-            return parse(number.toString());
+        BigDecimal cost = value instanceof Number number ? parse(number.toString())
+                : value instanceof String text ? parse(text.strip()) : null;
+        if (cost != null && (cost.signum() <= 0
+                || cost.compareTo(LlmUsageReport.MAX_REPORTED_COST_RUB) > 0)) {
+            log.warn("media provider reported an unusable cost_rub={}; falling back to price tables",
+                    cost.toPlainString());
+            return null;
         }
-        return value instanceof String text ? parse(text.strip()) : null;
+        return cost;
     }
 
     private static BigDecimal parse(String value) {

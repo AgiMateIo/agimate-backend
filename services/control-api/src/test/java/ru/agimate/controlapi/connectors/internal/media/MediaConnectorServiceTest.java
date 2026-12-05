@@ -54,9 +54,10 @@ class MediaConnectorServiceTest {
             ToolExecutionPolicy policy = handler.executionPolicy(tool, Map.of());
 
             assertEquals(ToolExecutionPolicy.Kind.NON_REPLAYABLE, policy.kind(), tool);
-            // Worst case of the transport is 45 minutes (a 25-minute read or a 20-minute poll budget
-            // plus a 25-minute read); a shorter deadline would drop a late, already-paid image.
-            assertEquals(Duration.ofMinutes(50), policy.executionTimeout(), tool);
+            // Worst case of the transport is about 72 minutes (a 20-minute poll budget, a possible
+            // one-read-timeout overshoot, a 25-minute read and a 2-minute image fetch); a shorter
+            // deadline would drop a late, already-paid image.
+            assertEquals(Duration.ofMinutes(90), policy.executionTimeout(), tool);
         }
     }
 
