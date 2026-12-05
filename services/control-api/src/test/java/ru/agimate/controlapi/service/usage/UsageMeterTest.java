@@ -226,6 +226,18 @@ class UsageMeterTest {
         }
 
         @Test
+        @DisplayName("сумма со шкалой вне ±12 — не цена (огромный отрицательный показатель степени)")
+        void absurdScaleReportedCostFallsBackToEstimate() {
+            estimateWithInsert();
+
+            meter.recordLlm(llmReport(new BigDecimal("1e-999999999"), null));
+
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, NOW);
+            verifyNoInteractions(moneyToPoints);
+        }
+
+        @Test
         @DisplayName("сумма ровно на верхней границе — ещё цена")
         void costAtTheBoundIsAccepted() {
             BigDecimal max = LlmUsageReport.MAX_REPORTED_COST_RUB;

@@ -52,6 +52,8 @@ public class MediaEndpointTransport implements MediaTransport {
     private static final int ERROR_BODY_PREVIEW = 300;
     /** Bounds a price literal before it reaches {@code BigDecimal}: a longer one is not a price. */
     private static final int MAX_COST_TEXT_LENGTH = 64;
+    /** The rejected literal is only ever logged as a short sanitized preview, never in full. */
+    private static final int COST_PREVIEW_LENGTH = 32;
     private static final String STATUS_COMPLETED = "completed";
     /** Filled from the call, never from the model's declaration. */
     private static final Set<String> CALLER_OWNED_PARAMS = Set.of("prompt", "images");
@@ -258,6 +260,8 @@ public class MediaEndpointTransport implements MediaTransport {
         BigDecimal cost = value instanceof Number number ? parse(number.toString())
                 : value instanceof String text ? parse(text.strip()) : null;
         if (cost != null && (cost.signum() <= 0
+                || cost.scale() < -LlmUsageReport.MAX_COST_SCALE
+                || cost.scale() > LlmUsageReport.MAX_COST_SCALE
                 || cost.compareTo(LlmUsageReport.MAX_REPORTED_COST_RUB) > 0)) {
             // toString, never toPlainString: a negative scale such as 1E+999999999 would otherwise
             // materialize a gigabyte-long log line.
@@ -271,7 +275,14 @@ public class MediaEndpointTransport implements MediaTransport {
     private static BigDecimal parse(String value) {
         // Reject an absurd literal before BigDecimal exists: a huge exponent is cheap to parse but
         // becomes a giant number the moment it is expanded.
-        if (value.isEmpty() || value.length() > MAX_COST_TEXT_LENGTH) {
+        if (value.length() > MAX_COST_TEXT_LENGTH) {
+            // The whole literal is neither parsed nor logged: a length and a short sanitized preview
+            // keep an anomalous provider price visible without amplifying the log.
+            log.warn("media provider reported a cost_rub literal longer than {} chars (length={}), "
+                    + "preview='{}'", MAX_COST_TEXT_LENGTH, value.length(), preview(value));
+            return null;
+        }
+        if (value.isEmpty()) {
             return null;
         }
         try {
@@ -279,6 +290,13 @@ public class MediaEndpointTransport implements MediaTransport {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    private static String preview(String value) {
+        String head = value.substring(0, Math.min(value.length(), COST_PREVIEW_LENGTH * 2))
+                .replaceAll("\\p{Cntrl}", "");
+        return head.length() <= COST_PREVIEW_LENGTH
+                ? head : head.substring(0, COST_PREVIEW_LENGTH) + "…";
     }
 
     private static Map<String, Object> readResponse(ClientHttpResponse response) throws IOException {

@@ -34,6 +34,11 @@ public record LlmUsageReport(
 
     /** A single call cannot plausibly cost more than this in roubles; anything larger is not a price. */
     public static final BigDecimal MAX_REPORTED_COST_RUB = BigDecimal.valueOf(1_000_000);
+    /**
+     * A rouble amount is money to the point's six digits; a scale outside this window is an absurd
+     * exponent (for example {@code 1e-999999999}), not a price.
+     */
+    public static final int MAX_COST_SCALE = 12;
     /** Guards NUMERIC(20,6) against a mantissa that would round into an unbounded integer part. */
     private static final int MAX_COST_PRECISION = 30;
 
@@ -55,6 +60,7 @@ public record LlmUsageReport(
 
     private static BigDecimal validCost(BigDecimal costRub) {
         if (costRub == null || costRub.signum() <= 0
+                || costRub.scale() < -MAX_COST_SCALE || costRub.scale() > MAX_COST_SCALE
                 || costRub.precision() > MAX_COST_PRECISION
                 || costRub.compareTo(MAX_REPORTED_COST_RUB) > 0) {
             return null;

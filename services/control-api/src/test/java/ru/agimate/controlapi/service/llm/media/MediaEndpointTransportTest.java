@@ -1,8 +1,12 @@
 package ru.agimate.controlapi.service.llm.media;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.MediaTransportType;
@@ -233,9 +237,43 @@ class MediaEndpointTransportTest {
         void hugeExponentIsRejected() {
             // 1E+999999999 would be a gigabyte as a plain string; the warning logs it in scientific form.
             assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "1e999999999"))));
-            // A 102-character literal is refused before BigDecimal ever sees it.
-            assertNull(MediaEndpointTransport.costRub(
-                    Map.of("usage", Map.of("cost_rub", "1e" + "9".repeat(100)))));
+            // A negative exponent keeps the value tiny and positive, but its scale is ~10^9 — not money.
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "1e-999999999"))));
+        }
+
+        @Test
+        @DisplayName("литерал длиннее 64 символов: отвергнут, в лог — длина и короткое превью")
+        void overlongLiteralLogsBoundedWarning() {
+            Logger logger = (Logger) LoggerFactory.getLogger(MediaEndpointTransport.class);
+            logger.setAdditive(false);
+            ListAppender<ILoggingEvent> appender = new ListAppender<>();
+            appender.start();
+            logger.addAppender(appender);
+            String literal = "1e\n" + "9".repeat(99);
+            try {
+                assertNull(MediaEndpointTransport.costRub(
+                        Map.of("usage", Map.of("cost_rub", literal))));
+
+                assertEquals(1, appender.list.size());
+                String message = appender.list.get(0).getFormattedMessage();
+                assertTrue(message.contains("length=102"), message);
+                assertTrue(message.contains("preview='"), message);
+                assertFalse(message.contains(literal), "сырой литерал в лог не попадает");
+                assertFalse(message.contains("\n"), "управляющие символы из превью вырезаны");
+                assertTrue(message.length() < 200, "предупреждение ограничено: " + message.length());
+            } finally {
+                logger.detachAppender(appender);
+                logger.setAdditive(true);
+            }
+        }
+
+        @Test
+        @DisplayName("обычные цены с дробной частью до 12 знаков проходят")
+        void normalCostsParse() {
+            assertEquals(0, new BigDecimal("0.0051234").compareTo(MediaEndpointTransport.costRub(
+                    Map.of("usage", Map.of("cost_rub", "0.0051234")))));
+            assertEquals(0, new BigDecimal("0.0000030").compareTo(MediaEndpointTransport.costRub(
+                    Map.of("usage", Map.of("cost_rub", "3.0E-6")))));
         }
     }
 }
