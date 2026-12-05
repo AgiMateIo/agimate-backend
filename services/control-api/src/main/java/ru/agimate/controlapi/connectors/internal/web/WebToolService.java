@@ -2,8 +2,6 @@ package ru.agimate.controlapi.connectors.internal.web;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import ru.agimate.controlapi.connectors.core.ConnectorEnv;
-import ru.agimate.controlapi.connectors.core.ConnectorEnvHolder;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.connectors.core.annotation.Tool;
 import ru.agimate.controlapi.connectors.core.annotation.ToolAnnotations;
@@ -13,9 +11,7 @@ import ru.agimate.controlapi.connectors.internal.web.page.WebPageReader;
 import ru.agimate.controlapi.connectors.internal.web.search.WebSearchBackend;
 import ru.agimate.controlapi.connectors.internal.web.search.WebSearchHit;
 import ru.agimate.controlapi.connectors.internal.web.search.WebSearchQuery;
-import ru.agimate.controlapi.database.repositories.ToolCallLogRepository;
 
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +37,6 @@ public class WebToolService {
 
     private final WebSearchBackend searchBackend;
     private final WebPageReader pageReader;
-    private final WebProperties properties;
-    private final ToolCallLogRepository toolCallLogRepository;
 
     @Tool(name = SEARCH_TOOL,
             description = "Search the web (Yandex; best for Russian-language sources). Returns results "
@@ -63,7 +57,6 @@ public class WebToolService {
         if (text.length() > MAX_QUERY_LENGTH) {
             throw new ConnectorException("query is longer than " + MAX_QUERY_LENGTH + " characters, shorten it");
         }
-        requireWithinDailyLimit(ConnectorEnvHolder.current());
         // Weak models send 0 for an optional parameter they mean to skip.
         int size = limit == null || limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
         int regionId = region == null || region <= 0 ? RUSSIA : region;
@@ -99,23 +92,6 @@ public class WebToolService {
         result.put("content", page.content());
         result.put("truncated", page.truncated());
         return result;
-    }
-
-    /**
-     * The platform pays for every search. The count comes from {@code tool_call_logs}, where this very
-     * call is already recorded — hence {@code >}.
-     */
-    private void requireWithinDailyLimit(ConnectorEnv env) {
-        int dailyLimit = properties.getSearch().getDailyLimitPerUser();
-        if (dailyLimit <= 0 || env.userId() == null) {
-            return;
-        }
-        long used = toolCallLogRepository.countSucceeded(env.userId(), WebConnectorService.CONNECTOR_CODE,
-                SEARCH_TOOL, LocalDateTime.now().minusDays(1));
-        if (used > dailyLimit) {
-            throw new ConnectorException("Daily web search limit reached (" + dailyLimit + " searches per 24 hours). "
-                    + "Answer from what you already found, or read known pages with web_fetch.");
-        }
     }
 
     private static Map<String, Object> hit(WebSearchHit hit) {

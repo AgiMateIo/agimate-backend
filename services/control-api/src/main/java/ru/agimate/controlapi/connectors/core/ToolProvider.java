@@ -49,4 +49,13 @@ public interface ToolProvider {
     default ToolExecutionPolicy executionPolicy(String toolName, Map<String, Object> input) {
         return ToolExecutionPolicy.replayable();
     }
+
+    /**
+     * Who pays for a call of {@code toolName} — the axis the central usage gate keys on. The default
+     * {@link ToolUsageMode#FREE} keeps every existing connector ungated; a connector whose calls cost
+     * the platform money overrides it.
+     */
+    default ToolUsageMode usageMode(String toolName) {
+        return ToolUsageMode.FREE;
+    }
 }

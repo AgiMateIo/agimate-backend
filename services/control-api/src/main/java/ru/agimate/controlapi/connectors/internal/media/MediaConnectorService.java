@@ -3,6 +3,7 @@ package ru.agimate.controlapi.connectors.internal.media;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.connectors.core.BaseConnectorHandler;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
+import ru.agimate.controlapi.connectors.core.ToolUsageMode;
 
 /**
  * Facade of the media connector: «model as a tool» — generating, editing and reading images with
@@ -34,5 +35,14 @@ public class MediaConnectorService extends BaseConnectorHandler implements Inter
     public String connectorDescription() {
         return "Images for agents whose own model can't do them: generating, editing "
                 + "and recognising pictures through a separate model.";
+    }
+
+    /**
+     * Every media tool is a wrapper over an LLM: the spend is charged by the LLM path from
+     * {@code MediaInferenceService}, so the tool gate must neither check nor charge it.
+     */
+    @Override
+    public ToolUsageMode usageMode(String toolName) {
+        return ToolUsageMode.LLM;
     }
 }

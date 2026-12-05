@@ -14,6 +14,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.IntegrationConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ToolExecutionPolicy;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
+import ru.agimate.controlapi.connectors.core.ToolUsageMode;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
@@ -68,6 +69,7 @@ public class ToolExecutionService {
     private final AgentSessionRepository agentSessionRepository;
     private final ConnectorEnvFactory envFactory;
     private final ToolCallLogService toolCallLogService;
+    private final ToolUsageGate toolUsageGate;
     private final AgentDeliveryService agentDeliveryService;
     /** The executor {@link #executeTool} runs on — a bounded wait needs a thread other than the caller's. */
     private final AsyncTaskExecutor toolExecutor;
@@ -130,10 +132,12 @@ public class ToolExecutionService {
         ConnectorHandler handler;
         ToolProvider toolProvider;
         ToolExecutionPolicy policy;
+        ToolUsageMode usageMode;
         try {
             handler = connectorRegistry.getHandler(toolCallLog.getConnectorCode());
             toolProvider = ConnectorRegistry.capability(handler, ToolProvider.class);
             policy = toolProvider.executionPolicy(toolCallLog.getName(), toolCallLog.getInput());
+            usageMode = toolProvider.usageMode(toolCallLog.getName());
         } catch (ConnectorException e) {
             // An expected failure with a safe message (validation, a CAS conflict, no connection, …) — passed to the agent as-is
             log.warn("Tool '{}.{}' failed: {}",
@@ -147,9 +151,9 @@ public class ToolExecutionService {
         }
 
         if (policy.kind() == ToolExecutionPolicy.Kind.NON_REPLAYABLE) {
-            return executeNonReplayable(handler, toolProvider, toolCallLog, policy.executionTimeout());
+            return executeNonReplayable(handler, toolProvider, toolCallLog, policy.executionTimeout(), usageMode);
         }
-        return executeReplayable(handler, toolProvider, toolCallLog);
+        return executeReplayable(handler, toolProvider, toolCallLog, usageMode);
     }
 
     /**
@@ -175,9 +179,9 @@ public class ToolExecutionService {
         return Optional.of(record(toolCallLog, null, error));
     }
 
-    /** A reversible call: the pre-claim path — cancellation, env, provider, last-used, output. */
+    /** A reversible call: the pre-claim path — cancellation, quota, env, provider, last-used, output. */
     private Optional<ToolResult> executeReplayable(ConnectorHandler handler, ToolProvider toolProvider,
-                                                   ToolCallLog toolCallLog) {
+                                                   ToolCallLog toolCallLog, ToolUsageMode usageMode) {
         // The policy is known, so the row is not dispatch-owned: a failure is recorded directly.
         try {
             // A call still queued on the pool has done nothing yet, unlike one already inside the connector.
@@ -187,9 +191,15 @@ public class ToolExecutionService {
                         toolCallLog.getConnectorCode(), toolCallLog.getName(), toolCallLog.getRunId());
                 return Optional.of(record(toolCallLog, null, CANCELLED_ERROR));
             }
+            Optional<String> refusal = checkQuota(usageMode, toolCallLog);
+            if (refusal.isPresent()) {
+                return Optional.of(record(toolCallLog, null, refusal.get()));
+            }
             String output = JsonUtils.writeValueAsString(invoke(handler, toolProvider, toolCallLog));
             log.debug("Executed tool '{}.{}'", toolCallLog.getConnectorCode(), toolCallLog.getName());
-            return Optional.of(record(toolCallLog, output, null));
+            ToolResult result = record(toolCallLog, output, null);
+            charge(usageMode, toolCallLog);
+            return Optional.of(result);
         } catch (ConnectorException e) {
             log.warn("Tool '{}.{}' failed: {}",
                     toolCallLog.getConnectorCode(), toolCallLog.getName(), e.getMessage());
@@ -208,7 +218,8 @@ public class ToolExecutionService {
      * CAS-finalized; only the CAS winner's result is returned for delivery.
      */
     private Optional<ToolResult> executeNonReplayable(ConnectorHandler handler, ToolProvider toolProvider,
-                                                      ToolCallLog toolCallLog, Duration executionTimeout) {
+                                                      ToolCallLog toolCallLog, Duration executionTimeout,
+                                                      ToolUsageMode usageMode) {
         try {
             if (!toolCallLogService.claimDispatch(toolCallLog.getId(), executionTimeout)) {
                 log.info("Tool '{}.{}' already dispatched — replay skipped",
@@ -236,12 +247,20 @@ public class ToolExecutionService {
                         toolCallLog.getConnectorCode(), toolCallLog.getName());
                 return Optional.empty();
             }
+            Optional<String> refusal = checkQuota(usageMode, toolCallLog);
+            if (refusal.isPresent()) {
+                return finish(toolCallLog, null, refusal.get());
+            }
             Map<String, Object> result = executeProvider(handler, toolProvider, toolCallLog);
             updateLastUsedBestEffort(handler, toolCallLog);
             String output = JsonUtils.writeValueAsString(result);
             log.debug("Executed non-replayable tool '{}.{}'",
                     toolCallLog.getConnectorCode(), toolCallLog.getName());
-            return finish(toolCallLog, output, null);
+            Optional<ToolResult> finished = finish(toolCallLog, output, null);
+            if (finished.isPresent()) {
+                charge(usageMode, toolCallLog);
+            }
+            return finished;
         } catch (ConnectorException e) {
             // The safe message still goes to the agent; the log keeps ids and the outcome class only
             log.warn("Tool call {} failed with {}",
@@ -317,6 +336,26 @@ public class ToolExecutionService {
     private boolean cancelled(ToolCallLog toolCallLog) {
         return toolCallLog.getRunId() != null
                 && Boolean.TRUE.equals(agentRunRepository.isCancelRequested(toolCallLog.getRunId()));
+    }
+
+    /** Only a billable call is bounded: an LLM tool's spend arrives by the LLM path, a free one has none. */
+    private Optional<String> checkQuota(ToolUsageMode usageMode, ToolCallLog toolCallLog) {
+        if (usageMode != ToolUsageMode.BILLABLE) {
+            return Optional.empty();
+        }
+        Optional<String> refusal = toolUsageGate.check(toolCallLog);
+        if (refusal.isPresent()) {
+            log.info("Tool '{}.{}' refused: quota exhausted",
+                    toolCallLog.getConnectorCode(), toolCallLog.getName());
+        }
+        return refusal;
+    }
+
+    /** A call that failed cost nothing — only a landed success is charged. */
+    private void charge(ToolUsageMode usageMode, ToolCallLog toolCallLog) {
+        if (usageMode == ToolUsageMode.BILLABLE) {
+            toolUsageGate.charge(toolCallLog);
+        }
     }
 
     private ConnectorEnv buildEnv(ConnectorHandler handler, ToolCallLog toolCallLog) {

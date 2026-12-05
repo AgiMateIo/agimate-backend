@@ -1,0 +1,109 @@
+package ru.agimate.controlapi.connectors.core.execution;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.controlapi.database.entities.ToolCallLog;
+import ru.agimate.controlapi.service.llm.QuotaExceededException;
+import ru.agimate.controlapi.service.usage.QuotaScope;
+import ru.agimate.controlapi.service.usage.ToolUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
+import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("ToolUsageGate")
+class ToolUsageGateTest {
+
+    private static final UUID LOG_ID = UUID.randomUUID();
+    private static final UUID USER_ID = UUID.randomUUID();
+    private static final UUID AGENT_ID = UUID.randomUUID();
+    private static final UUID RUN_ID = UUID.randomUUID();
+    private static final UUID CONNECTION_ID = UUID.randomUUID();
+    private static final String CONNECTOR = "web";
+    private static final String TOOL = "web_search";
+
+    @Mock
+    private UsageQuotaEnforcer quotaEnforcer;
+    @Mock
+    private UsageMeter usageMeter;
+
+    @InjectMocks
+    private ToolUsageGate gate;
+
+    @Test
+    @DisplayName("отказ квоты возвращает её текст")
+    void refusalReturnsQuotaMessage() {
+        doThrow(new QuotaExceededException("Daily limit reached"))
+                .when(quotaEnforcer).check(any(), any());
+
+        Optional<String> refusal = gate.check(log());
+
+        assertEquals(Optional.of("Daily limit reached"), refusal);
+        verify(quotaEnforcer).check(new QuotaScope.ToolScope(CONNECTOR, TOOL), USER_ID);
+    }
+
+    @Test
+    @DisplayName("квота в порядке — пустой ответ")
+    void allowedReturnsEmpty() {
+        assertEquals(Optional.empty(), gate.check(log()));
+    }
+
+    @Test
+    @DisplayName("списание несёт id вызова, владельца, соединение и момент завершения")
+    void chargeMapsTheReport() {
+        LocalDateTime finishAt = LocalDateTime.of(2026, 12, 5, 12, 30);
+        ToolCallLog log = log();
+        log.setFinishAt(finishAt);
+
+        gate.charge(log);
+
+        verify(usageMeter).recordTool(new ToolUsageReport(
+                LOG_ID, USER_ID, AGENT_ID, RUN_ID, CONNECTION_ID.toString(),
+                CONNECTOR, TOOL, finishAt));
+    }
+
+    @Test
+    @DisplayName("без finishAt момент не подставляется — его выберет метр")
+    void chargeWithoutFinishAtLeavesItNull() {
+        gate.charge(log());
+
+        verify(usageMeter).recordTool(new ToolUsageReport(
+                LOG_ID, USER_ID, AGENT_ID, RUN_ID, CONNECTION_ID.toString(),
+                CONNECTOR, TOOL, null));
+    }
+
+    @Test
+    @DisplayName("сбой списания не выходит наружу — вызов уже состоялся")
+    void chargeFailureIsSwallowed() {
+        when(usageMeter.recordTool(any())).thenThrow(new IllegalStateException("db is down"));
+
+        assertDoesNotThrow(() -> gate.charge(log()));
+    }
+
+    private static ToolCallLog log() {
+        return ToolCallLog.builder()
+                .id(LOG_ID)
+                .userId(USER_ID)
+                .agentId(AGENT_ID)
+                .runId(RUN_ID)
+                .connectorCode(CONNECTOR)
+                .connectionId(CONNECTION_ID.toString())
+                .externalId("ext-1")
+                .name(TOOL)
+                .build();
+    }
+}
