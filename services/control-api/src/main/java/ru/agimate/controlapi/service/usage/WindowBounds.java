@@ -4,10 +4,11 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
- * Bounds of a sliding window {@code [start, now]}. Buckets cover {@code [firstFullBucket,
- * currentBucket)}, so the stretch {@code [start, firstFullBucket)} is read from the journal instead
- * of the bucket table — hence {@link #aligned()}: when the start lands on a bucket boundary, there
- * is no journal tail at all.
+ * Bounds of a sliding window {@code [start, now]}: whole buckets {@code [firstFullBucket,
+ * currentBucket]} plus the journal tail {@code [start, firstFullBucket)}. The current bucket is read
+ * inclusively — {@code UsageMeter} upserts it in the same transaction as the journal row, so it is
+ * exact through {@code now}; when it equals {@code firstFullBucket}, the bucket alone covers the
+ * window. {@link #aligned()} marks an empty tail.
  *
  * @param start           {@code now - duration}
  * @param firstFullBucket {@code start} rounded up to a bucket boundary — equal to {@code start} when already aligned
