@@ -8,6 +8,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.jpa.repository.Query;
+import ru.agimate.controlapi.abac.AccessEffect;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.repositories.UsageQueryRepository;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -140,6 +143,46 @@ class ToolChargeRecoveryServiceTest {
             int charged = service.recover(FROM, LIMIT);
 
             assertEquals(1, charged);
+        }
+
+        @Test
+        @DisplayName("вызов с ошибкой не списывается, даже если запрос вернул строку")
+        void erroredRowIsNotCharged() {
+            ToolCallLog failed = toolCall();
+            failed.setError("provider exploded");
+            when(queryRepository.findUnchargedToolCalls(FROM, UsageCallIds.TOOL_PREFIX, LIMIT))
+                    .thenReturn(List.of(failed));
+
+            int charged = service.recover(FROM, LIMIT);
+
+            assertEquals(0, charged);
+            verifyNoInteractions(toolPricer, usageMeter);
+        }
+
+        @Test
+        @DisplayName("вызов, запрещённый ABAC, не списывается")
+        void refusedRowIsNotCharged() {
+            ToolCallLog refused = toolCall();
+            refused.setAccessEffect(AccessEffect.DENY);
+            when(queryRepository.findUnchargedToolCalls(FROM, UsageCallIds.TOOL_PREFIX, LIMIT))
+                    .thenReturn(List.of(refused));
+
+            int charged = service.recover(FROM, LIMIT);
+
+            assertEquals(0, charged);
+            verifyNoInteractions(toolPricer, usageMeter);
+        }
+
+        @Test
+        @DisplayName("контракт запроса: неуспешный и запрещённый вызов отсекаются в SQL")
+        void queryContractExcludesUnsuccessfulCalls() throws NoSuchMethodException {
+            String sql = UsageQueryRepository.class
+                    .getMethod("findUnchargedToolCalls", LocalDateTime.class, String.class, int.class)
+                    .getAnnotation(Query.class).value()
+                    .replaceAll("\\s+", " ");
+
+            assertTrue(sql.contains("AND t.error IS NULL"), sql);
+            assertTrue(sql.contains("AND (t.access_effect IS NULL OR t.access_effect = 'ALLOW')"), sql);
         }
     }
 

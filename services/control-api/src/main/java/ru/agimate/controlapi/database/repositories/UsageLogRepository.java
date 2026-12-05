@@ -22,37 +22,9 @@ import java.util.UUID;
 public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
 
     /**
-     * Idempotent insert of a journal record: a repeat by {@code call_id} is silently ignored.
-     * {@code id}/{@code created_at}/{@code updated_at} come from database defaults.
-     *
-     * @return 1 — a new row (the counters need incrementing), 0 — a duplicate report
-     */
-    @Modifying
-    @Query(value = """
-            INSERT INTO usage_log (call_id, run_id, agent_id, user_id, provider_id, model,
-                                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-                                   resource)
-            VALUES (:callId, :runId, :agentId, :userId, :providerId, :model,
-                    :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens,
-                    'LLM')
-            ON CONFLICT (call_id) DO NOTHING
-            """, nativeQuery = true)
-    int insertIgnoreDuplicate(@Param("callId") String callId,
-                              @Param("runId") UUID runId,
-                              @Param("agentId") UUID agentId,
-                              @Param("userId") UUID userId,
-                              @Param("providerId") UUID providerId,
-                              @Param("model") String model,
-                              @Param("inputTokens") int inputTokens,
-                              @Param("outputTokens") int outputTokens,
-                              @Param("cacheReadTokens") Integer cacheReadTokens,
-                              @Param("cacheWriteTokens") Integer cacheWriteTokens);
-
-    /**
      * Idempotent insert of a fully priced journal record — LLM or tool. The timestamps are explicit
-     * here, unlike {@link #insertIgnoreDuplicate}: {@code created_at} is the very mark the meter
-     * derived the bucket start from, so the journal tail and the bucket cannot disagree about which
-     * 3-hour slot a charge belongs to.
+     * here: {@code created_at} is the very mark the meter derived the bucket start from, so the
+     * journal tail and the bucket cannot disagree about which 3-hour slot a charge belongs to.
      *
      * @return 1 — a new row (the counters need incrementing), 0 — a duplicate report
      */
@@ -178,10 +150,11 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                                                     @Param("to") LocalDateTime to);
 
     /**
-     * Token spend of the given runs. A page of the runs listing is enriched with one call of this
-     * rather than a correlated aggregate per row — and it has to be a separate query anyway: the
-     * listing selects the trigger's JSONB payload, and Postgres has no equality operator for
-     * {@code jsonb}, so that projection cannot carry a GROUP BY.
+     * Token spend of the given runs, LLM rows only: a tool charge carries no tokens and counting it
+     * as a model call would overstate the run's requests. A page of the runs listing is enriched
+     * with one call of this rather than a correlated aggregate per row — and it has to be a
+     * separate query anyway: the listing selects the trigger's JSONB payload, and Postgres has no
+     * equality operator for {@code jsonb}, so that projection cannot carry a GROUP BY.
      */
     @Query("""
             SELECT u.runId AS runId,
@@ -192,9 +165,11 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                    COUNT(u) AS calls
             FROM UsageLog u
             WHERE u.runId IN :runIds
+              AND u.resource = :resource
             GROUP BY u.runId
             """)
-    List<RunUsageProjection> sumByRunIds(@Param("runIds") Collection<UUID> runIds);
+    List<RunUsageProjection> sumByRunIds(@Param("runIds") Collection<UUID> runIds,
+                                         @Param("resource") UsageResource resource);
 
     Optional<UsageLog> findByCallId(String callId);
 

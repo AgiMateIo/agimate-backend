@@ -12,6 +12,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.util.JsonUtils;
 import ru.agimate.controlapi.controller.manage.dto.AgentRunPromptResponse;
@@ -25,10 +26,12 @@ import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
+import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +40,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -136,7 +140,8 @@ class AgentRunQueryServiceTest {
             List<RunUsageProjection> spend = List.of(usage(first, 1200, 300, 2));
             when(agentRunRepository.findRunsWithFilters(any(), any(), any(), any(), any(), any(), any(),
                     any(), any(), any(), any(), any(), any())).thenReturn(new PageImpl<>(page));
-            when(usageLogRepository.sumByRunIds(List.of(first, second))).thenReturn(spend);
+            when(usageLogRepository.sumByRunIds(List.of(first, second), UsageResource.LLM))
+                    .thenReturn(spend);
 
             List<AgentRunResponse> runs =
                     service.listRuns(USER_ID, null, null, null, null, null, null, null, null, 0, 20).getContent();
@@ -145,7 +150,18 @@ class AgentRunQueryServiceTest {
             assertEquals(2, runs.get(0).usage().calls());
             // Ран без вызовов модели — нули, а не null: клиенту одна форма на оба случая.
             assertEquals(0, runs.get(1).usage().totalTokens());
-            verify(usageLogRepository).sumByRunIds(List.of(first, second));
+            verify(usageLogRepository).sumByRunIds(List.of(first, second), UsageResource.LLM);
+        }
+
+        @Test
+        @DisplayName("только LLM-строки: TOOL-строка не добавляет ни токенов, ни вызовов модели")
+        void runUsageQueryIsLlmOnly() throws NoSuchMethodException {
+            String jpql = UsageLogRepository.class
+                    .getMethod("sumByRunIds", Collection.class, UsageResource.class)
+                    .getAnnotation(Query.class).value()
+                    .replaceAll("\\s+", " ");
+
+            assertTrue(jpql.contains("AND u.resource = :resource"), jpql);
         }
 
         @Test
@@ -170,7 +186,7 @@ class AgentRunQueryServiceTest {
 
             service.listRuns(USER_ID, null, null, null, null, null, null, null, null, 0, 20);
 
-            verify(usageLogRepository, never()).sumByRunIds(any());
+            verify(usageLogRepository, never()).sumByRunIds(any(), any());
         }
     }
 

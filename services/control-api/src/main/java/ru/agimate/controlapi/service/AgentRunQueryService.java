@@ -19,6 +19,7 @@ import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.RunStatus;
+import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
@@ -101,7 +102,8 @@ public class AgentRunQueryService {
             return runs.map(run -> AgentRunResponse.from(run, RunUsageResponse.NONE));
         }
         Map<UUID, RunUsageResponse> usage = usageLogRepository
-                .sumByRunIds(runs.stream().map(AgentRunProjection::getId).toList()).stream()
+                .sumByRunIds(runs.stream().map(AgentRunProjection::getId).toList(), UsageResource.LLM)
+                .stream()
                 .collect(Collectors.toMap(RunUsageProjection::getRunId, RunUsageResponse::from));
         return runs.map(run -> AgentRunResponse.from(
                 run, usage.getOrDefault(run.getId(), RunUsageResponse.NONE)));

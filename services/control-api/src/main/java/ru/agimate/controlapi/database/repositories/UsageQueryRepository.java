@@ -35,6 +35,7 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
                    COUNT(*) AS calls
             FROM usage_log
             WHERE user_id = :userId
+              AND agent_id IS NOT NULL
               AND created_at >= :from
             GROUP BY agent_id
             ORDER BY points DESC, key
@@ -80,7 +81,10 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     List<BreakdownRow> byConnection(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
 
     /**
-     * Finished billable tool calls with no journal row — the crash-after-the-tool-was-paid case.
+     * Successful billable tool calls with no journal row — the crash-after-the-tool-was-paid case.
+     * {@code finish_at} is set on every terminal outcome, so only a call that actually ran is
+     * chargeable: an errored row and an ABAC-refused row ({@code access_effect = 'DENY'}) are
+     * excluded. A null effect is kept because historical successful rows predate the column.
      * Only tools with a positive tariff are considered: a free or untariffed call never gets a
      * journal row, so it would be returned on every run and, being older, could starve a crashed
      * billable call out of the window. The prefix is a parameter rather than a literal so the
@@ -91,6 +95,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
             SELECT t.* FROM tool_call_logs t
             WHERE t.finish_at IS NOT NULL
               AND t.finish_at >= :from
+              AND t.error IS NULL
+              AND (t.access_effect IS NULL OR t.access_effect = 'ALLOW')
               AND EXISTS (SELECT 1 FROM tool_tariffs tt
                           WHERE tt.connector_code = t.connector_code
                             AND tt.tool_name = t.name
