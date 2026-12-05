@@ -24,16 +24,21 @@
 |---|---|---|
 | `app.connectors.web.yandex.api-key` | `APP_CONNECTORS_WEB_YANDEX_API_KEY` | ключ API сервисного аккаунта |
 | `app.connectors.web.yandex.folder-id` | `APP_CONNECTORS_WEB_YANDEX_FOLDER_ID` | каталог Yandex Cloud |
-| `app.connectors.web.search.daily-limit-per-user` | `APP_CONNECTORS_WEB_SEARCH_DAILY_LIMIT_PER_USER` | поисков на пользователя за скользящие сутки, по умолчанию 100; `0` — без лимита |
+| `app.connectors.web.search.daily-limit-per-user` | `APP_CONNECTORS_WEB_SEARCH_DAILY_LIMIT_PER_USER` | поисков на пользователя за скользящие сутки, по умолчанию 100; `0` — квота поиска не создаётся (существующая не удаляется) |
 
 Ключ выпускается на **сервисный аккаунт с ролью `search-api.webSearch.user`** в том же каталоге, что
 `folder-id`. Без ключа коннектор остаётся в каталоге: `web_search` отвечает «not configured», и
 навык велит больше его не звать; `web_fetch` работает всегда.
 
-**Лимит** считается по `tool_call_logs`: вызовы `web_search` пользователя за сутки с
-`access_effect = ALLOW` и без ошибки (`ToolCallLogRepository.countSucceeded`). Строка текущего вызова
-к моменту проверки уже записана, поэтому порог сравнивается через `>`. Запрещённые политикой,
-упавшие и отклонённые самим лимитом вызовы квоту не тратят.
+**Лимит — это квота, а не счётчик.** `web_search` объявлен `BILLABLE` (одно очко за вызов), и
+`WebSearchQuotaBootstrap` заводит на него ресурсную квоту `TOOL` с метрикой `POINTS` и окном `DAY`:
+`limit_amount = dailyLimitPerUser × цена вызова`, то есть 100 очков в сутки при цене 1 очко. Квоту
+проверяет общий `ToolUsageGate` перед вызовом, а списывает — после успеха: запрещённые политикой,
+упавшие и отменённые вызовы её не тратят. `0` в настройке квоту не создаёт; уже существующая квота
+при этом не удаляется и не меняется — её снимают через `DELETE /manage/usage-quotas/{quotaId}`. Строка
+квоты пишется один раз и не перезаписывается, поэтому поправленный руками лимит переживает
+перезапуск. `web_fetch` бесплатен и квоты не имеет. Подробно —
+[usage-accounting.md](../decisions/usage-accounting.md).
 
 ## Как устроен `web_fetch`
 

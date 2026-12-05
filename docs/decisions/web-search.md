@@ -72,7 +72,11 @@ XML разбирается по `group/doc` (`url`, `title`, `passages`, `modtim
 - в подсчёт идут только `access_effect = 'ALLOW' AND error IS NULL`: запрещённые политикой вызовы,
   отказы самого лимита и ошибки Яндекса денег не стоили и квоту не съедают.
 
-Настоящие квоты — вместе с персональной квотой LLM, отдельной работой.
+С 2026-12-05 это не счётчик, а квота: `web_search` объявлен `BILLABLE`, и старт заводит ресурсную
+квоту `TOOL`/`POINTS`/`DAY` с лимитом `daily-limit-per-user × цена вызова`
+([usage-accounting.md](usage-accounting.md)). Описанный выше подсчёт по `tool_call_logs` больше не
+используется; `0` в настройке квоту не создаёт, а уже существующую не снимает — её удаляют через
+`DELETE /manage/usage-quotas/{quotaId}`.
 
 ### `web_fetch(url, maxChars?)`
 
