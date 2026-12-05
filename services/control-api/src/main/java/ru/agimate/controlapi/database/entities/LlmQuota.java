@@ -15,15 +15,20 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
+import ru.agimate.controlapi.database.enums.QuotaMetric;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 
 import java.util.UUID;
 
 /**
- * Quota on LLM token usage at a provider: either the platform one (free tier, USER — «N per user per
- * window») or BYOK (TOTAL — the wallet's ceiling, AGENT — a limit per agent). The metric matches the
- * counters: input + output + cache_write. One active quota per (provider, subject, window) — UNIQUE.
+ * Quota at a provider: either the platform one (free tier, USER — «N per user per window») or BYOK
+ * (TOTAL — the wallet's ceiling, AGENT — a limit per agent). Rows are templates with no
+ * {@code subject_id}: {@code subject_kind} says whose usage the {@code limit_amount} bounds. One
+ * active quota per (provider, subject, window) — UNIQUE.
+ *
+ * <p>The columns keep their historical names ({@code win}, {@code limit_tokens}) until the rename
+ * migration; the entity already uses the target vocabulary.
  */
 @Entity
 @Table(name = "llm_quotas", uniqueConstraints = {
@@ -43,17 +48,22 @@ public class LlmQuota extends BaseEntity {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
-    @Column(name = "llm_provider_id", nullable = false)
+    @Column(name = "llm_provider_id")
     private UUID llmProviderId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "subject_kind", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "subject_kind", columnDefinition = "TEXT")
     private UsageSubjectKind subjectKind;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "win", nullable = false, columnDefinition = "TEXT")
-    private UsageWindow window;
+    private SlidingWindow window;
 
     @Column(name = "limit_tokens", nullable = false)
-    private Long limitTokens;
+    private Long limitAmount;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "metric", nullable = false, columnDefinition = "TEXT")
+    @Builder.Default
+    private QuotaMetric metric = QuotaMetric.TOKENS;
 }

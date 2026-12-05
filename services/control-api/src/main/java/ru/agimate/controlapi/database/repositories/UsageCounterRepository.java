@@ -1,0 +1,96 @@
+package ru.agimate.controlapi.database.repositories;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+import ru.agimate.controlapi.database.entities.UsageCounter;
+import ru.agimate.controlapi.database.projections.UsageSumProjection;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.UUID;
+
+@Repository
+public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID> {
+
+    /**
+     * Adds one report to its bucket: inserts the first row or accumulates into the existing one.
+     * The conflict target is the named {@code uq_usage_counters_key} ({@code UNIQUE NULLS NOT
+     * DISTINCT}), which JPA cannot express as a {@code @Table} constraint. Enums arrive as names.
+     */
+    @Modifying
+    @Query(value = """
+            INSERT INTO usage_counters
+                (provider_id, resource, model_purpose, connector_code, tool_name, user_id,
+                 bucket_start, points, tokens, requests)
+            VALUES (:providerId, :resource, :modelPurpose, :connectorCode, :toolName, :userId,
+                    :bucketStart, :points, :tokens, :requests)
+            ON CONFLICT ON CONSTRAINT uq_usage_counters_key DO UPDATE SET
+                points = usage_counters.points + EXCLUDED.points,
+                tokens = usage_counters.tokens + EXCLUDED.tokens,
+                requests = usage_counters.requests + EXCLUDED.requests,
+                updated_at = CURRENT_TIMESTAMP
+            """, nativeQuery = true)
+    void increment(@Param("providerId") UUID providerId,
+                   @Param("resource") String resource,
+                   @Param("modelPurpose") String modelPurpose,
+                   @Param("connectorCode") String connectorCode,
+                   @Param("toolName") String toolName,
+                   @Param("userId") UUID userId,
+                   @Param("bucketStart") LocalDateTime bucketStart,
+                   @Param("points") BigDecimal points,
+                   @Param("tokens") long tokens,
+                   @Param("requests") int requests);
+
+    /** Whole-provider spend; {@code from}/{@code to} are inclusive bucket starts. */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(tokens), 0) AS tokens
+            FROM usage_counters
+            WHERE user_id = :userId
+              AND provider_id = :providerId
+              AND resource = 'LLM'
+              AND bucket_start BETWEEN :from AND :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByProvider(@Param("userId") UUID userId,
+                                     @Param("providerId") UUID providerId,
+                                     @Param("from") LocalDateTime from,
+                                     @Param("to") LocalDateTime to);
+
+    /** Platform spend for one model purpose across its enabled providers. */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(tokens), 0) AS tokens
+            FROM usage_counters
+            WHERE user_id = :userId
+              AND model_purpose = :modelPurpose
+              AND provider_id IN (:providerIds)
+              AND resource = 'LLM'
+              AND bucket_start BETWEEN :from AND :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByLlmPurpose(@Param("userId") UUID userId,
+                                       @Param("modelPurpose") String modelPurpose,
+                                       @Param("providerIds") Collection<UUID> providerIds,
+                                       @Param("from") LocalDateTime from,
+                                       @Param("to") LocalDateTime to);
+
+    /** Spend of one connector tool. */
+    @Query(value = """
+            SELECT COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(tokens), 0) AS tokens
+            FROM usage_counters
+            WHERE user_id = :userId
+              AND resource = 'TOOL'
+              AND connector_code = :connectorCode
+              AND tool_name = :toolName
+              AND bucket_start BETWEEN :from AND :to
+            """, nativeQuery = true)
+    UsageSumProjection sumByTool(@Param("userId") UUID userId,
+                                 @Param("connectorCode") String connectorCode,
+                                 @Param("toolName") String toolName,
+                                 @Param("from") LocalDateTime from,
+                                 @Param("to") LocalDateTime to);
+}

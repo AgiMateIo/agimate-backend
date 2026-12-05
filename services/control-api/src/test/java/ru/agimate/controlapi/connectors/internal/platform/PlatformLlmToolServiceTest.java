@@ -16,7 +16,7 @@ import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderCatalogRepository;
@@ -168,7 +168,7 @@ class PlatformLlmToolServiceTest {
     void quotaCreateConflictIsTranslated() {
         UUID providerId = UUID.randomUUID();
         when(llmProviderService.requireOwned(providerId, USER_ID)).thenReturn(provider(USER_ID, providerId));
-        when(llmQuotaService.create(eq(providerId), eq(UsageSubjectKind.USER), eq(UsageWindow.DAY), eq(1000L)))
+        when(llmQuotaService.create(eq(providerId), eq(UsageSubjectKind.USER), eq(SlidingWindow.DAY), eq(1000L)))
                 .thenThrow(new ConflictStatusException("Quota for this subject and window already exists"));
 
         var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(ownerEnv(),
@@ -264,7 +264,7 @@ class PlatformLlmToolServiceTest {
         UUID byokId = UUID.randomUUID();
         LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
                 List.of(new LlmUsageSnapshot.WindowUsage(
-                        UsageWindow.DAY, today, 300L, 7, 1000L, 700L)));
+                        SlidingWindow.DAY, today, 300L, 7, 1000L, 700L)));
         when(llmUsageQueryService.usageForUserSnapshot(USER_ID)).thenReturn(List.of(snapshot));
 
         Map<?, ?> result = (Map<?, ?>) handler.executeTool(ownerEnv(), "get_llm_usage", Map.of());

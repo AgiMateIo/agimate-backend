@@ -3,8 +3,8 @@ package ru.agimate.controlapi.controller.manage.dto.llm;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 
 @Schema(description = "Create a token quota on an LLM provider")
 public record CreateLlmQuotaRequest(
@@ -13,8 +13,8 @@ public record CreateLlmQuotaRequest(
         UsageSubjectKind subjectKind,
 
         @NotNull
-        @Schema(description = "Calendar window (UTC)")
-        UsageWindow window,
+        @Schema(description = "Sliding window (UTC)")
+        SlidingWindow window,
 
         @NotNull
         @Min(1)

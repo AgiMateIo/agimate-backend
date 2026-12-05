@@ -2,6 +2,8 @@ package ru.agimate.controlapi.database.entities;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
@@ -13,13 +15,17 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
+import ru.agimate.controlapi.database.enums.PricingMode;
+import ru.agimate.controlapi.database.enums.UsageResource;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * Journal of LLM calls (per call): the source of truth for usage accounting, audit and debugging.
- * Report idempotency is UNIQUE {@code call_id} (the LLM call's DBOS workflow id); the insert uses a
- * native {@code ON CONFLICT DO NOTHING}, and the counters are incremented only for a new row.
+ * Journal of usage (per call): the source of truth for usage accounting, audit and debugging.
+ * Report idempotency is UNIQUE {@code call_id} (the LLM call's DBOS workflow id or the
+ * {@code tool:} id); the insert uses a native {@code ON CONFLICT DO NOTHING}, and the counters are
+ * incremented only for a new row.
  */
 @Entity
 @Table(name = "llm_usage_log", uniqueConstraints = {
@@ -51,10 +57,12 @@ public class LlmUsageLog extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
-    @Column(name = "llm_provider_id", nullable = false)
+    /** Null for tool rows; history is backfilled to LLM when the table is renamed in Task 12. */
+    @Column(name = "llm_provider_id")
     private UUID llmProviderId;
 
-    @Column(name = "model", nullable = false, columnDefinition = "TEXT")
+    /** Null for tool rows. */
+    @Column(name = "model", columnDefinition = "TEXT")
     private String model;
 
     @Column(name = "input_tokens", nullable = false)
@@ -68,4 +76,36 @@ public class LlmUsageLog extends BaseEntity {
 
     @Column(name = "cache_write_tokens")
     private Integer cacheWriteTokens;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resource", columnDefinition = "TEXT")
+    private UsageResource resource;
+
+    @Column(name = "model_purpose", columnDefinition = "TEXT")
+    private String modelPurpose;
+
+    @Column(name = "connector_code", columnDefinition = "TEXT")
+    private String connectorCode;
+
+    @Column(name = "tool_name", columnDefinition = "TEXT")
+    private String toolName;
+
+    @Column(name = "connection_id")
+    private UUID connectionId;
+
+    @Column(name = "points", precision = 20, scale = 6)
+    private BigDecimal points;
+
+    /** Ordinal of {@link PricingMode} — the journal stays numeric, unlike the TEXT enums. */
+    @Enumerated(EnumType.ORDINAL)
+    @Column(name = "pricing_mode", columnDefinition = "SMALLINT")
+    private PricingMode pricingMode;
+
+    /** The provider-reported amount in rubles; present only for {@link PricingMode#REPORTED}. */
+    @Column(name = "cost_rub", precision = 20, scale = 6)
+    private BigDecimal costRub;
+
+    /** The exchange rate used to convert {@link #costRub} into points, kept for reproducibility. */
+    @Column(name = "rub_per_usd", precision = 20, scale = 6)
+    private BigDecimal rubPerUsd;
 }

@@ -9,6 +9,7 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.entities.LlmUsageCounter;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
@@ -53,6 +54,12 @@ public class LlmQuotaService {
         }
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         for (LlmQuota quota : quotas) {
+            // The legacy calendar counters only know DAY and MONTH; a coarse-grain sliding quota is
+            // enforced by the sliding-window path once it replaces this one.
+            UsageWindow counterWindow = calendarCounterWindow(quota.getWindow());
+            if (counterWindow == null) {
+                continue;
+            }
             UUID subjectId = switch (quota.getSubjectKind()) {
                 case USER -> userId;
                 case AGENT -> agentId;
@@ -61,16 +68,28 @@ public class LlmQuotaService {
             long used = counterRepository
                     .findByLlmProviderIdAndSubjectKindAndSubjectIdAndWindowAndWindowStart(
                             provider.getId(), quota.getSubjectKind(), subjectId,
-                            quota.getWindow(), quota.getWindow().windowStart(today))
+                            counterWindow, counterWindow.windowStart(today))
                     .map(LlmUsageCounter::getTokens)
                     .orElse(0L);
-            if (used >= quota.getLimitTokens()) {
+            if (used >= quota.getLimitAmount()) {
                 log.info("LLM quota exceeded provider={} kind={} window={} used={} limit={} agent={}",
                         provider.getId(), quota.getSubjectKind(), quota.getWindow(),
-                        used, quota.getLimitTokens(), agentId);
+                        used, quota.getLimitAmount(), agentId);
                 throw new QuotaExceededException(exceededMessage(provider, quota));
             }
         }
+    }
+
+    /**
+     * The calendar equivalent of a sliding window, or null when the legacy counters cannot express
+     * it (only DAY and MONTH share their names).
+     */
+    private static UsageWindow calendarCounterWindow(SlidingWindow window) {
+        return switch (window) {
+            case DAY -> UsageWindow.DAY;
+            case MONTH -> UsageWindow.MONTH;
+            case THREE_HOURS, WEEK -> null;
+        };
     }
 
     // ---- BYOK quotas: the manage CRUD (ownership of the provider is checked by the calling controller layer
@@ -82,7 +101,7 @@ public class LlmQuotaService {
 
     @Transactional
     public LlmQuota create(UUID providerId, UsageSubjectKind subjectKind,
-                           UsageWindow window, long limitTokens) {
+                           SlidingWindow window, long limitAmount) {
         if (quotaRepository.existsByLlmProviderIdAndSubjectKindAndWindow(providerId, subjectKind, window)) {
             throw new ConflictStatusException("Quota for this subject and window already exists");
         }
@@ -90,20 +109,20 @@ public class LlmQuotaService {
                 .llmProviderId(providerId)
                 .subjectKind(subjectKind)
                 .window(window)
-                .limitTokens(limitTokens)
+                .limitAmount(limitAmount)
                 .build());
         log.info("Created LLM quota provider={} kind={} window={} limit={}",
-                providerId, subjectKind, window, limitTokens);
+                providerId, subjectKind, window, limitAmount);
         return quota;
     }
 
     @Transactional
-    public LlmQuota updateLimit(UUID providerId, UUID quotaId, long limitTokens) {
+    public LlmQuota updateLimit(UUID providerId, UUID quotaId, long limitAmount) {
         LlmQuota quota = quotaRepository.findByIdAndLlmProviderId(quotaId, providerId)
                 .orElseThrow(() -> new NotFoundStatusException("Quota not found"));
-        quota.setLimitTokens(limitTokens);
+        quota.setLimitAmount(limitAmount);
         quota = quotaRepository.save(quota);
-        log.info("Updated LLM quota id={} provider={} limit={}", quotaId, providerId, limitTokens);
+        log.info("Updated LLM quota id={} provider={} limit={}", quotaId, providerId, limitAmount);
         return quota;
     }
 
@@ -116,10 +135,17 @@ public class LlmQuotaService {
     }
 
     private static String exceededMessage(LlmProvider provider, LlmQuota quota) {
-        String window = quota.getWindow() == UsageWindow.DAY ? "Дневной" : "Месячный";
-        String reset = quota.getWindow() == UsageWindow.DAY
-                ? "Лимит обновится в 00:00 UTC."
-                : "Лимит обновится 1-го числа (UTC).";
+        String window = switch (quota.getWindow()) {
+            case THREE_HOURS -> "Трёхчасовой";
+            case DAY -> "Дневной";
+            case WEEK -> "Недельный";
+            case MONTH -> "Месячный";
+        };
+        String reset = switch (quota.getWindow()) {
+            case THREE_HOURS, WEEK -> "Лимит освобождается по мере старения трат.";
+            case DAY -> "Лимит обновится в 00:00 UTC.";
+            case MONTH -> "Лимит обновится 1-го числа (UTC).";
+        };
         if (SystemSkillBootstrap.SYSTEM_USER_ID.equals(provider.getUserId())) {
             return window + " лимит токенов платформенного провайдера «" + provider.getName()
                     + "» исчерпан. " + reset

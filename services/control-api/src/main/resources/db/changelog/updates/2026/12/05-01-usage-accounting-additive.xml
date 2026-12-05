@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Wave A of docs/decisions/llm-quota-by-purpose.md: purely additive, so the binary deployed
+         before this file keeps working. No column of llm_quotas/llm_usage_log is renamed here —
+         Task 12 renames them once the old binary no longer reads them. -->
+
+    <!-- New counters of the points/tokens model: one granularity (3-hour bucket, UTC from midnight)
+         and user_id as the only subject axis. The old llm_usage_counters stays untouched. -->
+    <changeSet id="create-usage-counters" author="agimate">
+        <createTable tableName="usage_counters">
+            <column name="id" type="UUID" defaultValueComputed="uuidv7()">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="resource" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="model_purpose" type="TEXT"/>
+            <column name="connector_code" type="TEXT"/>
+            <column name="tool_name" type="TEXT"/>
+            <column name="provider_id" type="UUID"/>
+            <column name="user_id" type="UUID">
+                <constraints nullable="false"/>
+            </column>
+            <column name="bucket_start" type="TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="points" type="NUMERIC(20,6)" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="tokens" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="requests" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <!-- LLM and TOOL rows share one table, so each resource's non-key columns are pinned by a
+             CHECK: a TOOL row can never carry a provider or a purpose, an LLM row never a tool. -->
+        <sql>
+            ALTER TABLE usage_counters
+                ADD CONSTRAINT chk_usage_counters_shape CHECK (
+                    (resource = 'LLM' AND model_purpose IS NOT NULL AND provider_id IS NOT NULL
+                        AND connector_code IS NULL AND tool_name IS NULL)
+                    OR
+                    (resource = 'TOOL' AND connector_code IS NOT NULL AND tool_name IS NOT NULL
+                        AND model_purpose IS NULL AND provider_id IS NULL)
+                );
+        </sql>
+
+        <!-- JPA cannot express UNIQUE NULLS NOT DISTINCT in @Table, so the upsert arbiter lives only
+             here — UsageCounterRepository targets it by name in ON CONFLICT ON CONSTRAINT. -->
+        <sql>
+            ALTER TABLE usage_counters
+                ADD CONSTRAINT uq_usage_counters_key UNIQUE NULLS NOT DISTINCT
+                    (provider_id, resource, model_purpose, connector_code, tool_name, user_id, bucket_start);
+        </sql>
+
+        <!-- Partial indexes because every read below is narrowed to one resource; INCLUDE carries the
+             columns the window sum needs so the index can answer it alone. -->
+        <sql>
+            CREATE INDEX idx_usage_counters_llm
+                ON usage_counters (user_id, model_purpose, bucket_start)
+                INCLUDE (points, provider_id)
+                WHERE resource = 'LLM';
+
+            CREATE INDEX idx_usage_counters_tool
+                ON usage_counters (user_id, connector_code, tool_name, bucket_start)
+                INCLUDE (points)
+                WHERE resource = 'TOOL';
+
+            CREATE INDEX idx_usage_counters_provider
+                ON usage_counters (provider_id, user_id, bucket_start)
+                INCLUDE (tokens, points)
+                WHERE resource = 'LLM';
+        </sql>
+    </changeSet>
+
+    <!-- Per-tool tariffs in points. price_origin says whether the row is a seed projection or was set
+         by hand; the seed re-applies only non-MANUAL rows (Task 9). -->
+    <changeSet id="create-tool-tariffs" author="agimate">
+        <createTable tableName="tool_tariffs">
+            <column name="id" type="UUID" defaultValueComputed="uuidv7()">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="connector_code" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="tool_name" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="points_per_call" type="NUMERIC(20,6)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price_origin" type="TEXT" defaultValue="SEED">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <addUniqueConstraint tableName="tool_tariffs"
+                             columnNames="connector_code, tool_name"
+                             constraintName="uq_tool_tariffs_key"/>
+
+        <sql>
+            ALTER TABLE tool_tariffs
+                ADD CONSTRAINT chk_tool_tariffs_points CHECK (points_per_call >= 0);
+        </sql>
+    </changeSet>
+
+    <!-- Price columns in points per million tokens (or per call for media). Nullable: a row that
+         reports no price falls through to the next merge level. price_origin is null on rows whose
+         price is still unknown. -->
+    <changeSet id="add-llm-model-price-columns" author="agimate">
+        <addColumn tableName="llm_model_defaults">
+            <column name="input_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="output_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="cache_read_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="cache_write_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="call_points" type="NUMERIC(20,6)"/>
+            <column name="price_origin" type="TEXT"/>
+        </addColumn>
+
+        <addColumn tableName="llm_provider_models">
+            <column name="input_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="output_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="cache_read_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="cache_write_points_per_mtok" type="NUMERIC(20,6)"/>
+            <column name="call_points" type="NUMERIC(20,6)"/>
+            <column name="price_origin" type="TEXT"/>
+        </addColumn>
+    </changeSet>
+
+    <!-- Both the journal and the quotas learn the resource axis. The columns keep their old names
+         (llm_provider_id, win, limit_tokens) until Task 12. The journal's resource stays nullable:
+         history is always LLM, but it is backfilled when the table is renamed. -->
+    <changeSet id="extend-llm-usage-journal-and-quotas" author="agimate">
+        <dropNotNullConstraint tableName="llm_usage_log" columnName="llm_provider_id"
+                               columnDataType="UUID"/>
+        <dropNotNullConstraint tableName="llm_usage_log" columnName="model"
+                               columnDataType="TEXT"/>
+
+        <addColumn tableName="llm_usage_log">
+            <column name="resource" type="TEXT"/>
+            <column name="model_purpose" type="TEXT"/>
+            <column name="connector_code" type="TEXT"/>
+            <column name="tool_name" type="TEXT"/>
+            <column name="connection_id" type="UUID"/>
+            <column name="points" type="NUMERIC(20,6)"/>
+            <!-- PricingMode ordinal: REPORTED, ESTIMATE, ESTIMATE_FALLBACK, FREE. -->
+            <column name="pricing_mode" type="SMALLINT"/>
+            <column name="cost_rub" type="NUMERIC(20,6)"/>
+            <column name="rub_per_usd" type="NUMERIC(20,6)"/>
+        </addColumn>
+
+        <sql>
+            CREATE INDEX idx_usage_log_llm_boundary
+                ON llm_usage_log (user_id, model_purpose, created_at)
+                INCLUDE (provider_id, points)
+                WHERE resource = 'LLM';
+
+            CREATE INDEX idx_usage_log_tool_boundary
+                ON llm_usage_log (user_id, connector_code, tool_name, created_at)
+                INCLUDE (points)
+                WHERE resource = 'TOOL';
+
+            CREATE INDEX idx_usage_log_agent_time
+                ON llm_usage_log (agent_id, created_at);
+
+            CREATE INDEX idx_usage_log_connection_time
+                ON llm_usage_log (user_id, connection_id, created_at)
+                WHERE resource = 'TOOL';
+        </sql>
+
+        <dropNotNullConstraint tableName="llm_quotas" columnName="llm_provider_id"
+                               columnDataType="UUID"/>
+        <dropNotNullConstraint tableName="llm_quotas" columnName="subject_kind"
+                               columnDataType="TEXT"/>
+
+        <addColumn tableName="llm_quotas">
+            <column name="resource" type="TEXT"/>
+            <column name="model_purpose" type="TEXT"/>
+            <column name="connector_code" type="TEXT"/>
+            <column name="tool_name" type="TEXT"/>
+            <column name="metric" type="TEXT" defaultValue="TOKENS">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <!-- The new uq_usage_quotas_key arrives in Task 12: until the old USER/TOTAL/AGENT rows are
+             collapsed, a NULLS NOT DISTINCT key would collide with them. -->
+    </changeSet>
+
+</databaseChangeLog>

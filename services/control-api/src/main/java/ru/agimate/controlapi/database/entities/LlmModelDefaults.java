@@ -7,7 +7,9 @@ import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ru.agimate.common.persistence.BaseEntity;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -62,4 +64,26 @@ public class LlmModelDefaults extends BaseEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "supported_parameters", columnDefinition = "JSONB")
     private List<String> supportedParameters;
+
+    /** Prices are points per million tokens; null falls through to the next merge level. */
+    @Column(name = "input_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal inputPointsPerMtok;
+
+    @Column(name = "output_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal outputPointsPerMtok;
+
+    @Column(name = "cache_read_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal cacheReadPointsPerMtok;
+
+    @Column(name = "cache_write_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal cacheWritePointsPerMtok;
+
+    /** Flat price of a call, for models billed per image rather than per token. */
+    @Column(name = "call_points", precision = 20, scale = 6)
+    private BigDecimal callPoints;
+
+    /** Null while no price is known; the seed re-applies every row that is not {@code MANUAL}. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_origin", columnDefinition = "TEXT")
+    private PriceOrigin priceOrigin;
 }

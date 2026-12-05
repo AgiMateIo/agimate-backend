@@ -8,6 +8,7 @@ import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.entities.LlmUsageCounter;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
@@ -72,7 +73,7 @@ public class LlmUsageQueryService {
         Map<QuotaKey, Long> limits = quotaRepository.findAllByLlmProviderIdIn(providerIds).stream()
                 .collect(Collectors.toMap(
                         quota -> new QuotaKey(quota.getLlmProviderId(), quota.getSubjectKind(), quota.getWindow()),
-                        LlmQuota::getLimitTokens,
+                        LlmQuota::getLimitAmount,
                         (a, b) -> a));
         Map<CounterKey, LlmUsageCounter> counters = counterRepository
                 .findForSubjects(providerIds,
@@ -120,9 +121,10 @@ public class LlmUsageQueryService {
                     provider.getId(), subject.kind(), subject.subjectId(), window, windowStart));
             long used = counter != null ? counter.getTokens() : 0L;
             int requests = counter != null ? counter.getRequests() : 0;
-            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), window));
+            SlidingWindow slidingWindow = SlidingWindow.valueOf(window.name());
+            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), slidingWindow));
             windows.add(new LlmUsageResponse.WindowUsage(
-                    window, windowStart, used, requests,
+                    slidingWindow, windowStart, used, requests,
                     limit, limit != null ? Math.max(0, limit - used) : null));
         }
         return new LlmUsageResponse(
@@ -140,9 +142,10 @@ public class LlmUsageQueryService {
                     provider.getId(), subject.kind(), subject.subjectId(), window, windowStart));
             long used = counter != null ? counter.getTokens() : 0L;
             int requests = counter != null ? counter.getRequests() : 0;
-            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), window));
+            SlidingWindow slidingWindow = SlidingWindow.valueOf(window.name());
+            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), slidingWindow));
             windows.add(new LlmUsageSnapshot.WindowUsage(
-                    window, windowStart, used, requests,
+                    slidingWindow, windowStart, used, requests,
                     limit, limit != null ? Math.max(0, limit - used) : null));
         }
         return new LlmUsageSnapshot(
@@ -159,7 +162,7 @@ public class LlmUsageQueryService {
                            AgentLlmResponse.Source source) {
     }
 
-    private record QuotaKey(UUID providerId, UsageSubjectKind kind, UsageWindow window) {
+    private record QuotaKey(UUID providerId, UsageSubjectKind kind, SlidingWindow window) {
     }
 
     /**

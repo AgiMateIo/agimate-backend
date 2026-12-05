@@ -8,7 +8,9 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -98,4 +100,26 @@ public class LlmProviderModel extends BaseEntity {
 
     @Column(name = "last_seen_at")
     private LocalDateTime lastSeenAt;
+
+    /** Provider override of the price in points per million tokens; null falls back to the defaults. */
+    @Column(name = "input_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal inputPointsPerMtok;
+
+    @Column(name = "output_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal outputPointsPerMtok;
+
+    @Column(name = "cache_read_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal cacheReadPointsPerMtok;
+
+    @Column(name = "cache_write_points_per_mtok", precision = 20, scale = 6)
+    private BigDecimal cacheWritePointsPerMtok;
+
+    /** Flat price of a call, for models billed per image rather than per token. */
+    @Column(name = "call_points", precision = 20, scale = 6)
+    private BigDecimal callPoints;
+
+    /** {@code PROVIDER} for prices discovered from {@code raw_metadata}, never {@code MANUAL} here. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_origin", columnDefinition = "TEXT")
+    private PriceOrigin priceOrigin;
 }

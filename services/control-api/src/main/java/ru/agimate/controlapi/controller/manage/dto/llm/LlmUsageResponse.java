@@ -1,7 +1,7 @@
 package ru.agimate.controlapi.controller.manage.dto.llm;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.enums.UsageWindow;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -25,7 +25,7 @@ public record LlmUsageResponse(
     @Schema(description = "Usage within one calendar window")
     public record WindowUsage(
             @Schema(description = "Window kind")
-            UsageWindow window,
+            SlidingWindow window,
 
             @Schema(description = "Window start (UTC)")
             LocalDate windowStart,

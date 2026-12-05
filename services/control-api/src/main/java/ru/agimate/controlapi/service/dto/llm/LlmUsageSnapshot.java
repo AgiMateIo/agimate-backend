@@ -1,6 +1,6 @@
 package ru.agimate.controlapi.service.dto.llm;
 
-import ru.agimate.controlapi.database.enums.UsageWindow;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -25,9 +25,9 @@ public record LlmUsageSnapshot(
         List<WindowUsage> windows
 ) {
 
-    /** Usage within one calendar window. */
+    /** Usage within one window. */
     public record WindowUsage(
-            UsageWindow window,
+            SlidingWindow window,
             LocalDate windowStart,
             long usedTokens,
             int requests,

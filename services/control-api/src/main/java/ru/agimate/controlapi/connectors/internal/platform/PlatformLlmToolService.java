@@ -37,8 +37,8 @@ import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.database.enums.MediaTransportType;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderCatalogRepository;
@@ -264,8 +264,8 @@ public class PlatformLlmToolService {
 
     @Tool(name = "list_llm_quotas",
             description = "List the token quotas of one of your LLM providers: per subject (USER, "
-                    + "AGENT, TOTAL — the whole provider's ceiling) and per calendar window (DAY, "
-                    + "MONTH)",
+                    + "AGENT, TOTAL — the whole provider's ceiling) and per sliding window "
+                    + "(THREE_HOURS, DAY, WEEK, MONTH)",
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
     public LlmQuotaList listLlmQuotas(@ToolParam("Provider public ID") String providerId) {
         UUID id = requireOwnedProvider(providerId);
@@ -278,20 +278,20 @@ public class PlatformLlmToolService {
 
     @Tool(name = "create_llm_quota",
             description = "Create a token quota on one of your LLM providers. subjectKind: USER, "
-                    + "AGENT or TOTAL (the whole provider's ceiling); window: DAY or MONTH. Refused "
-                    + "with a conflict when a quota for the same subject and window already exists — "
-                    + "update it instead",
+                    + "AGENT or TOTAL (the whole provider's ceiling); window: THREE_HOURS, DAY, WEEK "
+                    + "or MONTH. Refused with a conflict when a quota for the same subject and window "
+                    + "already exists — update it instead",
             annotations = @ToolAnnotations(destructiveHint = false, openWorldHint = false))
     public LlmQuotaItem createLlmQuota(
             @ToolParam("Provider public ID") String providerId,
             @ToolParam("Subject: USER, AGENT or TOTAL") String subjectKind,
-            @ToolParam("Window: DAY or MONTH") String window,
+            @ToolParam("Window: THREE_HOURS, DAY, WEEK or MONTH") String window,
             @ToolParam("Token limit per window") Long limitTokens) {
         UUID id = requireOwnedProvider(providerId);
         Long limit = requireLimit(limitTokens);
         LlmQuota quota = PlatformToolsSupport.domain(() -> llmQuotaService.create(id,
                 requireEnum(UsageSubjectKind.class, subjectKind, "subjectKind"),
-                requireEnum(UsageWindow.class, window, "window"),
+                requireEnum(SlidingWindow.class, window, "window"),
                 limit));
         return toQuotaItem(quota);
     }
@@ -516,7 +516,7 @@ public class PlatformLlmToolService {
 
     private LlmQuotaItem toQuotaItem(LlmQuota q) {
         return new LlmQuotaItem(q.getId().toString(), q.getSubjectKind().name(), q.getWindow().name(),
-                q.getLimitTokens());
+                q.getLimitAmount());
     }
 
     /** The effective configuration the agent's source implies, with its inactive own rows kept. */

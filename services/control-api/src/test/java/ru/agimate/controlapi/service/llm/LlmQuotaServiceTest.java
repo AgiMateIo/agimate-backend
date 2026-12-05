@@ -13,6 +13,7 @@ import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.entities.LlmUsageCounter;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
@@ -70,13 +71,13 @@ class LlmQuotaServiceTest {
                 .build();
     }
 
-    private static LlmQuota quota(UsageSubjectKind kind, UsageWindow window, long limit) {
+    private static LlmQuota quota(UsageSubjectKind kind, SlidingWindow window, long limit) {
         return LlmQuota.builder()
                 .id(UUID.randomUUID())
                 .llmProviderId(PROVIDER_ID)
                 .subjectKind(kind)
                 .window(window)
-                .limitTokens(limit)
+                .limitAmount(limit)
                 .build();
     }
 
@@ -106,8 +107,8 @@ class LlmQuotaServiceTest {
         @DisplayName("под лимитом → проходит; счётчика ещё нет → расход 0")
         void underLimitPasses() {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    quota(UsageSubjectKind.USER, UsageWindow.DAY, 1000),
-                    quota(UsageSubjectKind.TOTAL, UsageWindow.MONTH, 50_000)));
+                    quota(UsageSubjectKind.USER, SlidingWindow.DAY, 1000),
+                    quota(UsageSubjectKind.TOTAL, SlidingWindow.MONTH, 50_000)));
             stubCounter(UsageSubjectKind.USER, USER_ID, UsageWindow.DAY, 999L);
             stubCounter(UsageSubjectKind.TOTAL, LlmUsageCounter.TOTAL_SUBJECT_ID, UsageWindow.MONTH, null);
 
@@ -118,7 +119,7 @@ class LlmQuotaServiceTest {
         @DisplayName("платформенный, used == limit → QuotaExceededException с текстом про свой ключ")
         void platformLimitReached() {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    quota(UsageSubjectKind.USER, UsageWindow.DAY, 1000)));
+                    quota(UsageSubjectKind.USER, SlidingWindow.DAY, 1000)));
             stubCounter(UsageSubjectKind.USER, USER_ID, UsageWindow.DAY, 1000L);
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -133,7 +134,7 @@ class LlmQuotaServiceTest {
         @DisplayName("BYOK, AGENT-квота: субъект — агент, текст — про настройки провайдера")
         void byokAgentQuota() {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    quota(UsageSubjectKind.AGENT, UsageWindow.MONTH, 500)));
+                    quota(UsageSubjectKind.AGENT, SlidingWindow.MONTH, 500)));
             stubCounter(UsageSubjectKind.AGENT, AGENT_ID, UsageWindow.MONTH, 700L);
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -151,10 +152,10 @@ class LlmQuotaServiceTest {
         @DisplayName("дубликат (провайдер, субъект, окно) → 409")
         void duplicateConflicts() {
             when(quotaRepository.existsByLlmProviderIdAndSubjectKindAndWindow(
-                    PROVIDER_ID, UsageSubjectKind.TOTAL, UsageWindow.DAY)).thenReturn(true);
+                    PROVIDER_ID, UsageSubjectKind.TOTAL, SlidingWindow.DAY)).thenReturn(true);
 
             assertThrows(ConflictStatusException.class,
-                    () -> service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, UsageWindow.DAY, 1000));
+                    () -> service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, SlidingWindow.DAY, 1000));
         }
 
         @Test
@@ -164,12 +165,12 @@ class LlmQuotaServiceTest {
                     .thenReturn(false);
             when(quotaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            LlmQuota created = service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, UsageWindow.DAY, 1000);
+            LlmQuota created = service.create(PROVIDER_ID, UsageSubjectKind.TOTAL, SlidingWindow.DAY, 1000);
 
             verify(quotaRepository).save(any());
-            assertTrue(created.getLimitTokens() == 1000
+            assertTrue(created.getLimitAmount() == 1000
                     && created.getSubjectKind() == UsageSubjectKind.TOTAL
-                    && created.getWindow() == UsageWindow.DAY);
+                    && created.getWindow() == SlidingWindow.DAY);
         }
 
         @Test

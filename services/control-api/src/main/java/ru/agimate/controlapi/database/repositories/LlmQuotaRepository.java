@@ -3,8 +3,8 @@ package ru.agimate.controlapi.database.repositories;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmQuota;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 
 import java.util.Collection;
 import java.util.List;
@@ -22,5 +22,5 @@ public interface LlmQuotaRepository extends JpaRepository<LlmQuota, UUID> {
 
     boolean existsByLlmProviderIdAndSubjectKindAndWindow(UUID llmProviderId,
                                                          UsageSubjectKind subjectKind,
-                                                         UsageWindow window);
+                                                         SlidingWindow window);
 }

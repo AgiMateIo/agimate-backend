@@ -12,6 +12,7 @@ import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.entities.LlmUsageCounter;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
 import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
@@ -66,10 +67,10 @@ class LlmUsageQueryServiceTest {
         // USER, поэтому его строка ищется по id пользователя, а не по TOTAL_SUBJECT_ID.
         when(quotaRepository.findAllByLlmProviderIdIn(anyCollection())).thenReturn(List.of(
                 LlmQuota.builder().llmProviderId(byokId)
-                        .subjectKind(UsageSubjectKind.TOTAL).window(UsageWindow.DAY).limitTokens(1000L)
+                        .subjectKind(UsageSubjectKind.TOTAL).window(SlidingWindow.DAY).limitAmount(1000L)
                         .build(),
                 LlmQuota.builder().llmProviderId(platform.getId())
-                        .subjectKind(UsageSubjectKind.USER).window(UsageWindow.DAY).limitTokens(500L)
+                        .subjectKind(UsageSubjectKind.USER).window(SlidingWindow.DAY).limitAmount(500L)
                         .build()));
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         when(counterRepository.findForSubjects(anyCollection(), anyCollection(), anyCollection()))
@@ -99,13 +100,13 @@ class LlmUsageQueryServiceTest {
         assertEquals(byokId, byokUsage.llmProviderId());
         assertEquals(AgentLlmResponse.Source.USER, byokUsage.source());
         LlmUsageResponse.WindowUsage day = byokUsage.windows().stream()
-                .filter(w -> w.window() == UsageWindow.DAY).findFirst().orElseThrow();
+                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
         assertEquals(300L, day.usedTokens());
         assertEquals(7, day.requests());
         assertEquals(1000L, day.limitTokens());
         assertEquals(700L, day.remainingTokens());
         LlmUsageResponse.WindowUsage month = byokUsage.windows().stream()
-                .filter(w -> w.window() == UsageWindow.MONTH).findFirst().orElseThrow();
+                .filter(w -> w.window() == SlidingWindow.MONTH).findFirst().orElseThrow();
         assertEquals(0L, month.usedTokens());
         assertNull(month.limitTokens(), "квоты на месяц нет → лимит null");
         assertNull(month.remainingTokens());
@@ -114,7 +115,7 @@ class LlmUsageQueryServiceTest {
         assertNull(platformUsage.llmProviderId(), "платформенный провайдер не адресуем");
         assertEquals(AgentLlmResponse.Source.PLATFORM, platformUsage.source());
         LlmUsageResponse.WindowUsage platformDay = platformUsage.windows().stream()
-                .filter(w -> w.window() == UsageWindow.DAY).findFirst().orElseThrow();
+                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
         assertEquals(100L, platformDay.usedTokens(), "платформенный субъект — USER, не TOTAL");
         assertEquals(2, platformDay.requests());
         assertEquals(500L, platformDay.limitTokens());
