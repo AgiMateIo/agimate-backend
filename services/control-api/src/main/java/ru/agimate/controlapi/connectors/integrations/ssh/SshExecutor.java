@@ -19,8 +19,13 @@ import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.common.signature.BuiltinSignatures;
 import org.apache.sshd.common.signature.Signature;
 import org.apache.sshd.core.CoreModuleProperties;
+import org.apache.sshd.sftp.client.RawSftpClient;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.SftpClientFactory;
+import org.apache.sshd.sftp.client.extensions.BuiltinSftpClientExtensions;
+import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHPosixRenameExtension;
+import org.apache.sshd.sftp.common.SftpConstants;
+import org.apache.sshd.sftp.common.SftpException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -31,6 +36,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorException;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -43,6 +49,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.NavigableMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -50,6 +57,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -86,6 +94,9 @@ public class SshExecutor {
     private static final String UNKNOWN_OUTCOME = "The SSH command outcome is unknown after a connection failure";
     static final String TIMED_OUT = "SSH file transfer timed out";
     private static final String TRANSFER_FAILED = "SSH file transfer failed";
+    private static final String UPLOAD_FAILED = "SSH file upload failed";
+    private static final String UPLOAD_UNKNOWN_OUTCOME =
+            "The SSH file upload outcome is unknown after a connection failure";
 
     /**
      * The wire names of the SHA-1 algorithms: {@code ssh-rsa}/{@code ssh-dss} and their certificate
@@ -261,6 +272,206 @@ public class SshExecutor {
             return new ConnectorException(TIMED_OUT);
         }
         return new ConnectorException(TRANSFER_FAILED + ": " + failure.getMessage(), failure);
+    }
+
+    /** One upload result: the absolute path written, its size and whether an existing file was replaced. */
+    public record UploadResult(String path, long size, boolean overwritten) {
+    }
+
+    /**
+     * Writes the stream to the remote file through a temp file in the target's directory, then renames
+     * it — an existing file is replaced only atomically ({@code posix-rename@openssh.com}) and only with
+     * {@code overwrite}. A failure before the rename leaves the target untouched; the rename itself is
+     * the point after which the outcome is no longer known.
+     */
+    public UploadResult uploadFile(String connectionId, SshConnectionConfig config, String remotePath,
+                                   String fileName, long size, InputStream content, boolean overwrite,
+                                   Duration timeout) {
+        if (connectionId == null || connectionId.isBlank()) {
+            throw new ConnectorException("SSH connection is not available");
+        }
+        requirePinnedHostKey(config);
+        acquireNodePermit();
+        try {
+            Semaphore permits = connectionPermits.computeIfAbsent(connectionId,
+                    id -> new Semaphore(CONNECTION_PERMITS));
+            if (!permits.tryAcquire()) {
+                throw new ConnectorException(BUSY_CONNECTION);
+            }
+            try {
+                return runUpload(config, remotePath, fileName, size, content, overwrite, timeout);
+            } finally {
+                permits.release();
+            }
+        } finally {
+            nodePermits.release();
+        }
+    }
+
+    private UploadResult runUpload(SshConnectionConfig config, String remotePath, String fileName, long size,
+                                   InputStream content, boolean overwrite, Duration timeout) {
+        long deadlineNanos = System.nanoTime() + timeout.toNanos();
+        OpenedSession opened = openSession(config);
+        SftpClient sftp = null;
+        ScheduledFuture<?> abort = null;
+        String temp = null;
+        boolean renameSent = false;
+        try {
+            sftp = sftpFactory.get().createSftpClient(opened.session());
+            CoreModuleProperties.NIO2_MIN_WRITE_TIMEOUT.set(opened.session(), timeout);
+            String target = uploadTarget(remotePath, fileName);
+            Target existing = resolveTarget(sftp, target);
+            if (existing.exists() && !overwrite) {
+                throw new ConnectorException("SSH target already exists: " + target
+                        + "; pass overwrite=true to replace it");
+            }
+            if (existing.exists() && !supportsPosixRename(sftp)) {
+                throw new ConnectorException("SSH server does not support atomic overwrite "
+                        + "(posix-rename@openssh.com); upload under a new path instead");
+            }
+            temp = tempPath(existing.path());
+            SftpClient abortChannel = sftp;
+            abort = DEADLINES.schedule(() -> closeQuietly(abortChannel), timeout.toNanos(),
+                    TimeUnit.NANOSECONDS);
+            write(sftp, temp, content, deadlineNanos);
+            setPermissions(sftp, temp, existing.exists() ? existing.mode() : 0644);
+            renameSent = true;
+            if (existing.exists()) {
+                posixRename(sftp, temp, existing.path());
+            } else {
+                sftp.rename(temp, existing.path());
+            }
+            temp = null;
+            return new UploadResult(absolutePath(sftp, existing.path()), size, existing.exists());
+        } catch (ConnectorException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            if (renameSent) {
+                throw new ConnectorException(UPLOAD_UNKNOWN_OUTCOME);
+            }
+            if (System.nanoTime() - deadlineNanos >= 0) {
+                throw new ConnectorException(TIMED_OUT);
+            }
+            throw new ConnectorException(UPLOAD_FAILED + ": " + e.getMessage(), e);
+        } finally {
+            if (abort != null) {
+                abort.cancel(false);
+            }
+            if (temp != null) {
+                removeQuietly(sftp, temp);
+            }
+            closeQuietly(sftp);
+            opened.close();
+        }
+    }
+
+    private static String uploadTarget(String remotePath, String fileName) {
+        if (!remotePath.endsWith("/")) {
+            return remotePath;
+        }
+        if (fileName == null || fileName.isBlank()) {
+            throw new ConnectorException("remotePath ends with '/', so it names a directory, but the file "
+                    + "has no name; pass the full path");
+        }
+        return remotePath + fileName;
+    }
+
+    private record Target(String path, boolean exists, int mode) {
+    }
+
+    /** The target as it really is: a symlink is dereferenced (write-through like {@code cp}). */
+    private static Target resolveTarget(SftpClient sftp, String target) throws IOException {
+        try {
+            SftpClient.Attributes attributes = sftp.lstat(target);
+            if (attributes.isSymbolicLink()) {
+                String real = sftp.canonicalPath(target);
+                SftpClient.Attributes realAttributes = sftp.stat(real);
+                if (realAttributes.isDirectory()) {
+                    throw new ConnectorException("SSH target is a directory: " + target);
+                }
+                return new Target(real, true, realAttributes.getPermissions() & 07777);
+            }
+            if (attributes.isDirectory()) {
+                throw new ConnectorException("SSH target is a directory: " + target);
+            }
+            return new Target(target, true, attributes.getPermissions() & 07777);
+        } catch (SftpException e) {
+            if (e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE
+                    || e.getStatus() == SftpConstants.SSH_FX_NO_SUCH_PATH) {
+                return new Target(target, false, 0);
+            }
+            throw e;
+        }
+    }
+
+    private static String tempPath(String target) {
+        int slash = target.lastIndexOf('/');
+        String directory = slash < 0 ? "" : target.substring(0, slash + 1);
+        String name = target.substring(slash + 1);
+        return directory + "." + name + ".agimate-tmp-"
+                + Long.toHexString(ThreadLocalRandom.current().nextLong());
+    }
+
+    private static void write(SftpClient sftp, String path, InputStream content, long deadlineNanos)
+            throws IOException {
+        try (OutputStream out = sftp.write(path)) {
+            byte[] buffer = new byte[32 * 1024];
+            int read;
+            while ((read = content.read(buffer)) >= 0) {
+                if (System.nanoTime() - deadlineNanos >= 0) {
+                    throw new ConnectorException(TIMED_OUT);
+                }
+                out.write(buffer, 0, read);
+            }
+        }
+    }
+
+    private static void setPermissions(SftpClient sftp, String path, int mode) {
+        try {
+            SftpClient.Attributes attributes = new SftpClient.Attributes();
+            attributes.setPermissions(mode);
+            sftp.setStat(path, attributes);
+        } catch (IOException | RuntimeException ignored) {
+            // The file is written; a mode it could not get is not worth losing the upload over.
+        }
+    }
+
+    private static boolean supportsPosixRename(SftpClient sftp) throws IOException {
+        NavigableMap<String, byte[]> extensions = sftp.getServerExtensions();
+        return extensions != null
+                && extensions.containsKey(BuiltinSftpClientExtensions.OPENSSH_POSIX_RENAME.getName());
+    }
+
+    /**
+     * The OpenSSH extension MINA does not reach through {@code rename(..., CopyMode)} on SFTP v3. A
+     * package-private seam only so tests can assert the call without a real SFTP packet stream.
+     */
+    OpenSSHPosixRenameExtension posixRenameExtension(SftpClient sftp) {
+        return (OpenSSHPosixRenameExtension) BuiltinSftpClientExtensions.OPENSSH_POSIX_RENAME
+                .create(sftp, (RawSftpClient) sftp);
+    }
+
+    private void posixRename(SftpClient sftp, String from, String to) throws IOException {
+        posixRenameExtension(sftp).posixRename(from, to);
+    }
+
+    private static String absolutePath(SftpClient sftp, String path) {
+        try {
+            return sftp.canonicalPath(path);
+        } catch (IOException | RuntimeException e) {
+            return path;
+        }
+    }
+
+    private static void removeQuietly(SftpClient sftp, String path) {
+        if (sftp == null) {
+            return;
+        }
+        try {
+            sftp.remove(path);
+        } catch (IOException | RuntimeException ignored) {
+            // Best effort: the target is untouched, a leftover temp is a visible artefact at worst.
+        }
     }
 
     private static void closeQuietly(InputStream stream) {

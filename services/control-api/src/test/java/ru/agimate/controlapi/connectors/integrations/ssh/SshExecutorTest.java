@@ -20,15 +20,22 @@ import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.common.signature.Signature;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.SftpClientFactory;
+import org.apache.sshd.sftp.client.extensions.BuiltinSftpClientExtensions;
+import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHPosixRenameExtension;
 import org.apache.sshd.sftp.common.SftpConstants;
+import org.apache.sshd.sftp.common.SftpException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import ru.agimate.common.net.EgressProxy;
 import ru.agimate.common.net.PublicTargets;
 import ru.agimate.common.net.TargetNotAllowedException;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -47,6 +54,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -71,11 +79,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -874,9 +884,9 @@ class SshExecutorTest {
         @DisplayName("отдаёт размер и содержимое, закрывает ресурсы после callback")
         void withFilePassesSizeAndContent() throws Exception {
             byte[] bytes = "hello".getBytes(StandardCharsets.UTF_8);
-            SftpStub stub = new SftpStub().regularFile(bytes);
+            SftpStub stub = new SftpStub().regularFile(REMOTE, bytes);
 
-            byte[] read = executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+            byte[] read = sftpExecutor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
                     file -> {
                         assertEquals(bytes.length, file.size());
                         return file.content().readAllBytes();
@@ -891,10 +901,10 @@ class SshExecutorTest {
         @DisplayName("каталог отвергается")
         void refusesDirectory() throws Exception {
             SftpStub stub = new SftpStub();
-            stub.attributes(SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY, 0);
+            stub.attributes(REMOTE, SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY, 0);
 
             ConnectorException e = assertThrows(ConnectorException.class,
-                    () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                    () -> sftpExecutor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
                             file -> file.size()));
 
             assertTrue(e.getMessage().contains("not a regular file"));
@@ -907,7 +917,7 @@ class SshExecutorTest {
             SftpStub stub = new SftpStub();
 
             assertThrows(ConnectorException.class,
-                    () -> executor(stub).withFile(CONNECTION, learningConfig(), REMOTE, Duration.ofSeconds(5),
+                    () -> sftpExecutor(stub).withFile(CONNECTION, learningConfig(), REMOTE, Duration.ofSeconds(5),
                             file -> file.size()));
             verify(stub.factory, never()).createSftpClient(any(ClientSession.class));
         }
@@ -915,17 +925,17 @@ class SshExecutorTest {
         @Test
         @DisplayName("исключение в callback освобождает permits")
         void exceptionInCallbackReleasesPermits() throws Exception {
-            SftpStub stub = new SftpStub().regularFile(new byte[]{1});
+            SftpStub stub = new SftpStub().regularFile(REMOTE, new byte[]{1});
 
             // Two failures exhaust the per-connection pair unless each call gives its permit back.
             for (int i = 0; i < 2; i++) {
                 assertThrows(ConnectorException.class,
-                        () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                        () -> sftpExecutor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
                                 file -> {
                                     throw new IllegalStateException("boom");
                                 }));
             }
-            long size = executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+            long size = sftpExecutor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
                     file -> file.size());
             assertEquals(1L, size);
         }
@@ -933,10 +943,10 @@ class SshExecutorTest {
         @Test
         @DisplayName("исключение в callback закрывает поток и канал")
         void exceptionInCallbackClosesResources() throws Exception {
-            SftpStub stub = new SftpStub().regularFile(new byte[]{1});
+            SftpStub stub = new SftpStub().regularFile(REMOTE, new byte[]{1});
 
             assertThrows(ConnectorException.class,
-                    () -> executor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
+                    () -> sftpExecutor(stub).withFile(CONNECTION, passwordConfig(), REMOTE, Duration.ofSeconds(5),
                             file -> {
                                 throw new IllegalStateException("boom");
                             }));
@@ -949,9 +959,9 @@ class SshExecutorTest {
         @DisplayName("зависшее чтение обрывается дедлайном и не держит permit")
         void stalledReadIsAbortedByDeadline() throws Exception {
             SftpStub stub = new SftpStub();
-            SshExecutor executor = executor(stub);
+            SshExecutor executor = sftpExecutor(stub);
             BlockingStream blocked = new BlockingStream();
-            stub.attributes(SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 5);
+            stub.attributes(REMOTE, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 5);
             when(stub.sftp.read(REMOTE)).thenReturn(blocked);
 
             ConnectorException e = assertThrows(ConnectorException.class,
@@ -960,6 +970,9 @@ class SshExecutorTest {
 
             assertTrue(e.getMessage().contains("timed out"), e.getMessage());
             assertTrue(blocked.closed);
+            // The deadline thread closes the client after the stream, and the finally closes it again;
+            // waiting for both keeps the close off the next stubbing of this mock.
+            verify(stub.sftp, timeout(1000).times(2)).close();
             // The permit is back: a fresh call on the same executor and connection is not "busy".
             String next = "/srv/next.log";
             stub.regularFile(next, new byte[]{1});
@@ -967,49 +980,246 @@ class SshExecutorTest {
                     file -> file.size());
             assertEquals(1L, size);
         }
+    }
 
-        private SshExecutor executor(SftpStub stub) throws Exception {
-            return new SshExecutor(() -> stub.client.client, () -> stub.factory, publicTargets(publicAddress()));
+    @Nested
+    @DisplayName("SFTP-закачивание")
+    class SftpUpload {
+
+        private static final String CONNECTION = "conn";
+        private static final String TARGET = "/srv/app.conf";
+
+        private SftpStub stub;
+
+        @BeforeEach
+        void setUp() throws IOException {
+            stub = new SftpStub();
+            stub.uploads();
         }
 
-        private static final class SftpStub {
+        @Test
+        @DisplayName("пишет temp в каталог цели и переименовывает")
+        void writesTempThenRenames() throws Exception {
+            stub.missing(TARGET);
+            byte[] bytes = "abc".getBytes(StandardCharsets.UTF_8);
 
-            final ClientStub client = new ClientStub();
-            final SftpClientFactory factory = mock(SftpClientFactory.class);
-            final SftpClient sftp = mock(SftpClient.class);
-            final TrackingStream content = new TrackingStream();
+            SshExecutor.UploadResult result = upload(TARGET, null, bytes, false);
 
-            SftpStub() throws IOException {
-                lenient().when(factory.createSftpClient(any(ClientSession.class))).thenReturn(sftp);
+            ArgumentCaptor<String> from = ArgumentCaptor.forClass(String.class);
+            ArgumentCaptor<String> to = ArgumentCaptor.forClass(String.class);
+            verify(stub.sftp).rename(from.capture(), to.capture());
+            assertTrue(from.getValue().startsWith("/srv/.app.conf.agimate-tmp-"), from.getValue());
+            assertEquals(TARGET, to.getValue());
+            assertArrayEquals(bytes, stub.uploaded.toByteArray());
+            assertEquals(TARGET, result.path());
+            assertFalse(result.overwritten());
+        }
+
+        @Test
+        @DisplayName("существующая цель без overwrite отклоняется до передачи")
+        void refusesExistingTargetWithoutOverwrite() throws Exception {
+            stub.attributes(TARGET, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 10);
+
+            ConnectorException e = assertThrows(ConnectorException.class,
+                    () -> upload(TARGET, null, new byte[]{1}, false));
+
+            assertTrue(e.getMessage().contains("overwrite=true"), e.getMessage());
+            verify(stub.sftp, never()).write(anyString());
+        }
+
+        @Test
+        @DisplayName("без posix-rename overwrite отклоняется до передачи")
+        void refusesOverwriteWithoutExtension() throws Exception {
+            stub.attributes(TARGET, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 10);
+
+            ConnectorException e = assertThrows(ConnectorException.class,
+                    () -> upload(TARGET, null, new byte[]{1}, true));
+
+            assertTrue(e.getMessage().contains("posix-rename"), e.getMessage());
+            verify(stub.sftp, never()).write(anyString());
+        }
+
+        @Test
+        @DisplayName("симлинк разыменовывается: заменяется цель, не ссылка")
+        void writesThroughSymlink() throws Exception {
+            stub.symlink(TARGET, "/srv/real.conf", 0644);
+            stub.supportsPosixRename();
+            OpenSSHPosixRenameExtension extension = mock(OpenSSHPosixRenameExtension.class);
+
+            executorWith(extension).uploadFile(CONNECTION, passwordConfig(), TARGET, null, 1,
+                    new ByteArrayInputStream(new byte[]{1}), true, Duration.ofSeconds(5));
+
+            ArgumentCaptor<String> from = ArgumentCaptor.forClass(String.class);
+            ArgumentCaptor<String> to = ArgumentCaptor.forClass(String.class);
+            verify(extension).posixRename(from.capture(), to.capture());
+            assertEquals("/srv/real.conf", to.getValue());
+            assertTrue(from.getValue().startsWith("/srv/.real.conf.agimate-tmp-"), from.getValue());
+        }
+
+        @Test
+        @DisplayName("режим старого файла сохраняется")
+        void keepsModeOnOverwrite() throws Exception {
+            stub.attributes(TARGET, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 10, 0600);
+            stub.supportsPosixRename();
+            OpenSSHPosixRenameExtension extension = mock(OpenSSHPosixRenameExtension.class);
+
+            executorWith(extension).uploadFile(CONNECTION, passwordConfig(), TARGET, null, 1,
+                    new ByteArrayInputStream(new byte[]{1}), true, Duration.ofSeconds(5));
+
+            ArgumentCaptor<String> temp = ArgumentCaptor.forClass(String.class);
+            verify(extension).posixRename(temp.capture(), eq(TARGET));
+            ArgumentCaptor<SftpClient.Attributes> attrs = ArgumentCaptor.forClass(SftpClient.Attributes.class);
+            verify(stub.sftp).setStat(eq(temp.getValue()), attrs.capture());
+            assertEquals(0600, attrs.getValue().getPermissions() & 07777);
+        }
+
+        @Test
+        @DisplayName("сбой на потоке удаляет temp, не прячет причину и освобождает permit")
+        void failedStreamDeletesTemp() throws Exception {
+            stub.missing(TARGET);
+            for (int i = 0; i < 2; i++) {
+                ConnectorException e = assertThrows(ConnectorException.class,
+                        () -> sftpExecutor(stub).uploadFile(CONNECTION, passwordConfig(), TARGET, null, 10,
+                                failingStream(), false, Duration.ofSeconds(5)));
+                assertFalse(e.getMessage().contains("unknown"), e.getMessage());
             }
 
-            SftpStub regularFile(byte[] bytes) throws IOException {
-                return regularFile(REMOTE, bytes);
-            }
+            ArgumentCaptor<String> removed = ArgumentCaptor.forClass(String.class);
+            verify(stub.sftp, times(2)).remove(removed.capture());
+            assertTrue(removed.getAllValues().getFirst().contains(".agimate-tmp-"));
+            // Both permits are back: a third call is not "busy".
+            SshExecutor.UploadResult result = upload(TARGET, null, new byte[]{1}, false);
+            assertEquals(TARGET, result.path());
+        }
 
-            SftpStub regularFile(String path, byte[] bytes) throws IOException {
-                content.reset(bytes);
-                attributes(path, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, bytes.length);
-                when(sftp.read(path)).thenReturn(content);
-                return this;
-            }
+        @Test
+        @DisplayName("сбой после rename — неизвестный исход")
+        void failureAfterRenameIsUnknown() throws Exception {
+            stub.attributes(TARGET, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 10);
+            stub.supportsPosixRename();
+            OpenSSHPosixRenameExtension extension = mock(OpenSSHPosixRenameExtension.class);
+            doThrow(new IOException("lost response")).when(extension).posixRename(anyString(), anyString());
 
-            void attributes(int type, long size) throws IOException {
-                attributes(REMOTE, type, size);
-            }
+            ConnectorException e = assertThrows(ConnectorException.class,
+                    () -> executorWith(extension).uploadFile(CONNECTION, passwordConfig(), TARGET, null, 1,
+                            new ByteArrayInputStream(new byte[]{1}), true, Duration.ofSeconds(5)));
 
-            void attributes(String path, int type, long size) throws IOException {
-                SftpClient.Attributes attrs = new SftpClient.Attributes();
-                attrs.setType(type);
-                // MINA derives isRegularFile()/isDirectory() from the mode bits, not from the SFTP type.
-                attrs.setPermissions(switch (type) {
-                    case SftpConstants.SSH_FILEXFER_TYPE_REGULAR -> SftpConstants.S_IFREG | 0644;
-                    case SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY -> SftpConstants.S_IFDIR | 0755;
-                    default -> SftpConstants.S_IFLNK | 0777;
-                });
-                attrs.setSize(size);
-                when(sftp.stat(path)).thenReturn(attrs);
-            }
+            assertTrue(e.getMessage().contains("outcome is unknown"), e.getMessage());
+        }
+
+        @Test
+        @DisplayName("каталог с завершающим слэшем получает имя файла")
+        void directoryPathUsesFileName() throws Exception {
+            stub.missing("/srv/logs/app.log");
+
+            upload("/srv/logs/", "app.log", new byte[]{1}, false);
+
+            ArgumentCaptor<String> from = ArgumentCaptor.forClass(String.class);
+            ArgumentCaptor<String> to = ArgumentCaptor.forClass(String.class);
+            verify(stub.sftp).rename(from.capture(), to.capture());
+            assertEquals("/srv/logs/app.log", to.getValue());
+        }
+
+        private SshExecutor.UploadResult upload(String remotePath, String fileName, byte[] bytes,
+                                                boolean overwrite) throws Exception {
+            return sftpExecutor(stub).uploadFile(CONNECTION, passwordConfig(), remotePath, fileName,
+                    bytes.length, new ByteArrayInputStream(bytes), overwrite, Duration.ofSeconds(5));
+        }
+
+        private SshExecutor executorWith(OpenSSHPosixRenameExtension extension) throws Exception {
+            return new SshExecutor(() -> stub.client.client, () -> stub.factory, publicTargets(publicAddress())) {
+                @Override
+                OpenSSHPosixRenameExtension posixRenameExtension(SftpClient sftp) {
+                    return extension;
+                }
+            };
+        }
+
+        private static InputStream failingStream() {
+            return new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    throw new IOException("stream boom");
+                }
+            };
+        }
+    }
+
+    private static SshExecutor sftpExecutor(SftpStub stub) throws Exception {
+        return new SshExecutor(() -> stub.client.client, () -> stub.factory, publicTargets(publicAddress()));
+    }
+
+    private static final class SftpStub {
+
+        final ClientStub client = new ClientStub();
+        final SftpClientFactory factory = mock(SftpClientFactory.class);
+        final SftpClient sftp = mock(SftpClient.class);
+        final TrackingStream content = new TrackingStream();
+        ByteArrayOutputStream uploaded;
+        String uploadedPath;
+
+        SftpStub() throws IOException {
+            lenient().when(factory.createSftpClient(any(ClientSession.class))).thenReturn(sftp);
+            lenient().when(sftp.canonicalPath(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+        }
+
+        SftpStub regularFile(String path, byte[] bytes) throws IOException {
+            content.reset(bytes);
+            attributes(path, SftpConstants.SSH_FILEXFER_TYPE_REGULAR, bytes.length);
+            // doReturn, not when(): the deadline thread may close this mock between the call and the
+            // stubbing, and when() reads whichever invocation was recorded last on the mock.
+            doReturn(content).when(sftp).read(path);
+            return this;
+        }
+
+        void attributes(String path, int type, long size) throws IOException {
+            attributes(path, type, size, 0644);
+        }
+
+        void attributes(String path, int type, long size, int mode) throws IOException {
+            SftpClient.Attributes attrs = attributes(type, size, mode);
+            doReturn(attrs).when(sftp).stat(path);
+            doReturn(attrs).when(sftp).lstat(path);
+        }
+
+        void symlink(String path, String realPath, int realMode) throws IOException {
+            SftpClient.Attributes link = attributes(SftpConstants.SSH_FILEXFER_TYPE_SYMLINK, 0, 0777);
+            SftpClient.Attributes real = attributes(SftpConstants.SSH_FILEXFER_TYPE_REGULAR, 10, realMode);
+            doReturn(link).when(sftp).lstat(path);
+            doReturn(realPath).when(sftp).canonicalPath(path);
+            doReturn(real).when(sftp).stat(realPath);
+        }
+
+        void missing(String path) throws IOException {
+            doThrow(new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "no such file"))
+                    .when(sftp).lstat(path);
+        }
+
+        void uploads() throws IOException {
+            uploaded = new ByteArrayOutputStream();
+            doAnswer(invocation -> {
+                uploadedPath = invocation.getArgument(0);
+                return uploaded;
+            }).when(sftp).write(anyString());
+        }
+
+        void supportsPosixRename() {
+            doReturn(new java.util.TreeMap<>(
+                    Map.of(BuiltinSftpClientExtensions.OPENSSH_POSIX_RENAME.getName(), new byte[0])))
+                    .when(sftp).getServerExtensions();
+        }
+
+        private static SftpClient.Attributes attributes(int type, long size, int mode) {
+            SftpClient.Attributes attrs = new SftpClient.Attributes();
+            attrs.setType(type);
+            // MINA derives isRegularFile()/isDirectory() from the mode bits, not from the SFTP type.
+            attrs.setPermissions(switch (type) {
+                case SftpConstants.SSH_FILEXFER_TYPE_REGULAR -> SftpConstants.S_IFREG | (mode & 07777);
+                case SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY -> SftpConstants.S_IFDIR | (mode & 07777);
+                default -> SftpConstants.S_IFLNK | (mode & 07777);
+            });
+            attrs.setSize(size);
+            return attrs;
         }
     }
 
