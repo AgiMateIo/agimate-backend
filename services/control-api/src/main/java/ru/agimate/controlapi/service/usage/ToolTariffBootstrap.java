@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.connectors.core.ConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
@@ -42,6 +43,9 @@ public class ToolTariffBootstrap {
 
     static final String SEED_PATH = "seed/tool-tariffs.yaml";
 
+    /** One retry is enough: after a unique violation the winner's row is visible, so the retry updates. */
+    private static final int MAX_ATTEMPTS = 2;
+
     private final ToolTariffRepository tariffRepository;
     private final ConnectorRegistry connectorRegistry;
 
@@ -53,6 +57,24 @@ public class ToolTariffBootstrap {
 
     // Package-private so a test can drive a fixture without touching the shipped snapshot.
     void bootstrap(List<ToolTariffSeedEntry> seed) {
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                seedOnce(seed);
+                return;
+            } catch (DataIntegrityViolationException e) {
+                // Two replicas can both see no row on a cold start and both insert; the loser dies on
+                // uq_tool_tariffs_key. The winner's row is visible after the violation, so a re-read
+                // turns the insert into the usual update-or-MANUAL branch. There is no enclosing
+                // transaction here, so the failed save's own transaction is already rolled back.
+                if (attempt == MAX_ATTEMPTS) {
+                    throw e;
+                }
+                log.debug("Tool tariff seed hit a concurrent insert, retrying: {}", e.getMessage());
+            }
+        }
+    }
+
+    private void seedOnce(List<ToolTariffSeedEntry> seed) {
         Map<ToolTariffKey, ToolTariff> existing = tariffRepository.findAll().stream()
                 .collect(Collectors.toMap(ToolTariffKey::of, Function.identity(), (a, b) -> a));
 
@@ -103,11 +125,15 @@ public class ToolTariffBootstrap {
     }
 
     static List<ToolTariffSeedEntry> loadSeed() {
-        List<Map<?, ?>> raw = SeedYaml.entries(SEED_PATH, "tariffs");
+        return loadSeed(SEED_PATH);
+    }
+
+    static List<ToolTariffSeedEntry> loadSeed(String path) {
+        List<Map<?, ?>> raw = SeedYaml.entries(path, "tariffs");
         List<ToolTariffSeedEntry> entries = new ArrayList<>(raw.size());
         for (int i = 0; i < raw.size(); i++) {
             Map<?, ?> map = raw.get(i);
-            String position = SEED_PATH + ": tariffs[" + i + "]";
+            String position = path + ": tariffs[" + i + "]";
             String connectorCode = SeedYaml.requireText(map, "connector_code", position);
             String toolName = SeedYaml.requireText(map, "tool_name", position);
             BigDecimal points = SeedYaml.decimal(map, "points_per_call", position);

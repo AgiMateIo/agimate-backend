@@ -8,6 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import ru.agimate.controlapi.connectors.core.ConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
@@ -26,6 +27,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -170,6 +173,45 @@ class ToolTariffBootstrapTest {
 
             assertTrue(captureSaved().stream().noneMatch(row -> row == foreign));
             assertEquals(0, new BigDecimal("7").compareTo(foreign.getPointsPerCall()));
+        }
+    }
+
+    @Nested
+    @DisplayName("конкурентный холодный старт")
+    class ColdStartRace {
+
+        @Test
+        @DisplayName("проигранная вставка повторяется и видит строку победителя")
+        void retriesAfterConcurrentInsert() {
+            ToolTariff winner = tariff(PriceOrigin.SEED, SEEDED_POINTS);
+            when(tariffRepository.findAll()).thenReturn(List.of(), List.of(winner));
+            when(tariffRepository.saveAll(anyList()))
+                    .thenThrow(new DataIntegrityViolationException("uq_tool_tariffs_key"))
+                    .thenReturn(List.of());
+            when(connectorRegistry.getHandlers()).thenReturn(List.of());
+
+            bootstrap.bootstrap(List.of(entry(SEEDED_POINTS)));
+
+            verify(tariffRepository, times(2)).saveAll(anyList());
+            assertEquals(PriceOrigin.SEED, winner.getPriceOrigin());
+        }
+
+        @Test
+        @DisplayName("повтор не перетирает MANUAL-цену, вставленную конкурентной репликой")
+        void retryKeepsConcurrentManualPrice() {
+            ToolTariff manual = tariff(PriceOrigin.MANUAL, new BigDecimal("42"));
+            when(tariffRepository.findAll()).thenReturn(List.of(), List.of(manual));
+            when(tariffRepository.saveAll(anyList()))
+                    .thenThrow(new DataIntegrityViolationException("uq_tool_tariffs_key"))
+                    .thenReturn(List.of());
+            when(connectorRegistry.getHandlers()).thenReturn(List.of());
+
+            bootstrap.bootstrap(List.of(entry(SEEDED_POINTS)));
+
+            assertEquals(0, new BigDecimal("42").compareTo(manual.getPointsPerCall()),
+                    "ручная цена — не повод её перетирать сидом");
+            assertEquals(PriceOrigin.MANUAL, manual.getPriceOrigin());
+            verify(tariffRepository, times(2)).saveAll(anyList());
         }
     }
 
