@@ -1,7 +1,7 @@
 ---
-status: partial
+status: implemented
 created: 2026-10-13
-implemented: 2026-10-13
+implemented: 2026-11-12
 ---
 
 # Каталоги пресетов и навыков по языкам
@@ -128,7 +128,7 @@ RFC 4647 не сводит `en-US` к `en`, а браузер может при�
 **Документация**
 - [x] Переписать [content-language.md](../architecture/content-language.md).
 - [x] Дельта для фронта: `docs/tmpspec/content-language-frontend.md`.
-- [ ] Фронт шлёт `Accept-Language` из локали интерфейса.
+- [x] Фронт шлёт `Accept-Language` из локали интерфейса (v1.6.1, проверено на проде 2026-11-12).
 
 ## Не в этой фазе
 
