@@ -175,6 +175,13 @@
                 INCLUDE (llm_provider_id, points)
                 WHERE resource = 'LLM';
 
+            <!-- The provider-scoped tail query runs in wave B, so its index cannot wait for the
+                 Task 12 rename; the rename carries the index along with the column. -->
+            CREATE INDEX idx_usage_log_provider_boundary
+                ON llm_usage_log (user_id, llm_provider_id, created_at)
+                INCLUDE (points)
+                WHERE resource = 'LLM';
+
             CREATE INDEX idx_usage_log_tool_boundary
                 ON llm_usage_log (user_id, connector_code, tool_name, created_at)
                 INCLUDE (points)

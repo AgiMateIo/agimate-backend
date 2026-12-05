@@ -212,6 +212,7 @@ class LlmCredentialsResolverTest {
             assertEquals("sk-first", resolved.apiKey());
             assertFalse(resolved.platformFallback());
             verify(quotaEnforcer).check(new ProviderScope(first.getId()), userId);
+            verify(quotaEnforcer, never()).check(any(LlmScope.class), any());
             verifyNoInteractions(platformLlmRepository);
         }
 

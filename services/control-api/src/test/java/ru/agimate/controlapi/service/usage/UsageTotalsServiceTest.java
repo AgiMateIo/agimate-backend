@@ -127,6 +127,20 @@ class UsageTotalsServiceTest {
             verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket);
             verify(logRepository).sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket);
         }
+
+        @Test
+        @DisplayName("провайдерская область не читает платформенных провайдеров")
+        void providerScopeDoesNotReadPlatformProviders() {
+            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
+            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
+                    .thenReturn(sum("1", 10));
+
+            serviceAt(now).totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
+
+            verifyNoInteractions(platformLlmProviders);
+        }
     }
 
     @Nested
