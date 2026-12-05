@@ -64,6 +64,7 @@ public class UsageQuotaService {
 
     @Transactional
     public UsageQuota create(QuotaScope scope, SlidingWindow window, QuotaMetric metric, long limitAmount) {
+        requirePointMetric(scope, metric);
         if (limitAmount < 1) {
             throw new BadRequestStatusException("Quota limit must be positive");
         }
@@ -97,42 +98,42 @@ public class UsageQuotaService {
         return quota;
     }
 
-    /** One desired row of a replaced quota set. */
-    public record QuotaSpec(SlidingWindow window, QuotaMetric metric, long limitAmount) {
+    /** One desired row of a replaced quota set, in points. */
+    public record QuotaSpec(SlidingWindow window, long limitAmount) {
     }
 
     /**
      * Replaces the purpose's whole quota set: rows missing from {@code specs} are deleted, present
      * ones are upserted. The admin form edits every window at once, and a row-per-window API would
-     * make the client carry quota ids it does not know. A duplicate window and metric is a client
-     * error, not a silent merge.
+     * make the client carry quota ids it does not know. A duplicate window is a client error, not a
+     * silent merge. Model limits are points-only, so a stored token row of the purpose is dropped.
      */
     @Transactional
     public List<UsageQuota> replace(LlmScope scope, List<QuotaSpec> specs) {
-        Set<WindowMetric> requested = new HashSet<>();
+        Set<SlidingWindow> requested = new HashSet<>();
         for (QuotaSpec spec : specs) {
             if (spec.limitAmount() < 1) {
                 throw new BadRequestStatusException("Quota limit must be positive");
             }
-            if (!requested.add(new WindowMetric(spec.window(), spec.metric()))) {
-                throw new BadRequestStatusException(
-                        "Duplicate window and metric in the quota set");
+            if (!requested.add(spec.window())) {
+                throw new BadRequestStatusException("Duplicate window in the quota set");
             }
         }
 
         List<UsageQuota> existing = list(scope);
-        Map<WindowMetric, UsageQuota> byKey = existing.stream().collect(Collectors.toMap(
-                quota -> new WindowMetric(quota.getWindow(), quota.getMetric()), Function.identity()));
+        Map<SlidingWindow, UsageQuota> byWindow = existing.stream()
+                .filter(quota -> quota.getMetric() == QuotaMetric.POINTS)
+                .collect(Collectors.toMap(UsageQuota::getWindow, Function.identity()));
 
         List<UsageQuota> toSave = new ArrayList<>();
         for (QuotaSpec spec : specs) {
-            UsageQuota row = byKey.get(new WindowMetric(spec.window(), spec.metric()));
+            UsageQuota row = byWindow.get(spec.window());
             if (row == null) {
                 toSave.add(UsageQuota.builder()
                         .resource(UsageResource.LLM)
                         .modelPurpose(scope.purpose().name())
                         .window(spec.window())
-                        .metric(spec.metric())
+                        .metric(QuotaMetric.POINTS)
                         .limitAmount(spec.limitAmount())
                         .build());
             } else if (row.getLimitAmount() != spec.limitAmount()) {
@@ -141,8 +142,8 @@ public class UsageQuotaService {
             }
         }
         List<UsageQuota> toDelete = existing.stream()
-                .filter(quota -> !requested.contains(
-                        new WindowMetric(quota.getWindow(), quota.getMetric())))
+                .filter(quota -> quota.getMetric() != QuotaMetric.POINTS
+                        || !requested.contains(quota.getWindow()))
                 .toList();
 
         quotaRepository.deleteAll(toDelete);
@@ -160,7 +161,12 @@ public class UsageQuotaService {
         log.info("Deleted usage quotas scope={} removed={}", scope, existing.size());
     }
 
-    private record WindowMetric(SlidingWindow window, QuotaMetric metric) {
+    /** Model purposes and tools are priced, so their limits are points-only; a wallet may count tokens. */
+    private static void requirePointMetric(QuotaScope scope, QuotaMetric metric) {
+        if (metric != QuotaMetric.POINTS && !(scope instanceof ProviderScope)) {
+            throw new BadRequestStatusException(
+                    "A model-purpose or tool quota is measured in points");
+        }
     }
 
     @Transactional

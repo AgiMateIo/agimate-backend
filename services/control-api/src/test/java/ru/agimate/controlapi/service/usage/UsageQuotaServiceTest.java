@@ -151,12 +151,22 @@ class UsageQuotaServiceTest {
             when(quotaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             UsageQuota created = service.create(new LlmScope(LlmPurpose.IMAGE),
-                    SlidingWindow.MONTH, QuotaMetric.TOKENS, 5000);
+                    SlidingWindow.MONTH, QuotaMetric.POINTS, 5000);
 
             assertNull(created.getProviderId());
             assertEquals(UsageResource.LLM, created.getResource());
             assertEquals(LlmPurpose.IMAGE.name(), created.getModelPurpose());
-            assertEquals(QuotaMetric.TOKENS, created.getMetric());
+            assertEquals(QuotaMetric.POINTS, created.getMetric());
+        }
+
+        @Test
+        @DisplayName("токены для ресурсной области — 400, для провайдерской — допустимы")
+        void tokenMetricIsProviderOnly() {
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new LlmScope(LlmPurpose.IMAGE), SlidingWindow.DAY, QuotaMetric.TOKENS, 1000));
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new ToolScope("web", "web_search"), SlidingWindow.DAY, QuotaMetric.TOKENS, 1000));
+            verifyNoInteractions(quotaRepository);
         }
 
         @Test
@@ -317,8 +327,8 @@ class UsageQuotaServiceTest {
             when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
 
             service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 99),
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.MONTH, QuotaMetric.TOKENS, 5000)));
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, 99),
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.MONTH, 5000)));
 
             assertEquals(99L, changed.getLimitAmount());
             verify(quotaRepository).deleteAll(List.of(removed));
@@ -330,16 +340,29 @@ class UsageQuotaServiceTest {
             assertEquals(UsageResource.LLM, created.getResource());
             assertEquals("CHAT", created.getModelPurpose());
             assertEquals(SlidingWindow.MONTH, created.getWindow());
-            assertEquals(QuotaMetric.TOKENS, created.getMetric());
+            assertEquals(QuotaMetric.POINTS, created.getMetric());
             assertEquals(5000L, created.getLimitAmount());
         }
 
         @Test
-        @DisplayName("дубль окна и метрики в теле — 400, база не трогается")
+        @DisplayName("сохранённая токенная строка назначения удаляется при замене")
+        void storedTokenRowIsDropped() {
+            UsageQuota tokens = quota(SlidingWindow.DAY, QuotaMetric.TOKENS, 1000);
+            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
+                    .thenReturn(List.of(tokens));
+            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.replace(chat, List.of(new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, 99)));
+
+            verify(quotaRepository).deleteAll(List.of(tokens));
+        }
+
+        @Test
+        @DisplayName("дубль окна в теле — 400, база не трогается")
         void duplicateInRequestIsRejected() {
             assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 1),
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 2))));
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, 1),
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, 2))));
             verifyNoInteractions(quotaRepository);
         }
 
@@ -347,7 +370,7 @@ class UsageQuotaServiceTest {
         @DisplayName("неположительный лимит в теле — 400")
         void nonPositiveLimitIsRejected() {
             assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 0))));
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, 0))));
             verifyNoInteractions(quotaRepository);
         }
 

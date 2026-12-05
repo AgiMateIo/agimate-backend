@@ -5,7 +5,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.util.List;
@@ -21,19 +20,15 @@ public record ReplacePurposeQuotasRequest(
         @Schema(description = "At most one row per window and metric")
         List<@Valid QuotaSpecRequest> quotas
 ) {
-    @Schema(description = "One sliding-window limit")
+    @Schema(description = "One sliding-window limit, in points")
     public record QuotaSpecRequest(
             @NotNull
             @Schema(description = "Sliding window ending now (UTC)")
             SlidingWindow window,
 
             @NotNull
-            @Schema(description = "Metric: POINTS — money spent, TOKENS — raw tokens")
-            QuotaMetric metric,
-
-            @NotNull
             @Min(1)
-            @Schema(description = "Limit per window in the metric's units")
+            @Schema(description = "Limit per window in points")
             Long limitAmount
     ) {
     }

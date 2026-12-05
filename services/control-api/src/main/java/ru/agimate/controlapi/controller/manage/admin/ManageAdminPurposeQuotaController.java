@@ -51,8 +51,7 @@ public class ManageAdminPurposeQuotaController {
             @Valid @RequestBody ReplacePurposeQuotasRequest request
     ) {
         List<UsageQuotaService.QuotaSpec> specs = request.quotas().stream()
-                .map(quota -> new UsageQuotaService.QuotaSpec(
-                        quota.window(), quota.metric(), quota.limitAmount()))
+                .map(quota -> new UsageQuotaService.QuotaSpec(quota.window(), quota.limitAmount()))
                 .toList();
         return SuccessResponse.ok(usageQuotaService.replace(new LlmScope(purpose), specs).stream()
                 .map(UsageQuotaResponse::from)
