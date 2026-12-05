@@ -81,9 +81,9 @@ class UsageMeterTest {
             when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
             journalInsertReturns(1);
 
-            boolean inserted = meter.recordLlm(llmReport(null, null));
+            boolean duplicate = meter.recordLlm(llmReport(null, null));
 
-            assertTrue(inserted);
+            assertFalse(duplicate);
             verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
                     null, null, NOW);
             verifyLlmBucket(150L, new BigDecimal("1.500000"), BUCKET);
@@ -95,9 +95,9 @@ class UsageMeterTest {
             when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
             journalInsertReturns(0);
 
-            boolean inserted = meter.recordLlm(llmReport(null, null));
+            boolean duplicate = meter.recordLlm(llmReport(null, null));
 
-            assertFalse(inserted);
+            assertTrue(duplicate);
             verifyNoInteractions(counterRepository);
         }
 
@@ -184,12 +184,25 @@ class UsageMeterTest {
                     .thenReturn(new ToolPrice(Points.of(new BigDecimal("2.5")), PricingMode.ESTIMATE));
             journalInsertReturns(1);
 
-            boolean inserted = meter.recordTool(toolReport(CONNECTION_ID.toString(), null));
+            boolean duplicate = meter.recordTool(toolReport(CONNECTION_ID.toString(), null));
 
-            assertTrue(inserted);
+            assertFalse(duplicate);
             verifyToolJournal(CONNECTION_ID, new BigDecimal("2.500000"), NOW);
             verify(counterRepository).increment(null, "TOOL", null, CONNECTOR_CODE, TOOL_NAME,
                     USER_ID, BUCKET, new BigDecimal("2.500000"), 0L, 1);
+        }
+
+        @Test
+        @DisplayName("явная метка тул-вызова сильнее часов метчика для журнала и бакета")
+        void toolTimestampWinsOverClock() {
+            LocalDateTime yesterday = LocalDateTime.of(2026, 12, 4, 10, 30, 15);
+            pricedToolWithReturnsOne();
+
+            meter.recordTool(toolReport(null, yesterday));
+
+            verifyToolJournal(null, new BigDecimal("2.500000"), yesterday);
+            verify(counterRepository).increment(null, "TOOL", null, CONNECTOR_CODE, TOOL_NAME,
+                    USER_ID, LocalDateTime.of(2026, 12, 4, 9, 0), new BigDecimal("2.500000"), 0L, 1);
         }
 
         @Test
@@ -198,9 +211,9 @@ class UsageMeterTest {
             when(toolPricer.toolPrice(CONNECTOR_CODE, TOOL_NAME))
                     .thenReturn(new ToolPrice(Points.ZERO, PricingMode.FREE));
 
-            boolean inserted = meter.recordTool(toolReport(null, null));
+            boolean duplicate = meter.recordTool(toolReport(null, null));
 
-            assertFalse(inserted);
+            assertFalse(duplicate);
             verifyNoInteractions(logRepository, counterRepository);
         }
 
@@ -210,9 +223,9 @@ class UsageMeterTest {
             when(toolPricer.toolPrice(CONNECTOR_CODE, TOOL_NAME))
                     .thenReturn(new ToolPrice(Points.ZERO, PricingMode.ESTIMATE));
 
-            boolean inserted = meter.recordTool(toolReport(null, null));
+            boolean duplicate = meter.recordTool(toolReport(null, null));
 
-            assertFalse(inserted);
+            assertFalse(duplicate);
             verifyNoInteractions(logRepository, counterRepository);
         }
 

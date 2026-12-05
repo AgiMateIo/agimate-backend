@@ -101,7 +101,10 @@ public class LlmUsageLog extends BaseEntity {
     @Column(name = "pricing_mode", columnDefinition = "TEXT")
     private PricingMode pricingMode;
 
-    /** The provider-reported amount in rubles; present only for {@link PricingMode#REPORTED}. */
+    /**
+     * The provider-reported amount in rubles; present whenever the provider stated one, even when
+     * the rate was unusable and the points are an estimate.
+     */
     @Column(name = "cost_rub", precision = 20, scale = 6)
     private BigDecimal costRub;
 

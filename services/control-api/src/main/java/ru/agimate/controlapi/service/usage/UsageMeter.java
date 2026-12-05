@@ -32,7 +32,7 @@ public class UsageMeter {
     private final Clock clock;
 
     /**
-     * @return {@code true} when the charge was written; {@code false} on a duplicate {@code callId}
+     * @return {@code true} when {@code callId} had already been accounted — nothing was written
      */
     @Transactional
     public boolean recordLlm(LlmUsageReport report) {
@@ -64,7 +64,8 @@ public class UsageMeter {
     }
 
     /**
-     * @return {@code true} when the charge was written; {@code false} for a free tool or a duplicate
+     * @return {@code true} when the tool call had already been accounted — nothing was written;
+     *         {@code false} when it was written or is free
      */
     @Transactional
     public boolean recordTool(ToolUsageReport report) {
@@ -81,6 +82,10 @@ public class UsageMeter {
                 price.points(), price.mode(), null, null, occurredAt));
     }
 
+    /**
+     * @return {@code true} when the call was already accounted — the journal row landed before, so
+     *         the bucket was left alone; {@code false} when the row and the bucket were written
+     */
     private boolean record(UsageCharge charge) {
         LocalDateTime bucketStart = UsageBucket.startOf(charge.occurredAt());
         String purpose = charge.modelPurpose() == null ? null : charge.modelPurpose().name();
@@ -93,14 +98,14 @@ public class UsageMeter {
                 charge.connectionId(), charge.points().toBigDecimal(), charge.pricingMode().name(),
                 charge.costRub(), charge.rubPerUsd(), charge.occurredAt());
         if (inserted == 0) {
-            return false;
+            return true;
         }
 
         long tokens = (long) charge.inputTokens() + charge.outputTokens() + orZero(charge.cacheWriteTokens());
         counterRepository.increment(charge.providerId(), charge.resource().name(), purpose,
                 charge.connectorCode(), charge.toolName(), charge.userId(), bucketStart,
                 charge.points().toBigDecimal(), tokens, 1);
-        return true;
+        return false;
     }
 
     /** The tool call log carries the connection id as text; a malformed one must not fail billing. */
