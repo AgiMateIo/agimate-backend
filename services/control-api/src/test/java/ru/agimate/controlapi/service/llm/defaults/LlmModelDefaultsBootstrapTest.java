@@ -135,6 +135,34 @@ class LlmModelDefaultsBootstrapTest {
     }
 
     @Test
+    @DisplayName("цена изменилась только в сиде — строка перезаписывается (300 → 400 очков)")
+    void priceOnlyDivergenceRefreshesRow() {
+        // 4 USD/Mtok × 100 = 400 points — the non-price fields are already identical, so only the
+        // price comparison can bring the row into the UPDATE.
+        LlmModelDefaultsSeedEntry entry = new LlmModelDefaultsSeedEntry(
+                PRICED_MODEL, "Priced", 128000, 4096, List.of("text"), List.of("text"),
+                List.of("tools"), new BigDecimal("4"), null, null, null, null);
+        LlmModelDefaults row = LlmModelDefaults.builder()
+                .id(UUID.randomUUID())
+                .model(entry.model())
+                .displayName(entry.displayName())
+                .contextWindow(entry.contextWindow())
+                .maxOutputTokens(entry.maxOutputTokens())
+                .inputModalities(entry.inputModalities())
+                .outputModalities(entry.outputModalities())
+                .supportedParameters(entry.supportedParameters())
+                .inputPointsPerMtok(new BigDecimal("300.000000"))
+                .priceOrigin(PriceOrigin.SEED)
+                .build();
+        when(modelDefaultsRepository.findAll()).thenReturn(List.of(row));
+
+        bootstrap.bootstrap(List.of(entry));
+
+        assertEquals(new BigDecimal("400.000000"), row.getInputPointsPerMtok());
+        assertTrue(captureSaved().contains(row), "расхождение только в цене должно дойти до saveAll");
+    }
+
+    @Test
     @DisplayName("цена строки MANUAL не перезаписывается, неценовые поля обновляются")
     void keepsManualPrices() {
         LlmModelDefaults row = LlmModelDefaults.builder()

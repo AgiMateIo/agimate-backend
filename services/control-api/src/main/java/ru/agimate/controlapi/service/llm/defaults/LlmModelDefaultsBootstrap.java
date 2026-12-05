@@ -43,8 +43,11 @@ public class LlmModelDefaultsBootstrap {
 
     @EventListener(ApplicationReadyEvent.class)
     public void bootstrap() {
-        List<LlmModelDefaultsSeedEntry> seed = LlmModelDefaultsSeed.load();
+        bootstrap(LlmModelDefaultsSeed.load());
+    }
 
+    // Package-private so a test can drive a priced fixture without touching the shipped snapshot.
+    void bootstrap(List<LlmModelDefaultsSeedEntry> seed) {
         // One read instead of a lookup per model: the snapshot is a few hundred rows, and this runs on
         // every start.
         Map<String, LlmModelDefaults> existing = modelDefaultsRepository.findAll().stream()
