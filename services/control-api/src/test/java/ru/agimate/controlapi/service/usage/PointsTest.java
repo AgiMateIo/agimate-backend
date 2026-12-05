@@ -20,11 +20,13 @@ class PointsTest {
     }
 
     @Test
-    @DisplayName("складывает очки без пересчёта шкалы")
+    @DisplayName("складывает очки без пересчёта шкалы: сумма остаётся на шкале слагаемых")
     void addsWithoutRounding() {
-        Points sum = Points.tokens(1000, new BigDecimal("300"))
-                .add(Points.tokens(1000, new BigDecimal("300")));
-        assertEquals(new BigDecimal("0.600000"), sum.toBigDecimal());
+        Points sum = new Points(Points.raw(1, new BigDecimal("0.4")))
+                .add(new Points(Points.raw(1, new BigDecimal("0.4"))));
+
+        assertEquals(new BigDecimal("0.000000800000"), sum.toBigDecimal(),
+                "округление на каждом add превратило бы 0.0000004 в 0 и потеряло сумму");
     }
 
     @Test

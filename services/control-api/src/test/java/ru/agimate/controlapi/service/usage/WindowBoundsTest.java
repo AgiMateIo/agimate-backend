@@ -2,6 +2,7 @@ package ru.agimate.controlapi.service.usage;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -41,7 +42,7 @@ class WindowBoundsTest {
     @DisplayName("30 дней: первый полный бакет — граница после начала")
     void monthWindowStartsAtNextBoundary() {
         WindowBounds bounds = WindowBounds.of(
-                LocalDateTime.of(2026, 1, 31, 10, 30), Duration.ofDays(30));
+                LocalDateTime.of(2026, 1, 31, 10, 30), SlidingWindow.MONTH.duration());
 
         assertEquals(LocalDateTime.of(2026, 1, 1, 10, 30), bounds.start());
         assertEquals(LocalDateTime.of(2026, 1, 1, 12, 0), bounds.firstFullBucket());

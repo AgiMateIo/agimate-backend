@@ -15,12 +15,19 @@ class UsageCallIdsTest {
     @Test
     @DisplayName("tool: — ключ тул-вызова")
     void toolKey() {
-        assertEquals(UsageCallIds.TOOL_PREFIX + ID, UsageCallIds.tool(ID));
+        assertEquals("tool:" + ID, UsageCallIds.tool(ID));
     }
 
     @Test
     @DisplayName("media: — запасной ключ медиа-вызова без тул-ид")
     void mediaKey() {
         assertEquals("media:" + ID, UsageCallIds.media(ID));
+    }
+
+    @Test
+    @DisplayName("префиксы — литералы: на них опирается SQL сверки")
+    void prefixesAreLiterals() {
+        assertEquals("tool:", UsageCallIds.TOOL_PREFIX);
+        assertEquals("media:", UsageCallIds.MEDIA_PREFIX);
     }
 }

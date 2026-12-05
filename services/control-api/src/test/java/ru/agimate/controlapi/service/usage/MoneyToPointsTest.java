@@ -39,6 +39,16 @@ class MoneyToPointsTest {
     }
 
     @Test
+    @DisplayName("ровно половина на седьмом знаке округляется вверх, а не к чётному")
+    void halfUpTieRoundsAwayFromZero() {
+        // 1 ₽ × 100 / 200 000 000 = 0.0000005 — ровно половина на границе 10^-6.
+        properties.setRubPerUsd(new BigDecimal("200000000"));
+
+        assertEquals(new BigDecimal("0.000001"),
+                converter.reported(BigDecimal.ONE).orElseThrow().toBigDecimal());
+    }
+
+    @Test
     @DisplayName("нет суммы — пустой результат")
     void emptyWhenCostMissing() {
         assertTrue(converter.reported(null).isEmpty());
