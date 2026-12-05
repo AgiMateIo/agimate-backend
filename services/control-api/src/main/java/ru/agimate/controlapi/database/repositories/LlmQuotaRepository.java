@@ -29,6 +29,9 @@ public interface LlmQuotaRepository extends JpaRepository<LlmQuota, UUID> {
     /** A model-purpose quota: resource rows are not tied to a provider. */
     List<LlmQuota> findAllByResourceAndModelPurpose(UsageResource resource, String modelPurpose);
 
+    /** Every resource quota — the admin's listing when no narrower scope is asked for. */
+    List<LlmQuota> findAllByResourceIsNotNull();
+
     /** A connector-tool quota. */
     List<LlmQuota> findAllByResourceAndConnectorCodeAndToolName(UsageResource resource,
                                                                 String connectorCode,

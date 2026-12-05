@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.connectors.internal.platform.dto;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -66,7 +67,7 @@ public final class PlatformLlmDtos {
     public record LlmQuotaList(List<LlmQuotaItem> items, boolean truncated) {
     }
 
-    public record LlmQuotaItem(String id, String subjectKind, String window, long limitTokens) {
+    public record LlmQuotaItem(String id, String window, String metric, long limitAmount) {
     }
 
     // ---- agent LLM bindings ----------------------------------------------------------------
@@ -92,7 +93,11 @@ public final class PlatformLlmDtos {
                                List<LlmUsageWindow> windows) {
     }
 
-    public record LlmUsageWindow(String window, String windowStart, long usedTokens, long requests,
-                                 Long limitTokens, Long remainingTokens) {
+    /** One sliding window ending now: spend, and the remaining of each of the provider's quotas. */
+    public record LlmUsageWindow(String window, String windowStart, BigDecimal points, long tokens,
+                                 long requests, List<LlmUsageQuota> quotas) {
+    }
+
+    public record LlmUsageQuota(String metric, long limitAmount, BigDecimal remaining) {
     }
 }

@@ -33,12 +33,13 @@ public class UsageTotalsService {
     private final PlatformLlmProviders platformLlmProviders;
     private final Clock clock;
 
-    public record UsageSum(BigDecimal points, long tokens) {
+    public record UsageSum(BigDecimal points, long tokens, long requests) {
 
-        static final UsageSum ZERO = new UsageSum(BigDecimal.ZERO, 0);
+        static final UsageSum ZERO = new UsageSum(BigDecimal.ZERO, 0, 0);
 
         UsageSum plus(UsageSum other) {
-            return new UsageSum(points.add(other.points()), tokens + other.tokens());
+            return new UsageSum(points.add(other.points()), tokens + other.tokens(),
+                    requests + other.requests());
         }
     }
 
@@ -87,6 +88,6 @@ public class UsageTotalsService {
     }
 
     private static UsageSum sum(UsageSumProjection projection) {
-        return new UsageSum(projection.getPoints(), projection.getTokens());
+        return new UsageSum(projection.getPoints(), projection.getTokens(), projection.getRequests());
     }
 }

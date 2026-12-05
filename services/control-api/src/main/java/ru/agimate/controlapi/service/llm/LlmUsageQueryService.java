@@ -7,31 +7,32 @@ import ru.agimate.controlapi.controller.manage.dto.llm.AgentLlmResponse;
 import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
-import ru.agimate.controlapi.database.entities.LlmUsageCounter;
+import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageCounterRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.dto.llm.LlmUsageSnapshot;
+import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
+import ru.agimate.controlapi.service.usage.UsageTotalsService;
+import ru.agimate.controlapi.service.usage.UsageTotalsService.UsageSum;
+import ru.agimate.controlapi.service.usage.WindowBounds;
 
-import java.time.LocalDate;
-import java.time.ZoneOffset;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * A view of token usage for the frontend («N of M left»). The perspective depends on the provider's
- * type: BYOK — TOTAL (the whole provider, the wallet's ceiling), platform — USER (the «per user»
- * limit). Per-agent breakdowns are not shown here (enforcement does account for them).
+ * A view of usage for the frontend («N of M left»), per provider and per sliding window. The
+ * perspective depends on the provider's type: BYOK — the whole provider (the wallet's ceiling),
+ * platform — the calling user. Every total comes from {@link UsageTotalsService}, the same
+ * computation the quota check uses; the legacy {@code llm_usage_counters} table is not read at all.
  */
 @Service
 @RequiredArgsConstructor
@@ -40,12 +41,17 @@ public class LlmUsageQueryService {
 
     private final LlmProviderRepository llmProviderRepository;
     private final LlmQuotaRepository quotaRepository;
-    private final LlmUsageCounterRepository counterRepository;
+    private final UsageTotalsService totalsService;
+    private final Clock clock;
 
     public List<LlmUsageResponse> usageForUser(UUID userId) {
-        UsageData data = usageData(userId);
-        return data.subjects().stream()
-                .map(subject -> build(subject, data.limits(), data.counters(), data.today()))
+        List<Subject> subjects = subjects(userId);
+        if (subjects.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, List<LlmQuota>> quotas = providerQuotas(subjects);
+        return subjects.stream()
+                .map(subject -> toResponse(subject, quotas.getOrDefault(subject.provider().getId(), List.of())))
                 .toList();
     }
 
@@ -55,121 +61,102 @@ public class LlmUsageQueryService {
      * connector's {@code get_llm_usage}).
      */
     public List<LlmUsageSnapshot> usageForUserSnapshot(UUID userId) {
-        UsageData data = usageData(userId);
-        return data.subjects().stream()
-                .map(subject -> buildSnapshot(subject, data.limits(), data.counters(), data.today()))
+        List<Subject> subjects = subjects(userId);
+        if (subjects.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, List<LlmQuota>> quotas = providerQuotas(subjects);
+        return subjects.stream()
+                .map(subject -> toSnapshot(subject, quotas.getOrDefault(subject.provider().getId(), List.of())))
                 .toList();
     }
 
-    /** The shared loading of both usage views: subjects, quota limits and counters for today. */
-    private UsageData usageData(UUID userId) {
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        List<Subject> subjects = subjects(userId);
-        if (subjects.isEmpty()) {
-            return new UsageData(today, List.of(), Map.of(), Map.of());
-        }
-
+    /** Quotas are templates without a subject: the provider's non-AGENT rows bound every subject. */
+    private Map<UUID, List<LlmQuota>> providerQuotas(List<Subject> subjects) {
         List<UUID> providerIds = subjects.stream().map(s -> s.provider().getId()).distinct().toList();
-        Map<QuotaKey, Long> limits = quotaRepository.findAllByLlmProviderIdIn(providerIds).stream()
-                .collect(Collectors.toMap(
-                        quota -> new QuotaKey(quota.getLlmProviderId(), quota.getSubjectKind(), quota.getWindow()),
-                        LlmQuota::getLimitAmount,
-                        (a, b) -> a));
-        Map<CounterKey, LlmUsageCounter> counters = counterRepository
-                .findForSubjects(providerIds,
-                        subjects.stream().map(Subject::subjectId).collect(Collectors.toSet()),
-                        windowStarts(today))
-                .stream()
-                .collect(Collectors.toMap(LlmUsageQueryService::keyOf, Function.identity()));
-
-        return new UsageData(today, subjects, limits, counters);
-    }
-
-    private record UsageData(LocalDate today, List<Subject> subjects,
-                             Map<QuotaKey, Long> limits, Map<CounterKey, LlmUsageCounter> counters) {
+        return quotaRepository.findAllByLlmProviderIdIn(providerIds).stream()
+                .filter(quota -> quota.getLlmProviderId() != null)
+                .filter(quota -> quota.getSubjectKind() != null
+                        && quota.getSubjectKind() != UsageSubjectKind.AGENT)
+                .collect(Collectors.groupingBy(LlmQuota::getLlmProviderId));
     }
 
     /** Which subject each provider is asked about — the perspective the class comment describes. */
     private List<Subject> subjects(UUID userId) {
         List<Subject> subjects = new ArrayList<>();
         for (LlmProvider provider : llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(userId)) {
-            subjects.add(new Subject(provider, UsageSubjectKind.TOTAL, LlmUsageCounter.TOTAL_SUBJECT_ID,
-                    AgentLlmResponse.Source.USER));
+            subjects.add(new Subject(provider, userId, AgentLlmResponse.Source.USER));
         }
         // Every enabled platform provider is its own subject: several vendors mean several budgets.
         llmProviderRepository
                 .findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID).stream()
                 .filter(LlmProvider::isEnabled)
-                .forEach(platform -> subjects.add(new Subject(platform, UsageSubjectKind.USER, userId,
-                        AgentLlmResponse.Source.PLATFORM)));
+                .forEach(platform -> subjects.add(
+                        new Subject(platform, userId, AgentLlmResponse.Source.PLATFORM)));
         return subjects;
     }
 
-    private static Set<LocalDate> windowStarts(LocalDate today) {
-        return Arrays.stream(UsageWindow.values())
-                .map(window -> window.windowStart(today))
-                .collect(Collectors.toSet());
+    private List<WindowUsage> windows(Subject subject, List<LlmQuota> quotas) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<WindowUsage> windows = new ArrayList<>();
+        for (SlidingWindow window : SlidingWindow.values()) {
+            UsageSum sum = totalsService.totals(
+                    new ProviderScope(subject.provider().getId()), subject.userId(), window);
+            List<QuotaRemaining> remaining = quotas.stream()
+                    .filter(quota -> quota.getWindow() == window)
+                    .map(quota -> new QuotaRemaining(quota.getMetric(), quota.getLimitAmount(),
+                            remaining(quota, sum)))
+                    .toList();
+            windows.add(new WindowUsage(window, WindowBounds.of(now, window.duration()).start(),
+                    sum.points(), sum.tokens(), sum.requests(), remaining));
+        }
+        return windows;
     }
 
-    private LlmUsageResponse build(Subject subject, Map<QuotaKey, Long> limits,
-                                   Map<CounterKey, LlmUsageCounter> counters, LocalDate today) {
+    /** The usage the quota compares against, in the quota's own units. */
+    private static BigDecimal remaining(LlmQuota quota, UsageSum sum) {
+        BigDecimal used = quota.getMetric() == QuotaMetric.TOKENS
+                ? BigDecimal.valueOf(sum.tokens()) : sum.points();
+        return BigDecimal.valueOf(quota.getLimitAmount()).subtract(used).max(BigDecimal.ZERO);
+    }
+
+    private LlmUsageResponse toResponse(Subject subject, List<LlmQuota> quotas) {
         LlmProvider provider = subject.provider();
-        List<LlmUsageResponse.WindowUsage> windows = new ArrayList<>();
-        for (UsageWindow window : UsageWindow.values()) {
-            LocalDate windowStart = window.windowStart(today);
-            LlmUsageCounter counter = counters.get(new CounterKey(
-                    provider.getId(), subject.kind(), subject.subjectId(), window, windowStart));
-            long used = counter != null ? counter.getTokens() : 0L;
-            int requests = counter != null ? counter.getRequests() : 0;
-            SlidingWindow slidingWindow = SlidingWindow.valueOf(window.name());
-            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), slidingWindow));
-            windows.add(new LlmUsageResponse.WindowUsage(
-                    slidingWindow, windowStart, used, requests,
-                    limit, limit != null ? Math.max(0, limit - used) : null));
-        }
         return new LlmUsageResponse(
                 subject.source() == AgentLlmResponse.Source.PLATFORM ? null : provider.getId(),
-                provider.getName(), subject.source(), windows);
+                provider.getName(), subject.source(),
+                windows(subject, quotas).stream()
+                        .map(w -> new LlmUsageResponse.WindowUsage(w.window(), w.windowStart(),
+                                w.points(), w.tokens(), w.requests(),
+                                w.quotas().stream()
+                                        .map(q -> new LlmUsageResponse.QuotaUsage(
+                                                q.metric(), q.limitAmount(), q.remaining()))
+                                        .toList()))
+                        .toList());
     }
 
-    private LlmUsageSnapshot buildSnapshot(Subject subject, Map<QuotaKey, Long> limits,
-                                           Map<CounterKey, LlmUsageCounter> counters, LocalDate today) {
+    private LlmUsageSnapshot toSnapshot(Subject subject, List<LlmQuota> quotas) {
         LlmProvider provider = subject.provider();
-        List<LlmUsageSnapshot.WindowUsage> windows = new ArrayList<>();
-        for (UsageWindow window : UsageWindow.values()) {
-            LocalDate windowStart = window.windowStart(today);
-            LlmUsageCounter counter = counters.get(new CounterKey(
-                    provider.getId(), subject.kind(), subject.subjectId(), window, windowStart));
-            long used = counter != null ? counter.getTokens() : 0L;
-            int requests = counter != null ? counter.getRequests() : 0;
-            SlidingWindow slidingWindow = SlidingWindow.valueOf(window.name());
-            Long limit = limits.get(new QuotaKey(provider.getId(), subject.kind(), slidingWindow));
-            windows.add(new LlmUsageSnapshot.WindowUsage(
-                    slidingWindow, windowStart, used, requests,
-                    limit, limit != null ? Math.max(0, limit - used) : null));
-        }
         return new LlmUsageSnapshot(
                 subject.source() == AgentLlmResponse.Source.PLATFORM ? null : provider.getId(),
-                provider.getName(), subject.source().name(), windows);
+                provider.getName(), subject.source().name(),
+                windows(subject, quotas).stream()
+                        .map(w -> new LlmUsageSnapshot.WindowUsage(w.window(), w.windowStart(),
+                                w.points(), w.tokens(), w.requests(),
+                                w.quotas().stream()
+                                        .map(q -> new LlmUsageSnapshot.QuotaUsage(
+                                                q.metric(), q.limitAmount(), q.remaining()))
+                                        .toList()))
+                        .toList());
     }
 
-    private static CounterKey keyOf(LlmUsageCounter counter) {
-        return new CounterKey(counter.getLlmProviderId(), counter.getSubjectKind(),
-                counter.getSubjectId(), counter.getWindow(), counter.getWindowStart());
+    private record Subject(LlmProvider provider, UUID userId, AgentLlmResponse.Source source) {
     }
 
-    private record Subject(LlmProvider provider, UsageSubjectKind kind, UUID subjectId,
-                           AgentLlmResponse.Source source) {
+    private record WindowUsage(SlidingWindow window, LocalDateTime windowStart, BigDecimal points,
+                               long tokens, long requests, List<QuotaRemaining> quotas) {
     }
 
-    private record QuotaKey(UUID providerId, UsageSubjectKind kind, SlidingWindow window) {
-    }
-
-    /**
-     * {@code windowStart} belongs in the key: on the first of the month the two windows start on the
-     * same date, and a DAY counter from that day would otherwise collide with the current one.
-     */
-    private record CounterKey(UUID providerId, UsageSubjectKind kind, UUID subjectId,
-                              UsageWindow window, LocalDate windowStart) {
+    private record QuotaRemaining(QuotaMetric metric, long limitAmount, BigDecimal remaining) {
     }
 }

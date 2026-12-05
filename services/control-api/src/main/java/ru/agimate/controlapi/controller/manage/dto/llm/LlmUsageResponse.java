@@ -1,13 +1,15 @@
 package ru.agimate.controlapi.controller.manage.dto.llm;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 
-import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-@Schema(description = "LLM token usage for one provider (current calendar windows, UTC)")
+@Schema(description = "LLM usage and remaining quota for one provider (sliding windows ending now, UTC)")
 public record LlmUsageResponse(
         @Schema(description = "Provider ID; null for the platform provider (not addressable)")
         UUID llmProviderId,
@@ -19,28 +21,41 @@ public record LlmUsageResponse(
                 + "PLATFORM — platform provider, usage of the current user")
         AgentLlmResponse.Source source,
 
-        @Schema(description = "Current DAY and MONTH windows")
+        @Schema(description = "The four sliding windows, each ending now")
         List<WindowUsage> windows
 ) {
-    @Schema(description = "Usage within one calendar window")
+    @Schema(description = "Usage within one sliding window")
     public record WindowUsage(
             @Schema(description = "Window kind")
             SlidingWindow window,
 
             @Schema(description = "Window start (UTC)")
-            LocalDate windowStart,
+            LocalDateTime windowStart,
+
+            @Schema(description = "Points spent in the window")
+            BigDecimal points,
 
             @Schema(description = "Tokens used (input + output + cache_write)")
-            long usedTokens,
+            long tokens,
 
             @Schema(description = "LLM calls in the window")
-            int requests,
+            long requests,
 
-            @Schema(description = "Quota limit; null when no quota is set")
-            Long limitTokens,
+            @Schema(description = "The provider's quotas of this window; empty when none is set")
+            List<QuotaUsage> quotas
+    ) {
+    }
 
-            @Schema(description = "max(0, limit - used); null when no quota is set")
-            Long remainingTokens
+    @Schema(description = "Remaining of one of the provider's quotas in this window")
+    public record QuotaUsage(
+            @Schema(description = "Metric the quota limits")
+            QuotaMetric metric,
+
+            @Schema(description = "Quota limit per window, in the metric's units")
+            long limitAmount,
+
+            @Schema(description = "max(0, limit - used) in the metric's units")
+            BigDecimal remaining
     ) {
     }
 }

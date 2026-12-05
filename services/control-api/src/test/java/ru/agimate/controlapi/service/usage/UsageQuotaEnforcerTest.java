@@ -92,7 +92,7 @@ class UsageQuotaEnforcerTest {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
                     providerQuota(UsageSubjectKind.USER, SlidingWindow.DAY, QuotaMetric.POINTS, 100)));
             when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.DAY))
-                    .thenReturn(new UsageSum(new BigDecimal("50"), 1_000_000));
+                    .thenReturn(new UsageSum(new BigDecimal("50"), 1_000_000, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
         }
@@ -103,7 +103,7 @@ class UsageQuotaEnforcerTest {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
                     providerQuota(UsageSubjectKind.USER, SlidingWindow.DAY, QuotaMetric.POINTS, 100)));
             when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.DAY))
-                    .thenReturn(new UsageSum(new BigDecimal("100"), 0));
+                    .thenReturn(new UsageSum(new BigDecimal("100"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
@@ -118,7 +118,7 @@ class UsageQuotaEnforcerTest {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
                     providerQuota(UsageSubjectKind.TOTAL, SlidingWindow.MONTH, QuotaMetric.TOKENS, 500)));
             when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH))
-                    .thenReturn(new UsageSum(new BigDecimal("1000000"), 100));
+                    .thenReturn(new UsageSum(new BigDecimal("1000000"), 100, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
         }
@@ -129,7 +129,7 @@ class UsageQuotaEnforcerTest {
             when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
                     providerQuota(UsageSubjectKind.TOTAL, SlidingWindow.MONTH, QuotaMetric.TOKENS, 500)));
             when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH))
-                    .thenReturn(new UsageSum(BigDecimal.ZERO, 500));
+                    .thenReturn(new UsageSum(BigDecimal.ZERO, 500, 0));
 
             assertThrows(QuotaExceededException.class,
                     () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
@@ -157,7 +157,7 @@ class UsageQuotaEnforcerTest {
                     .thenReturn(List.of(resourceQuota(UsageResource.LLM, LlmPurpose.CHAT.name(),
                             null, null, SlidingWindow.THREE_HOURS, QuotaMetric.POINTS, 10)));
             when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS))
-                    .thenReturn(new UsageSum(new BigDecimal("10"), 0));
+                    .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.check(new LlmScope(LlmPurpose.CHAT), USER_ID));
@@ -173,7 +173,7 @@ class UsageQuotaEnforcerTest {
                     .thenReturn(List.of(resourceQuota(UsageResource.TOOL, null, "web", "web_search",
                             SlidingWindow.DAY, QuotaMetric.POINTS, 10)));
             when(totalsService.totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.DAY))
-                    .thenReturn(new UsageSum(new BigDecimal("9"), 0));
+                    .thenReturn(new UsageSum(new BigDecimal("9"), 0, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new ToolScope("web", "web_search"), USER_ID));
             verify(totalsService).totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.DAY);
@@ -196,7 +196,7 @@ class UsageQuotaEnforcerTest {
                     .thenReturn(List.of(resourceQuota(UsageResource.LLM, LlmPurpose.CHAT.name(),
                             null, null, SlidingWindow.WEEK, QuotaMetric.POINTS, 10)));
             when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.WEEK))
-                    .thenReturn(new UsageSum(new BigDecimal("9.999999"), 0));
+                    .thenReturn(new UsageSum(new BigDecimal("9.999999"), 0, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new LlmScope(LlmPurpose.CHAT), USER_ID));
         }
@@ -208,7 +208,7 @@ class UsageQuotaEnforcerTest {
         when(quotaRepository.findAllByLlmProviderId(PROVIDER_ID)).thenReturn(List.of(
                 providerQuota(UsageSubjectKind.USER, SlidingWindow.WEEK, QuotaMetric.TOKENS, 10)));
         when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK))
-                .thenReturn(new UsageSum(BigDecimal.ZERO, 10));
+                .thenReturn(new UsageSum(BigDecimal.ZERO, 10, 0));
 
         QuotaExceededException e = assertThrows(QuotaExceededException.class,
                 () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));

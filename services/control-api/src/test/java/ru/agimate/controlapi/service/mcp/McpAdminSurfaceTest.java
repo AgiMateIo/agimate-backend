@@ -123,7 +123,7 @@ class McpAdminSurfaceTest {
             mock(LlmProviderModelRepository.class),
             mock(LlmProviderCatalogRepository.class), mock(AgentLlmRepository.class), agentRepository,
             mock(ru.agimate.controlapi.service.LlmProviderService.class),
-            mock(ru.agimate.controlapi.service.llm.LlmQuotaService.class),
+            mock(ru.agimate.controlapi.service.usage.UsageQuotaService.class),
             mock(AgentLlmService.class), mock(ru.agimate.controlapi.service.llm.LlmUsageQueryService.class));
     private final PlatformWorkspaceToolService workspaceTools = new PlatformWorkspaceToolService(
             mock(AgenticTeamRepository.class), mock(AgentPresetRepository.class),

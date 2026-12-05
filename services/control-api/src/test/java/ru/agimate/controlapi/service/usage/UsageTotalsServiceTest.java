@@ -51,7 +51,7 @@ class UsageTotalsServiceTest {
                 Clock.fixed(now.toInstant(UTC), UTC));
     }
 
-    private static UsageSumProjection sum(String points, long tokens) {
+    private static UsageSumProjection sum(String points, long tokens, long requests) {
         BigDecimal value = new BigDecimal(points);
         return new UsageSumProjection() {
             @Override
@@ -62,6 +62,11 @@ class UsageTotalsServiceTest {
             @Override
             public long getTokens() {
                 return tokens;
+            }
+
+            @Override
+            public long getRequests() {
+                return requests;
             }
         };
     }
@@ -77,15 +82,16 @@ class UsageTotalsServiceTest {
             LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, firstFullBucket))
-                    .thenReturn(sum("2.5", 100));
+                    .thenReturn(sum("2.5", 100, 10));
             when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
-                    .thenReturn(sum("1.5", 40));
+                    .thenReturn(sum("1.5", 40, 4));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("4.0")), totals.points().toString());
             assertEquals(140, totals.tokens());
+            assertEquals(14, totals.requests(), "запросы тоже складываются: бакеты + хвост");
             verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, firstFullBucket);
             verify(logRepository).sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket);
         }
@@ -97,7 +103,7 @@ class UsageTotalsServiceTest {
             LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("2.5", 100));
+                    .thenReturn(sum("2.5", 100, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
@@ -115,9 +121,9 @@ class UsageTotalsServiceTest {
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             LocalDateTime start = LocalDateTime.of(2026, 11, 5, 10, 30);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("10", 1000));
+                    .thenReturn(sum("10", 1000, 0));
             when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
-                    .thenReturn(sum("1", 50));
+                    .thenReturn(sum("1", 50, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH);
@@ -135,7 +141,7 @@ class UsageTotalsServiceTest {
             LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("1", 10));
+                    .thenReturn(sum("1", 10, 0));
 
             serviceAt(now).totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
 
@@ -156,9 +162,9 @@ class UsageTotalsServiceTest {
             List<UUID> providers = List.of(PLATFORM_PROVIDER_1, PLATFORM_PROVIDER_2);
             when(platformLlmProviders.enabledProviderIds()).thenReturn(providers);
             when(counterRepository.sumByLlmPurpose(USER_ID, LlmPurpose.CHAT.name(), providers,
-                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 80));
+                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 80, 0));
             when(logRepository.sumByLlmPurpose(USER_ID, LlmPurpose.CHAT.name(), providers,
-                    start, firstFullBucket)).thenReturn(sum("1", 20));
+                    start, firstFullBucket)).thenReturn(sum("1", 20, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS);
@@ -187,9 +193,9 @@ class UsageTotalsServiceTest {
             LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
             when(counterRepository.sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME,
-                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 0));
+                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 0, 0));
             when(logRepository.sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME, start, firstFullBucket))
-                    .thenReturn(sum("3", 0));
+                    .thenReturn(sum("3", 0, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new ToolScope(CONNECTOR_CODE, TOOL_NAME), USER_ID, SlidingWindow.THREE_HOURS);
@@ -210,7 +216,7 @@ class UsageTotalsServiceTest {
             List<UUID> providers = List.of(PLATFORM_PROVIDER_1);
             when(platformLlmProviders.enabledProviderIds()).thenReturn(providers);
             when(counterRepository.sumByLlmPurpose(USER_ID, LlmPurpose.CHAT.name(), providers,
-                    firstFullBucket, currentBucket)).thenReturn(sum("2", 80));
+                    firstFullBucket, currentBucket)).thenReturn(sum("2", 80, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
                     .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS);

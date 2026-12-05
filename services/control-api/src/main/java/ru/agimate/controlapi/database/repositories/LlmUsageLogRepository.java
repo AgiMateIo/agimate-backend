@@ -96,7 +96,8 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens
+                       AS tokens,
+                   COUNT(*) AS requests
             FROM llm_usage_log
             WHERE user_id = :userId
               AND llm_provider_id = :providerId
@@ -115,7 +116,8 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens
+                       AS tokens,
+                   COUNT(*) AS requests
             FROM llm_usage_log
             WHERE user_id = :userId
               AND model_purpose = :modelPurpose
@@ -133,7 +135,8 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens
+                       AS tokens,
+                   COUNT(*) AS requests
             FROM llm_usage_log
             WHERE user_id = :userId
               AND resource = 'TOOL'

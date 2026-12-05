@@ -48,7 +48,8 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
     /** Whole-provider spend; {@code from}/{@code to} are inclusive bucket starts. */
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(tokens), 0) AS tokens
+                   COALESCE(SUM(tokens), 0) AS tokens,
+                   COALESCE(SUM(requests), 0) AS requests
             FROM usage_counters
             WHERE user_id = :userId
               AND provider_id = :providerId
@@ -66,7 +67,8 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
      */
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(tokens), 0) AS tokens
+                   COALESCE(SUM(tokens), 0) AS tokens,
+                   COALESCE(SUM(requests), 0) AS requests
             FROM usage_counters
             WHERE user_id = :userId
               AND model_purpose = :modelPurpose
@@ -83,7 +85,8 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
     /** Spend of one connector tool. */
     @Query(value = """
             SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(tokens), 0) AS tokens
+                   COALESCE(SUM(tokens), 0) AS tokens,
+                   COALESCE(SUM(requests), 0) AS requests
             FROM usage_counters
             WHERE user_id = :userId
               AND resource = 'TOOL'

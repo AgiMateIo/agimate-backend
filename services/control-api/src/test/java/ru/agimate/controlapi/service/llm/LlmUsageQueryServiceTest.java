@@ -3,148 +3,181 @@ package ru.agimate.controlapi.service.llm;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.controller.manage.dto.llm.AgentLlmResponse;
 import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmQuota;
-import ru.agimate.controlapi.database.entities.LlmUsageCounter;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
+import ru.agimate.controlapi.database.enums.LlmPurpose;
+import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageSubjectKind;
-import ru.agimate.controlapi.database.enums.UsageWindow;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
-import ru.agimate.controlapi.database.repositories.LlmUsageCounterRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
+import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
+import ru.agimate.controlapi.service.usage.UsageTotalsService;
+import ru.agimate.controlapi.service.usage.UsageTotalsService.UsageSum;
 
-import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("LlmUsageQueryService — вью расхода для фронта")
+@DisplayName("LlmUsageQueryService — вью расхода поверх UsageTotalsService")
 class LlmUsageQueryServiceTest {
 
     private static final UUID USER_ID = UUID.randomUUID();
+    private static final ZoneOffset UTC = ZoneOffset.UTC;
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 5, 10, 30);
 
     @Mock
     private LlmProviderRepository llmProviderRepository;
     @Mock
     private LlmQuotaRepository quotaRepository;
     @Mock
-    private LlmUsageCounterRepository counterRepository;
+    private UsageTotalsService totalsService;
 
-    @InjectMocks
-    private LlmUsageQueryService service;
+    private LlmUsageQueryService service() {
+        return new LlmUsageQueryService(llmProviderRepository, quotaRepository, totalsService,
+                Clock.fixed(NOW.toInstant(UTC), UTC));
+    }
+
+    private static Map<SlidingWindow, UsageSum> totals(String points, long tokens, long requests) {
+        Map<SlidingWindow, UsageSum> byWindow = new EnumMap<>(SlidingWindow.class);
+        for (SlidingWindow window : SlidingWindow.values()) {
+            byWindow.put(window, new UsageSum(BigDecimal.ZERO, 0, 0));
+        }
+        byWindow.put(SlidingWindow.DAY, new UsageSum(new BigDecimal(points), tokens, requests));
+        return byWindow;
+    }
+
+    private void stubTotals(UUID providerId, Map<SlidingWindow, UsageSum> totals) {
+        totals.forEach((window, sum) -> when(totalsService.totals(
+                new ProviderScope(providerId), USER_ID, window)).thenReturn(sum));
+    }
+
+    private static LlmProvider provider(UUID userId, UUID id, String name) {
+        return LlmProvider.builder().id(id).userId(userId).name(name)
+                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true).build();
+    }
+
+    private static LlmUsageResponse.WindowUsage window(LlmUsageResponse usage, SlidingWindow kind) {
+        return usage.windows().stream().filter(w -> w.window() == kind).findFirst().orElseThrow();
+    }
 
     @Test
-    @DisplayName("BYOK — перспектива TOTAL с квотой; платформенный — USER без адресуемого id")
+    @DisplayName("BYOK — перспектива USER с точками, токенами и запросами; платформенный не адресуем")
     void buildsBothPerspectives() {
         UUID byokId = UUID.randomUUID();
-        LlmProvider byok = LlmProvider.builder()
-                .id(byokId).userId(USER_ID).name("my-openrouter")
-                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true)
-                .build();
-        LlmProvider platform = LlmProvider.builder()
-                .id(UUID.randomUUID()).userId(SystemSkillBootstrap.SYSTEM_USER_ID).name("platform")
-                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true)
-                .build();
+        UUID platformId = UUID.randomUUID();
+        LlmProvider byok = provider(USER_ID, byokId, "my-openrouter");
+        LlmProvider platform = provider(SystemSkillBootstrap.SYSTEM_USER_ID, platformId, "platform");
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID)).thenReturn(List.of(byok));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(platform));
+        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of(
+                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(100L).build(),
+                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+                        .window(SlidingWindow.DAY).metric(QuotaMetric.TOKENS).limitAmount(1000L).build(),
+                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.AGENT)
+                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(1L).build(),
+                LlmQuota.builder().llmProviderId(platformId).subjectKind(UsageSubjectKind.USER)
+                        .window(SlidingWindow.MONTH).metric(QuotaMetric.TOKENS).limitAmount(500L).build()));
+        stubTotals(byokId, totals("2.5", 300, 7));
+        stubTotals(platformId, Map.of(
+                SlidingWindow.THREE_HOURS, new UsageSum(BigDecimal.ZERO, 0, 0),
+                SlidingWindow.DAY, new UsageSum(BigDecimal.ZERO, 0, 0),
+                SlidingWindow.WEEK, new UsageSum(BigDecimal.ZERO, 0, 0),
+                SlidingWindow.MONTH, new UsageSum(new BigDecimal("4"), 400, 2)));
 
-        // Квоты и счётчики читаются одним запросом на всех провайдеров; платформенный субъект —
-        // USER, поэтому его строка ищется по id пользователя, а не по TOTAL_SUBJECT_ID.
-        when(quotaRepository.findAllByLlmProviderIdIn(anyCollection())).thenReturn(List.of(
-                LlmQuota.builder().llmProviderId(byokId)
-                        .subjectKind(UsageSubjectKind.TOTAL).window(SlidingWindow.DAY).limitAmount(1000L)
-                        .build(),
-                LlmQuota.builder().llmProviderId(platform.getId())
-                        .subjectKind(UsageSubjectKind.USER).window(SlidingWindow.DAY).limitAmount(500L)
-                        .build()));
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        when(counterRepository.findForSubjects(anyCollection(), anyCollection(), anyCollection()))
-                .thenReturn(List.of(
-                        LlmUsageCounter.builder()
-                                .llmProviderId(byokId)
-                                .subjectKind(UsageSubjectKind.TOTAL)
-                                .subjectId(LlmUsageCounter.TOTAL_SUBJECT_ID)
-                                .window(UsageWindow.DAY)
-                                .windowStart(today)
-                                .tokens(300L).requests(7)
-                                .build(),
-                        LlmUsageCounter.builder()
-                                .llmProviderId(platform.getId())
-                                .subjectKind(UsageSubjectKind.USER)
-                                .subjectId(USER_ID)
-                                .window(UsageWindow.DAY)
-                                .windowStart(today)
-                                .tokens(100L).requests(2)
-                                .build()));
-
-        List<LlmUsageResponse> result = service.usageForUser(USER_ID);
+        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
         assertEquals(2, result.size());
 
         LlmUsageResponse byokUsage = result.get(0);
         assertEquals(byokId, byokUsage.llmProviderId());
         assertEquals(AgentLlmResponse.Source.USER, byokUsage.source());
-        LlmUsageResponse.WindowUsage day = byokUsage.windows().stream()
-                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
-        assertEquals(300L, day.usedTokens());
-        assertEquals(7, day.requests());
-        assertEquals(1000L, day.limitTokens());
-        assertEquals(700L, day.remainingTokens());
-        LlmUsageResponse.WindowUsage month = byokUsage.windows().stream()
-                .filter(w -> w.window() == SlidingWindow.MONTH).findFirst().orElseThrow();
-        assertEquals(0L, month.usedTokens());
-        assertNull(month.limitTokens(), "квоты на месяц нет → лимит null");
-        assertNull(month.remainingTokens());
+        LlmUsageResponse.WindowUsage day = window(byokUsage, SlidingWindow.DAY);
+        assertEquals(LocalDateTime.of(2026, 12, 4, 10, 30), day.windowStart(),
+                "начало окна — WindowBounds от текущего момента");
+        assertEquals(0, day.points().compareTo(new BigDecimal("2.5")), day.points().toString());
+        assertEquals(300L, day.tokens());
+        assertEquals(7L, day.requests());
+        assertEquals(2, day.quotas().size(), "AGENT-строка не показывается");
+        Map<QuotaMetric, LlmUsageResponse.QuotaUsage> quotas = day.quotas().stream()
+                .collect(java.util.stream.Collectors.toMap(LlmUsageResponse.QuotaUsage::metric, q -> q));
+        assertEquals(100L, quotas.get(QuotaMetric.POINTS).limitAmount());
+        assertEquals(0, quotas.get(QuotaMetric.POINTS).remaining().compareTo(new BigDecimal("97.5")));
+        assertEquals(1000L, quotas.get(QuotaMetric.TOKENS).limitAmount());
+        assertEquals(0, quotas.get(QuotaMetric.TOKENS).remaining().compareTo(new BigDecimal("700")));
+
+        LlmUsageResponse.WindowUsage month = window(byokUsage, SlidingWindow.MONTH);
+        assertEquals(LocalDateTime.of(2026, 11, 5, 10, 30), month.windowStart());
+        assertTrue(month.quotas().isEmpty(), "месячной квоты у BYOK нет");
 
         LlmUsageResponse platformUsage = result.get(1);
         assertNull(platformUsage.llmProviderId(), "платформенный провайдер не адресуем");
         assertEquals(AgentLlmResponse.Source.PLATFORM, platformUsage.source());
-        LlmUsageResponse.WindowUsage platformDay = platformUsage.windows().stream()
-                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
-        assertEquals(100L, platformDay.usedTokens(), "платформенный субъект — USER, не TOTAL");
-        assertEquals(2, platformDay.requests());
-        assertEquals(500L, platformDay.limitTokens());
-        assertEquals(400L, platformDay.remainingTokens());
+        LlmUsageResponse.WindowUsage platformMonth = window(platformUsage, SlidingWindow.MONTH);
+        assertEquals(0, platformMonth.points().compareTo(new BigDecimal("4")));
+        assertEquals(400L, platformMonth.tokens());
+        assertEquals(2L, platformMonth.requests());
+        assertEquals(1, platformMonth.quotas().size());
+        assertEquals(0, platformMonth.quotas().get(0).remaining().compareTo(new BigDecimal("100")));
+    }
+
+    @Test
+    @DisplayName("вью отдаёт все четыре скользящих окна и считает каждое через UsageTotalsService")
+    void everySlidingWindowIsRead() {
+        UUID byokId = UUID.randomUUID();
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
+                .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
+                SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
+        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of());
+        stubTotals(byokId, totals("1", 10, 1));
+
+        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
+
+        assertEquals(List.of(SlidingWindow.THREE_HOURS, SlidingWindow.DAY,
+                        SlidingWindow.WEEK, SlidingWindow.MONTH),
+                result.get(0).windows().stream().map(LlmUsageResponse.WindowUsage::window).toList());
+        for (SlidingWindow window : SlidingWindow.values()) {
+            org.mockito.Mockito.verify(totalsService).totals(new ProviderScope(byokId), USER_ID, window);
+        }
     }
 
     @Test
     @DisplayName("несколько платформенных провайдеров — отдельный субъект на каждый включённый")
     void everyEnabledPlatformProviderIsItsOwnSubject() {
-        LlmProvider first = LlmProvider.builder()
-                .id(UUID.randomUUID()).userId(SystemSkillBootstrap.SYSTEM_USER_ID).name("platform")
-                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true)
-                .build();
-        LlmProvider second = LlmProvider.builder()
-                .id(UUID.randomUUID()).userId(SystemSkillBootstrap.SYSTEM_USER_ID).name("platform-images")
-                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true)
-                .build();
-        LlmProvider disabled = LlmProvider.builder()
-                .id(UUID.randomUUID()).userId(SystemSkillBootstrap.SYSTEM_USER_ID).name("platform-off")
-                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(false)
-                .build();
+        LlmProvider first = provider(SystemSkillBootstrap.SYSTEM_USER_ID, UUID.randomUUID(), "platform");
+        LlmProvider second = provider(SystemSkillBootstrap.SYSTEM_USER_ID, UUID.randomUUID(), "platform-images");
+        LlmProvider disabled = LlmProvider.builder().id(UUID.randomUUID())
+                .userId(SystemSkillBootstrap.SYSTEM_USER_ID).name("platform-off")
+                .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(false).build();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID)).thenReturn(List.of());
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(first, second, disabled));
-        when(quotaRepository.findAllByLlmProviderIdIn(anyCollection())).thenReturn(List.of());
-        when(counterRepository.findForSubjects(anyCollection(), anyCollection(), anyCollection()))
-                .thenReturn(List.of());
+        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of());
+        stubTotals(first.getId(), totals("0", 0, 0));
+        stubTotals(second.getId(), totals("0", 0, 0));
 
-        List<LlmUsageResponse> result = service.usageForUser(USER_ID);
+        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
         assertEquals(List.of("platform", "platform-images"),
                 result.stream().map(LlmUsageResponse::providerName).toList());
@@ -152,5 +185,49 @@ class LlmUsageQueryServiceTest {
                 "платформенный провайдер не адресуем");
         assertEquals(List.of(AgentLlmResponse.Source.PLATFORM, AgentLlmResponse.Source.PLATFORM),
                 result.stream().map(LlmUsageResponse::source).toList());
+    }
+
+    @Test
+    @DisplayName("снапшот для коннектора повторяет ту же вью, включая точки и квоты")
+    void snapshotMirrorsTheView() {
+        UUID byokId = UUID.randomUUID();
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
+                .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
+                SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
+        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of(
+                LlmQuota.builder().llmProviderId(byokId).subjectKind(UsageSubjectKind.TOTAL)
+                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(10L).build()));
+        stubTotals(byokId, totals("3", 30, 3));
+
+        var snapshot = service().usageForUserSnapshot(USER_ID);
+
+        assertEquals(1, snapshot.size());
+        var day = snapshot.get(0).windows().stream()
+                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
+        assertEquals(0, day.points().compareTo(new BigDecimal("3")));
+        assertEquals(30L, day.tokens());
+        assertEquals(3L, day.requests());
+        assertEquals(QuotaMetric.POINTS, day.quotas().get(0).metric());
+        assertEquals(0, day.quotas().get(0).remaining().compareTo(new BigDecimal("7")));
+    }
+
+    @Test
+    @DisplayName("LLM-строка назначения не привязана к провайдеру и в провайдерской вью не показывается")
+    void purposeQuotasAreNotProviderQuotas() {
+        UUID byokId = UUID.randomUUID();
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
+                .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
+                SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
+        when(quotaRepository.findAllByLlmProviderIdIn(any())).thenReturn(List.of(
+                LlmQuota.builder().resource(ru.agimate.controlapi.database.enums.UsageResource.LLM)
+                        .modelPurpose(LlmPurpose.CHAT.name()).window(SlidingWindow.DAY)
+                        .metric(QuotaMetric.POINTS).limitAmount(10L).build()));
+        stubTotals(byokId, totals("1", 10, 1));
+
+        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
+
+        assertTrue(result.get(0).windows().stream().allMatch(w -> w.quotas().isEmpty()));
     }
 }
