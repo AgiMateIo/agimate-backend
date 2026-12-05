@@ -99,7 +99,7 @@ message SaveTurnRequest {
   repeated ToolResultRec tool_results = 8;  // on a tool turn
   string finish_reason = 9;            // 1b; empty = null
   string model = 10;                   // 1b; empty = null
-  string call_id = 11;                 // the worker-minted id of the turn's LLM call (run_id + ordinal); links to llm_usage_log; empty = null
+  string call_id = 11;                 // the worker-minted id of the turn's LLM call (run_id + ordinal); links to usage_log; empty = null
   // The turn's reasoning content, uncapped; empty = the model did not reason. Assistant turns only.
   // The channel's 💭 marker is driven by the same emptiness, so no separate flag travels.
   string thinking_text = 12;

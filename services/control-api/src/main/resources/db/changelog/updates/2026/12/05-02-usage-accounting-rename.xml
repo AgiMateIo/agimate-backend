@@ -5,7 +5,7 @@
         xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
          http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
 
-    <!-- Wave C of docs/decisions/llm-quota-by-purpose.md: the binary that read the old names is gone,
+    <!-- Wave C of docs/decisions/usage-accounting.md: the binary that read the old names is gone,
          so the journal and the quotas take their canonical names. Indexes follow their table/column
          automatically in PostgreSQL; only the constraint names below are new. -->
 
@@ -41,7 +41,8 @@
                 FROM usage_quotas
             )
             UPDATE usage_quotas q
-            SET limit_amount = limits.min_limit
+            SET limit_amount = limits.min_limit,
+                updated_at = CURRENT_TIMESTAMP
             FROM limits
             WHERE q.id = limits.id;
 
@@ -93,7 +94,7 @@
          model_purpose stays null for them; the shape check only pins the fields the resource owns. -->
     <changeSet id="backfill-usage-log-resource" author="agimate">
         <sql>
-            UPDATE usage_log SET resource = 'LLM' WHERE resource IS NULL;
+            UPDATE usage_log SET resource = 'LLM', updated_at = CURRENT_TIMESTAMP WHERE resource IS NULL;
             ALTER TABLE usage_log ALTER COLUMN resource SET NOT NULL;
         </sql>
     </changeSet>

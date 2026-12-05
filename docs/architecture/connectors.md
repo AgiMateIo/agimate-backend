@@ -503,7 +503,7 @@ EN-инсталляции.
   `execution/ToolExecutionService` (`@Async`): по типу хендлера собирает Context (integration —
   свежие credentials по `log.connectionId`), вызывает `executeTool`, пишет результат в лог и доставляет агенту.
   Платный тул (`ToolProvider.usageMode` = `BILLABLE`) проходит через `ToolUsageGate`: квота
-  проверяется до вызова, списание — после успеха; `LLM` и `FREE` gate не трогает
+  проверяется до вызова, списание — после успеха; `LLM` и `FREE` `ToolUsageGate` не трогает
   ([usage-accounting.md](../decisions/usage-accounting.md)).
 - **Задачи**: `jobs/ConnectorJobScheduler` (`@Scheduled` 1s) атомарно claim'ит готовые строки
   `connector_jobs` (`FOR UPDATE SKIP LOCKED`, lease = `now + timeout_seconds`), исполняет в virtual

@@ -7,8 +7,9 @@
 
     <changeSet id="usage-counter-retention-index" author="agimate">
         <!-- The retention purge picks its batch with `bucket_start < cutoff ORDER BY bucket_start`;
-             all existing counter indexes lead with user_id, so that selection is a table-wide scan
-             and sort on every batch. -->
+             the existing counter indexes lead with user_id (idx_usage_counters_llm/tool) or
+             provider_id (idx_usage_counters_provider), never with bucket_start, so that selection
+             is a table-wide scan and sort on every batch. -->
         <sql>
             CREATE INDEX idx_usage_counters_bucket_start ON usage_counters (bucket_start);
         </sql>

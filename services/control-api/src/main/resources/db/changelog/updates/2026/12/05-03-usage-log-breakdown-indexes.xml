@@ -26,9 +26,11 @@
                 WHERE resource = 'TOOL';
 
             <!-- The hourly reconciliation reads a 24-hour journal slice for the counter drift check.
-                 Every other journal index is led by user_id, so without this one that read is a
-                 table-wide scan; this turns it into a time range scan. The retention purge's
-                 time-range scan is on usage_counters.bucket_start, a different table. -->
+                 Every existing journal index starts with user_id, except idx_usage_log_agent_time
+                 (agent_id, created_at), and carries created_at only after that prefix — so a
+                 time-only read is a table-wide scan. This turns it into a time range scan. The
+                 retention purge's time-range scan is on usage_counters.bucket_start, a different
+                 table. -->
             CREATE INDEX idx_usage_log_created_at ON usage_log (created_at);
         </sql>
     </changeSet>

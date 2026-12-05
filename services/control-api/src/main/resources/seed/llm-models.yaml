@@ -17,9 +17,9 @@
 # Prices are optional: inputUsdPerMtok, outputUsdPerMtok, cacheReadUsdPerMtok and
 # cacheWriteUsdPerMtok are USD per million tokens, callUsd is USD per call (a point is one
 # cent, so the bootstrap multiplies every field by 100). A row with any of them gets
-# price_origin=SEED and is
-# re-applied unless the price was entered by hand (MANUAL). This snapshot carries no pricing,
-# so runtime prices come from provider discovery and the configured fallback in app.usage.
+# price_origin=SEED and is re-applied unless the price was entered by hand (MANUAL). This
+# snapshot carries no pricing, so runtime prices come from provider discovery and the configured
+# fallback in app.usage.
 
 models:
   - model: "ai21/jamba-large-1.7"
