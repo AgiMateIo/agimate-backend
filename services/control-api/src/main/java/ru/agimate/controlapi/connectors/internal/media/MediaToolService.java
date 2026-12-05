@@ -18,6 +18,7 @@ import ru.agimate.controlapi.service.llm.media.MediaInferenceService.ImageResult
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService.MediaCall;
 import ru.agimate.controlapi.service.llm.NoCapableModelException;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
+import ru.agimate.controlapi.service.usage.UsageCallIds;
 import ru.agimate.controlapi.storage.FileIds;
 import ru.agimate.controlapi.storage.FileRejectedException;
 import ru.agimate.controlapi.storage.StoredFileNotFoundException;
@@ -117,18 +118,20 @@ public class MediaToolService {
     }
 
     /**
-     * Identity of the call, from {@link ConnectorEnv}. {@code callId} is a fresh uuid v8: the external
-     * id of the tool_call_logs row is not threaded into the env, and the physical execution of a tool
-     * is one per row anyway (async dispatch without retries) — so deduplicating the accounting here
-     * only guards against a double call within a single execution.
+     * Identity of the call, from {@link ConnectorEnv}. The journal key is the tool log row's id when
+     * there is one: {@link ru.agimate.controlapi.service.usage.UsageMeter} deduplicates on it, so a
+     * repeated execution of the same row cannot bill twice. Outside a tool call (a direct service
+     * call) the key falls back to a fresh {@code media:} uuid.
      */
     private static MediaCall call() {
         ConnectorEnv env = ConnectorEnvHolder.current();
         if (env.userId() == null || env.agentId() == null) {
             throw new ConnectorException("media tools require agent identity");
         }
-        return new MediaCall(env.userId(), env.agentId(), env.sessionId(), env.runId(),
-                UUIDUtils.generateUUIDv8().toString());
+        String callId = env.toolCallId() != null
+                ? UsageCallIds.tool(env.toolCallId())
+                : UsageCallIds.media(UUIDUtils.generateUUIDv8());
+        return new MediaCall(env.userId(), env.agentId(), env.sessionId(), env.runId(), callId);
     }
 
     /** A result by the files.md convention; a refusal by the model (no file) returns its text as the result. */

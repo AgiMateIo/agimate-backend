@@ -85,7 +85,7 @@ class PlatformConnectionToolServiceTest {
 
     /** Инициатор вызова = SELF_AGENT_ID: операции над ним должны блокироваться. */
     private static ConnectorEnv selfEnv() {
-        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null, null);
     }
 
     /** Активный binding, чья connection принадлежит USER_ID — как его видит requireOwnedBinding. */

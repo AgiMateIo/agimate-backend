@@ -6,8 +6,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.controlapi.connectors.core.ToolExecutionPolicy;
 import ru.agimate.controlapi.connectors.core.ToolUsageMode;
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -40,5 +45,26 @@ class MediaConnectorServiceTest {
         assertEquals(ToolUsageMode.LLM, handler.usageMode("edit_image"));
         assertEquals(ToolUsageMode.LLM, handler.usageMode("combine_images"));
         assertEquals(ToolUsageMode.LLM, handler.usageMode("read_image"));
+    }
+
+    @Test
+    @DisplayName("генерация и редактирование невоспроизводимы: повтор после сбоя оплатил бы модель дважды")
+    void generationIsNonReplayable() {
+        for (String tool : List.of("gen_image", "edit_image", "combine_images")) {
+            ToolExecutionPolicy policy = handler.executionPolicy(tool, Map.of());
+
+            assertEquals(ToolExecutionPolicy.Kind.NON_REPLAYABLE, policy.kind(), tool);
+            assertEquals(Duration.ofSeconds(MediaToolService.GENERATION_TIMEOUT_SECONDS),
+                    policy.executionTimeout(), tool);
+        }
+    }
+
+    @Test
+    @DisplayName("чтение картинки и неизвестный тул воспроизводимы")
+    void visionIsReplayable() {
+        assertEquals(ToolExecutionPolicy.replayable(),
+                handler.executionPolicy("read_image", Map.of()));
+        assertEquals(ToolExecutionPolicy.replayable(),
+                handler.executionPolicy("unknown_tool", Map.of()));
     }
 }

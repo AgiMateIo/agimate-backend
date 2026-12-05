@@ -57,7 +57,7 @@ class TimeToolServiceTest {
             settingsService);
 
     private static ConnectorEnv env() {
-        return new ConnectorEnv(null, USER_ID, AGENT_ID, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, AGENT_ID, null, null, null, Map.of(), null, null);
     }
 
     @Test
@@ -93,7 +93,7 @@ class TimeToolServiceTest {
         UUID sessionId = UUID.randomUUID();
         when(jobService.schedule(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(ConnectorJob.builder().id(UUID.randomUUID()).build());
-        ConnectorEnv env = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null);
+        ConnectorEnv env = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null, null);
 
         handler.executeTool(env, "schedule", Map.of("prompt", "п", "delaySeconds", 60));
 
@@ -106,7 +106,7 @@ class TimeToolServiceTest {
     void fireCarriesChannelAndSession() {
         UUID channelId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
-        ConnectorEnv env = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null);
+        ConnectorEnv env = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null, null);
 
         handler.executeJob(env, "fire", Map.of("prompt", "Выпей воды."));
 
@@ -133,7 +133,7 @@ class TimeToolServiceTest {
         when(agentRunRepository.findById(runId)).thenReturn(Optional.of(run));
         when(jobService.schedule(any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(ConnectorJob.builder().id(UUID.randomUUID()).build());
-        ConnectorEnv callEnv = new ConnectorEnv(null, USER_ID, AGENT_ID, runId, channelId, sessionId, Map.of(), null);
+        ConnectorEnv callEnv = new ConnectorEnv(null, USER_ID, AGENT_ID, runId, channelId, sessionId, Map.of(), null, null);
 
         handler.executeTool(callEnv, "schedule", Map.of("prompt", "п", "delaySeconds", 60));
 
@@ -141,7 +141,7 @@ class TimeToolServiceTest {
         verify(jobService).schedule(any(), any(), any(), any(), any(), any(), spec.capture(), any());
         assertEquals(chat, spec.getValue().args().get(TimeToolService.REPLY_ADDRESS));
 
-        ConnectorEnv jobEnv = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null);
+        ConnectorEnv jobEnv = new ConnectorEnv(null, USER_ID, AGENT_ID, null, channelId, sessionId, Map.of(), null, null);
         handler.executeJob(jobEnv, "fire", spec.getValue().args());
 
         ArgumentCaptor<Trigger> trigger = ArgumentCaptor.forClass(Trigger.class);
@@ -221,7 +221,7 @@ class TimeToolServiceTest {
         private AgentConnection binding;
 
         private ConnectorEnv env(UUID runId) {
-            return new ConnectorEnv(CONNECTION_ID.toString(), USER_ID, AGENT_ID, runId, null, null, Map.of(), null);
+            return new ConnectorEnv(CONNECTION_ID.toString(), USER_ID, AGENT_ID, runId, null, null, Map.of(), null, null);
         }
 
         private void bindWith(Map<String, Object> settings) {

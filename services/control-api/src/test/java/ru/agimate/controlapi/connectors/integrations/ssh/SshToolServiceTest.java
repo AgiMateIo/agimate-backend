@@ -63,7 +63,7 @@ class SshToolServiceTest {
     }
 
     private static ConnectorEnv env() {
-        return new ConnectorEnv(CONNECTION_ID, USER_ID, null, null, null, null, credentials(), null);
+        return new ConnectorEnv(CONNECTION_ID, USER_ID, null, null, null, null, credentials(), null, null);
     }
 
     private static Map<String, Object> args(Object command, Object timeoutSeconds) {

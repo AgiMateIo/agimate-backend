@@ -35,8 +35,8 @@ class ToolLoaderToolServiceTest {
 
     @Mock private RunCatalog runCatalog;
 
-    private static final ConnectorEnv IN_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, RUN_ID, null, null, Map.of(), null);
-    private static final ConnectorEnv NO_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, null, null, null, Map.of(), null);
+    private static final ConnectorEnv IN_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, RUN_ID, null, null, Map.of(), null, null);
+    private static final ConnectorEnv NO_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, null, null, null, Map.of(), null, null);
 
     private ToolLoaderConnectorService connector;
 

@@ -70,7 +70,7 @@ class PlatformObservabilityToolServiceTest {
 
     /** Вызов от имени владельца (userId задан, агент-инициатор отсутствует — обычный список/чтение). */
     private static ConnectorEnv env() {
-        return new ConnectorEnv(null, USER_ID, null, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, null, null, null, null, Map.of(), null, null);
     }
 
     /** Строка listing'а ранов: проекция с фиксированными значениями для проверки маппинга. */

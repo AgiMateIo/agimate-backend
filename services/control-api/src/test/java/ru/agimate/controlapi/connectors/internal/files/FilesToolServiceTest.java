@@ -46,7 +46,7 @@ class FilesToolServiceTest {
     private final UUID agentId = UUID.randomUUID();
     private final UUID sessionId = UUID.randomUUID();
     private final ConnectorEnv env = new ConnectorEnv(
-            null, userId, agentId, UUID.randomUUID(), null, sessionId, Map.of(), null);
+            null, userId, agentId, UUID.randomUUID(), null, sessionId, Map.of(), null, null);
 
     @Mock
     private FileStorageService fileStorageService;

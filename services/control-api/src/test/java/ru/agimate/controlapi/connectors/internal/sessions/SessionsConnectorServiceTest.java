@@ -57,7 +57,7 @@ class SessionsConnectorServiceTest {
     }
 
     private static ConnectorEnv env(UUID sessionId) {
-        return new ConnectorEnv("conn", UUID.randomUUID(), AGENT_ID, null, null, sessionId, Map.of(), null);
+        return new ConnectorEnv("conn", UUID.randomUUID(), AGENT_ID, null, null, sessionId, Map.of(), null, null);
     }
 
     @Nested

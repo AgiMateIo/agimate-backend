@@ -368,10 +368,11 @@ public class ToolExecutionService {
                     .orElseThrow(() -> new ConnectorException(
                             "Connection missing or disabled: " + toolCallLog.getConnectionId()));
             return envFactory.forConnection(connection, toolCallLog.getAgentId(),
-                    toolCallLog.getRunId(), channelId);
+                    toolCallLog.getRunId(), channelId, toolCallLog.getId());
         }
         return envFactory.internal(toolCallLog.getConnectionId(), toolCallLog.getUserId(),
-                toolCallLog.getAgentId(), toolCallLog.getRunId(), channelId, sessionId);
+                toolCallLog.getAgentId(), toolCallLog.getRunId(), channelId, sessionId,
+                toolCallLog.getId());
     }
 
     private static UUID parseSessionId(String agentSessionId) {

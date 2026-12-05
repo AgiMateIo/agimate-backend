@@ -60,7 +60,7 @@ class MediaInferenceServiceTest {
     private final UUID agentId = UUID.randomUUID();
     private final UUID runId = UUID.randomUUID();
     private final UUID sessionId = UUID.randomUUID();
-    private final MediaCall call = new MediaCall(userId, agentId, sessionId, runId, "tc-42");
+    private final MediaCall call = new MediaCall(userId, agentId, sessionId, runId, "tool:tc-42");
 
     @Mock
     private LlmCredentialsResolver credentialsResolver;
@@ -174,7 +174,7 @@ class MediaInferenceServiceTest {
             ArgumentCaptor<LlmUsageReport> usage =
                     ArgumentCaptor.forClass(LlmUsageReport.class);
             verify(usageMeter).recordLlm(usage.capture());
-            assertEquals("media:tc-42", usage.getValue().callId());
+            assertEquals("tool:tc-42", usage.getValue().callId());
             assertEquals(runId, usage.getValue().runId());
             assertEquals(agentId, usage.getValue().agentId());
             assertEquals(1290, usage.getValue().outputTokens());

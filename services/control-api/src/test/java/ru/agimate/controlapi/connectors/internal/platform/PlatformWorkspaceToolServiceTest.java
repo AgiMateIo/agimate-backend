@@ -69,7 +69,7 @@ class PlatformWorkspaceToolServiceTest {
 
     /** Инициатор вызова = SELF_AGENT_ID (владелец USER_ID). */
     private static ConnectorEnv selfEnv() {
-        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null, null);
     }
 
     // ---- teams -----------------------------------------------------------------------------

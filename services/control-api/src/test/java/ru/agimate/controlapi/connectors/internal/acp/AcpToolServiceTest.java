@@ -51,7 +51,7 @@ class AcpToolServiceTest {
 
     /** Env с sessionId — как его собирает ToolExecutionService для ACP-рана. */
     private static ConnectorEnv env() {
-        return new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(), null, null, SESSION_ID, Map.of(), null);
+        return new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(), null, null, SESSION_ID, Map.of(), null, null);
     }
 
     private static CompletableFuture<JsonNode> reply(String json) {
@@ -116,7 +116,7 @@ class AcpToolServiceTest {
         @DisplayName("нет sessionId в env (не-ACP ран) → ConnectorException")
         void noSession() {
             ConnectorEnv noSession = new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(),
-                    null, null, null, Map.of(), null);
+                    null, null, null, Map.of(), null, null);
             assertThrows(ConnectorException.class, () -> handler.executeTool(noSession, "read_file",
                     Map.of("path", "/a")));
         }
@@ -348,7 +348,7 @@ class AcpToolServiceTest {
         /** A run from the IDE: the prompt channel is there, and with it the IDE tools. */
         private ConnectorEnv promptEnv() {
             return new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(), null, UUID.randomUUID(),
-                    SESSION_ID, Map.of(), null);
+                    SESSION_ID, Map.of(), null, null);
         }
 
         @Test
@@ -367,7 +367,7 @@ class AcpToolServiceTest {
         @DisplayName("ран не из IDE (нет sessionId) → блока нет, реестр не трогаем")
         void noSessionNoBlock() {
             ConnectorEnv webchat = new ConnectorEnv(
-                    "conn", UUID.randomUUID(), UUID.randomUUID(), null, null, null, Map.of(), null);
+                    "conn", UUID.randomUUID(), UUID.randomUUID(), null, null, null, Map.of(), null, null);
 
             assertTrue(handler.promptBlocks(webchat).isEmpty());
             verify(registry, never()).cwd(any());

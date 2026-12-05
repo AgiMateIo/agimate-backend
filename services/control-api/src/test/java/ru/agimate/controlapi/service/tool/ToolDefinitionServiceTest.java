@@ -91,7 +91,7 @@ class ToolDefinitionServiceTest {
         @DisplayName("STATIC: провайдер получает env вызывающего — сессионный env рана не подменяется листинговым")
         void staticGetsCallersEnv() {
             ConnectorEnv sessionEnv = new ConnectorEnv(CONNECTION_ID.toString(), null, null, null, null,
-                    UUID.randomUUID(), Map.of(), null);
+                    UUID.randomUUID(), Map.of(), null, null);
             Map<String, ConnectorToolSpec> expected = Map.of("schedule",
                     new ConnectorToolSpec("schedule", null, null, null, null, null, null, null));
             when(((ToolProvider) staticHandler).getTools(sessionEnv)).thenReturn(expected);

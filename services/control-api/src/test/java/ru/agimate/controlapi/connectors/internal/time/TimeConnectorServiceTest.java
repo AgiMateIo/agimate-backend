@@ -40,7 +40,7 @@ class TimeConnectorServiceTest {
             new TimeToolService(null, null, null, settingsService, null), settingsService);
 
     private static ConnectorEnv env() {
-        return new ConnectorEnv(null, null, null, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, null, null, null, null, null, Map.of(), null, null);
     }
 
     @Test
@@ -97,7 +97,7 @@ class TimeConnectorServiceTest {
     class TimezoneBlock {
 
         private ConnectorEnv agentEnv() {
-            return new ConnectorEnv(CONNECTION_ID.toString(), null, AGENT_ID, null, null, null, Map.of(), null);
+            return new ConnectorEnv(CONNECTION_ID.toString(), null, AGENT_ID, null, null, null, Map.of(), null, null);
         }
 
         @Test

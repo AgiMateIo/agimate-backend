@@ -14,6 +14,7 @@ import ru.agimate.controlapi.service.llm.media.MediaInferenceService;
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService.ImageResult;
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService.MediaCall;
 import ru.agimate.controlapi.service.llm.NoCapableModelException;
+import ru.agimate.controlapi.service.usage.UsageCallIds;
 import ru.agimate.controlapi.storage.FileIds;
 
 import java.util.List;
@@ -38,7 +39,7 @@ class MediaToolServiceTest {
     private final UUID agentId = UUID.randomUUID();
     private final UUID runId = UUID.randomUUID();
     private final ConnectorEnv env = new ConnectorEnv(
-            null, userId, agentId, runId, null, null, Map.of(), null);
+            null, userId, agentId, runId, null, null, Map.of(), null, null);
 
     @Mock
     private MediaInferenceService mediaInferenceService;
@@ -72,7 +73,41 @@ class MediaToolServiceTest {
         assertEquals(userId, callCaptor.getValue().userId());
         assertEquals(agentId, callCaptor.getValue().agentId());
         assertEquals(runId, callCaptor.getValue().runId());
-        assertNotNull(callCaptor.getValue().callId());
+    }
+
+    @Test
+    @DisplayName("toolCallId в env → ключ журнала — tool:<id>")
+    void toolCallIdBecomesTheJournalKey() {
+        UUID toolCallId = UUID.randomUUID();
+        ConnectorEnv toolEnv = new ConnectorEnv(
+                null, userId, agentId, runId, null, null, Map.of(), null, toolCallId);
+        when(mediaInferenceService.generateImage(any(), any(), eq(List.of())))
+                .thenReturn(new ImageResult(
+                        StoredFile.builder().id(UUID.randomUUID()).mime("image/png").sizeBytes(1L).build(),
+                        null));
+
+        handler.executeTool(toolEnv, "gen_image", Map.of("prompt", "x"));
+
+        var callCaptor = org.mockito.ArgumentCaptor.forClass(MediaCall.class);
+        verify(mediaInferenceService).generateImage(callCaptor.capture(), any(), eq(List.of()));
+        assertEquals(UsageCallIds.tool(toolCallId), callCaptor.getValue().callId());
+    }
+
+    @Test
+    @DisplayName("без toolCallId → запасной ключ media:<uuid>")
+    void missingToolCallIdFallsBackToMediaKey() {
+        when(mediaInferenceService.generateImage(any(), any(), eq(List.of())))
+                .thenReturn(new ImageResult(
+                        StoredFile.builder().id(UUID.randomUUID()).mime("image/png").sizeBytes(1L).build(),
+                        null));
+
+        handler.executeTool(env, "gen_image", Map.of("prompt", "x"));
+
+        var callCaptor = org.mockito.ArgumentCaptor.forClass(MediaCall.class);
+        verify(mediaInferenceService).generateImage(callCaptor.capture(), any(), eq(List.of()));
+        String callId = callCaptor.getValue().callId();
+        assertTrue(callId.startsWith(UsageCallIds.MEDIA_PREFIX), callId);
+        assertNotNull(UUID.fromString(callId.substring(UsageCallIds.MEDIA_PREFIX.length())));
     }
 
     @Test
@@ -157,7 +192,7 @@ class MediaToolServiceTest {
     @Test
     @DisplayName("env без agent identity (глобальная таска) → внятный отказ")
     void missingIdentityRejected() {
-        ConnectorEnv noAgent = new ConnectorEnv(null, userId, null, null, null, null, Map.of(), null);
+        ConnectorEnv noAgent = new ConnectorEnv(null, userId, null, null, null, null, Map.of(), null, null);
 
         assertThrows(ConnectorException.class,
                 () -> handler.executeTool(noAgent, "gen_image", Map.of("prompt", "x")));

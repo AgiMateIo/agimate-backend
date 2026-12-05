@@ -31,7 +31,7 @@ class SkillLoaderToolServiceTest {
 
     @Mock private RunCatalog runCatalog;
 
-    private static final ConnectorEnv IN_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, RUN_ID, null, null, Map.of(), null);
+    private static final ConnectorEnv IN_RUN = new ConnectorEnv("conn-0", UUID.randomUUID(), AGENT_ID, RUN_ID, null, null, Map.of(), null, null);
 
     private SkillLoaderConnectorService connector;
 

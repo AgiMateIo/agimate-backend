@@ -77,12 +77,12 @@ class PlatformLlmToolServiceTest {
 
     /** Инициатор вызова = SELF_AGENT_ID: операции над ним должны блокироваться. */
     private static ConnectorEnv selfEnv() {
-        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, SELF_AGENT_ID, null, null, null, Map.of(), null, null);
     }
 
     /** Инициатор вызова — другой агент того же владельца. */
     private static ConnectorEnv ownerEnv() {
-        return new ConnectorEnv(null, USER_ID, OTHER_AGENT_ID, null, null, null, Map.of(), null);
+        return new ConnectorEnv(null, USER_ID, OTHER_AGENT_ID, null, null, null, Map.of(), null, null);
     }
 
     private static LlmProvider provider(UUID userId) {

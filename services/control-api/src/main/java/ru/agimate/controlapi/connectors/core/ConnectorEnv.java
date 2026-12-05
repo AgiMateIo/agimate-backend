@@ -26,6 +26,9 @@ import java.util.UUID;
  * @param credentials   decrypted credentials; an empty map for internal connectors and for the
  *                      webhook hot path (validation and normalisation need no decryption)
  * @param webhookSecret secret for validating incoming webhooks; {@code null} when not applicable
+ * @param toolCallId    {@code tool_call_logs.id} of the tool execution in progress; {@code null}
+ *                      outside a tool call. The id makes charges idempotent: a paid call is journaled
+ *                      under it, so a repeat within one execution cannot bill twice
  */
 public record ConnectorEnv(
         String connectionId,
@@ -35,7 +38,8 @@ public record ConnectorEnv(
         UUID channelId,
         UUID sessionId,
         Map<String, String> credentials,
-        String webhookSecret
+        String webhookSecret,
+        UUID toolCallId
 ) {
 
     public ConnectorEnv {

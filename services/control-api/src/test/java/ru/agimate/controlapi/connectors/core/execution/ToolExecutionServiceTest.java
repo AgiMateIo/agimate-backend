@@ -15,6 +15,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.IntegrationConnectorHandler;
+import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ToolExecutionPolicy;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
 import ru.agimate.controlapi.connectors.core.ToolUsageMode;
@@ -53,14 +54,17 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("ToolExecutionService")
@@ -187,6 +191,24 @@ class ToolExecutionServiceTest {
 
             verify(toolCallLogService).recordOutput(eq(LOG_ID), errorWith("command rejected"));
             verify(agentDeliveryService).deliverToolResult(eq(log), errorWith("command rejected"));
+        }
+
+        @Test
+        @DisplayName("внутренний коннектор: env несёт id строки журнала — ключ списания идемпотентен")
+        void internalEnvCarriesTheLogId() {
+            InternalConnectorHandler handler = mock(InternalConnectorHandler.class,
+                    withSettings().extraInterfaces(ToolProvider.class));
+            ToolProvider provider = (ToolProvider) handler;
+            when(provider.executionPolicy(any(), any())).thenReturn(ToolExecutionPolicy.replayable());
+            when(provider.usageMode(any())).thenReturn(ToolUsageMode.FREE);
+            when(provider.executeTool(any(), any(), any())).thenReturn(Map.of("ok", "1"));
+            when(connectorRegistry.getHandler(CONNECTOR)).thenReturn(handler);
+            when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
+
+            toolExecutionService.executeTool(log());
+
+            verify(envFactory).internal(eq(CONNECTION_ID.toString()), eq(USER_ID), eq(AGENT_ID),
+                    eq(RUN_ID), isNull(), isNull(), eq(LOG_ID));
         }
     }
 

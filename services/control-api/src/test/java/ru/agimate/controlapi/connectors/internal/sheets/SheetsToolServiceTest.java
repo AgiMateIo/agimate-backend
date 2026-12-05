@@ -42,7 +42,7 @@ class SheetsToolServiceTest {
     private final UUID userId = UUID.randomUUID();
     private final UUID agentId = UUID.randomUUID();
     private final ConnectorEnv env = new ConnectorEnv(
-            null, userId, agentId, UUID.randomUUID(), null, null, Map.of(), null);
+            null, userId, agentId, UUID.randomUUID(), null, null, Map.of(), null, null);
 
     @Mock
     private SheetsService sheetsService;
@@ -129,7 +129,7 @@ class SheetsToolServiceTest {
     @Test
     @DisplayName("тулы требуют контекста агента: пространство листов личное")
     void requiresAgentContext() {
-        ConnectorEnv headless = new ConnectorEnv(null, userId, null, null, null, null, Map.of(), null);
+        ConnectorEnv headless = new ConnectorEnv(null, userId, null, null, null, null, Map.of(), null, null);
         ConnectorException error = assertThrows(ConnectorException.class,
                 () -> handler.executeTool(headless, "list_sheets", Map.of()));
         assertTrue(error.getMessage().contains("agent context"), error.getMessage());

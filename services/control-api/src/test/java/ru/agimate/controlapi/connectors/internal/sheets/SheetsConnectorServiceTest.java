@@ -33,7 +33,7 @@ class SheetsConnectorServiceTest {
         @DisplayName("страница панели лежит в classpath и отдаётся как MCP App")
         void servesThePage() {
             ViewPage page = handler.readView(
-                    new ConnectorEnv(null, null, UUID.randomUUID(), null, null, null, Map.of(), null),
+                    new ConnectorEnv(null, null, UUID.randomUUID(), null, null, null, Map.of(), null, null),
                     SheetsToolService.SHEETS_VIEW);
 
             assertEquals("text/html;profile=mcp-app", page.mimeType());

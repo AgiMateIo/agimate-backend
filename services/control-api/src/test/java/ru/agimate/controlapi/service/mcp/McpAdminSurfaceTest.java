@@ -256,7 +256,7 @@ class McpAdminSurfaceTest {
             UUID connectionId = inv.getArgument(2);
             String name = inv.getArgument(3);
             ConnectorEnv env = new ConnectorEnv(connectionId.toString(), USER_ID, AGENT_ID,
-                    null, null, null, Map.of(), null);
+                    null, null, null, Map.of(), null, null);
             var provider = registry.findCapability(connectorCode,
                     ru.agimate.controlapi.connectors.core.ToolProvider.class).orElseThrow();
             // The real executor turns a ConnectorException into a failed tool result instead of

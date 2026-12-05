@@ -51,8 +51,6 @@ import java.util.UUID;
 @Slf4j
 public class MediaInferenceService {
 
-    /** Prefix of {@code call_id} in llm_usage_log: a namespace apart from the {@code llm_call} worker. */
-    static final String USAGE_CALL_PREFIX = "media:";
     /** Ceiling on an input picture: a data URI is buffered in the heap in full. */
     private static final long MAX_INPUT_IMAGE_BYTES = 20L * 1024 * 1024;
     /** Ceiling per call: with several inputs every picture sits in the heap at once, and calls run in parallel. */
@@ -68,7 +66,8 @@ public class MediaInferenceService {
 
     /**
      * Identity of a call: the owner of the files and quotas + the initiating agent + the initiating run
-     * (to attribute usage to a run; {@code null} outside a run) + an idempotent call id.
+     * (to attribute usage to a run; {@code null} outside a run) + the journal key of the call, already
+     * namespaced ({@code tool:<id>} inside a tool call, {@code media:<uuid>} otherwise).
      */
     public record MediaCall(UUID userId, UUID agentId, UUID sessionId, UUID runId, String callId) {
     }
@@ -201,7 +200,7 @@ public class MediaInferenceService {
             usage = new Usage(0, 0, null);
         }
         usageMeter.recordLlm(new LlmUsageReport(
-                USAGE_CALL_PREFIX + call.callId(), call.runId(), call.agentId(), call.userId(),
+                call.callId(), call.runId(), call.agentId(), call.userId(),
                 resolved.provider().getId(), resolved.model(), purpose,
                 usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(), null,
                 costRub, null));

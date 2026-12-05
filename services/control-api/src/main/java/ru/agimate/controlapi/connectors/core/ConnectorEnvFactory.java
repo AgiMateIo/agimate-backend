@@ -25,23 +25,37 @@ public class ConnectorEnvFactory {
 
     /** The full env of a connector instance: with credentials decrypted (tools, jobs). */
     public ConnectorEnv forConnection(Connection connection, UUID agentId, UUID runId, UUID channelId) {
+        return forConnection(connection, agentId, runId, channelId, null);
+    }
+
+    /** Tool path: the env carries the log row's id so that media charges are idempotent. */
+    public ConnectorEnv forConnection(Connection connection, UUID agentId, UUID runId, UUID channelId,
+                                      UUID toolCallId) {
         // Tools do not need the webhook secret — we do not decrypt it on every dispatch.
-        return build(connection, credentialStore.read(connection), agentId, runId, channelId, null);
+        return build(connection, credentialStore.read(connection), agentId, runId, channelId, null,
+                toolCallId);
     }
 
     /** Env with an already-known credentials map — lifecycle calls (setup/remove webhook). */
     public ConnectorEnv withCredentials(Connection connection, Map<String, String> decrypted, UUID agentId) {
-        return build(connection, decrypted, agentId, null, null, revealWebhookSecret(connection));
+        return build(connection, decrypted, agentId, null, null, revealWebhookSecret(connection), null);
     }
 
     /** Webhook hot path: validation and normalisation need no decrypted credentials. */
     public ConnectorEnv forWebhook(Connection connection) {
-        return build(connection, Map.of(), null, null, null, revealWebhookSecret(connection));
+        return build(connection, Map.of(), null, null, null, revealWebhookSecret(connection), null);
     }
 
     public ConnectorEnv internal(String connectionId, UUID userId, UUID agentId, UUID runId,
                                  UUID channelId, UUID sessionId) {
-        return new ConnectorEnv(connectionId, userId, agentId, runId, channelId, sessionId, Map.of(), null);
+        return internal(connectionId, userId, agentId, runId, channelId, sessionId, null);
+    }
+
+    /** Tool path: as the overload above, with the log row's id. */
+    public ConnectorEnv internal(String connectionId, UUID userId, UUID agentId, UUID runId,
+                                 UUID channelId, UUID sessionId, UUID toolCallId) {
+        return new ConnectorEnv(connectionId, userId, agentId, runId, channelId, sessionId, Map.of(),
+                null, toolCallId);
     }
 
     /**
@@ -51,7 +65,7 @@ public class ConnectorEnvFactory {
      */
     public static ConnectorEnv listing(UUID connectionId) {
         return new ConnectorEnv(connectionId == null ? null : connectionId.toString(),
-                null, null, null, null, null, Map.of(), null);
+                null, null, null, null, null, Map.of(), null, null);
     }
 
     private String revealWebhookSecret(Connection connection) {
@@ -65,7 +79,8 @@ public class ConnectorEnvFactory {
     }
 
     private ConnectorEnv build(Connection connection, Map<String, String> decrypted,
-                                   UUID agentId, UUID runId, UUID channelId, String webhookSecret) {
+                                   UUID agentId, UUID runId, UUID channelId, String webhookSecret,
+                                   UUID toolCallId) {
         return new ConnectorEnv(
                 connection.getId().toString(),
                 connection.getUserId(),
@@ -74,6 +89,7 @@ public class ConnectorEnvFactory {
                 channelId,
                 null,
                 decrypted,
-                webhookSecret);
+                webhookSecret,
+                toolCallId);
     }
 }

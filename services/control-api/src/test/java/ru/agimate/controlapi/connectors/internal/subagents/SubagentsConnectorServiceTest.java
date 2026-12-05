@@ -34,7 +34,7 @@ class SubagentsConnectorServiceTest {
     }
 
     private static ConnectorEnv env(UUID sessionId) {
-        return new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(), null, null, sessionId, null, null);
+        return new ConnectorEnv("conn", UUID.randomUUID(), UUID.randomUUID(), null, null, sessionId, null, null, null);
     }
 
     @Test

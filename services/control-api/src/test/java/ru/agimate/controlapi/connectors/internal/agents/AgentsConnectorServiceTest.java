@@ -49,7 +49,7 @@ class AgentsConnectorServiceTest {
     }
 
     private static ConnectorEnv env(UUID sessionId) {
-        return new ConnectorEnv(CONNECTION_ID.toString(), UUID.randomUUID(), AGENT_ID, null, null, sessionId, null, null);
+        return new ConnectorEnv(CONNECTION_ID.toString(), UUID.randomUUID(), AGENT_ID, null, null, sessionId, null, null, null);
     }
 
     @Test
