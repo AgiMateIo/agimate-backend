@@ -8,6 +8,8 @@ import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.LlmUsageLog;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -40,6 +42,49 @@ public interface LlmUsageLogRepository extends JpaRepository<LlmUsageLog, UUID> 
                               @Param("outputTokens") int outputTokens,
                               @Param("cacheReadTokens") Integer cacheReadTokens,
                               @Param("cacheWriteTokens") Integer cacheWriteTokens);
+
+    /**
+     * Idempotent insert of a fully priced journal record — LLM or tool. The timestamps are explicit
+     * here, unlike {@link #insertIgnoreDuplicate}: {@code created_at} is the very mark the meter
+     * derived the bucket start from, so the journal tail and the bucket cannot disagree about which
+     * 3-hour slot a charge belongs to.
+     *
+     * @return 1 — a new row (the counters need incrementing), 0 — a duplicate report
+     */
+    @Modifying
+    @Query(value = """
+            INSERT INTO llm_usage_log (call_id, run_id, agent_id, user_id, llm_provider_id, model,
+                                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                                       resource, model_purpose, connector_code, tool_name, connection_id,
+                                       points, pricing_mode, cost_rub, rub_per_usd,
+                                       created_at, updated_at)
+            VALUES (:callId, :runId, :agentId, :userId, :providerId, :model,
+                    :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens,
+                    :resource, :modelPurpose, :connectorCode, :toolName, :connectionId,
+                    :points, :pricingMode, :costRub, :rubPerUsd,
+                    :occurredAt, :occurredAt)
+            ON CONFLICT (call_id) DO NOTHING
+            """, nativeQuery = true)
+    int insertCharge(@Param("callId") String callId,
+                     @Param("runId") UUID runId,
+                     @Param("agentId") UUID agentId,
+                     @Param("userId") UUID userId,
+                     @Param("providerId") UUID providerId,
+                     @Param("model") String model,
+                     @Param("inputTokens") int inputTokens,
+                     @Param("outputTokens") int outputTokens,
+                     @Param("cacheReadTokens") Integer cacheReadTokens,
+                     @Param("cacheWriteTokens") Integer cacheWriteTokens,
+                     @Param("resource") String resource,
+                     @Param("modelPurpose") String modelPurpose,
+                     @Param("connectorCode") String connectorCode,
+                     @Param("toolName") String toolName,
+                     @Param("connectionId") UUID connectionId,
+                     @Param("points") BigDecimal points,
+                     @Param("pricingMode") String pricingMode,
+                     @Param("costRub") BigDecimal costRub,
+                     @Param("rubPerUsd") BigDecimal rubPerUsd,
+                     @Param("occurredAt") LocalDateTime occurredAt);
 
     /**
      * Token spend of the given runs. A page of the runs listing is enriched with one call of this
