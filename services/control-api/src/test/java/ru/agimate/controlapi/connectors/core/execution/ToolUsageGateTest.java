@@ -7,12 +7,17 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
+import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
+import ru.agimate.controlapi.service.usage.Points;
 import ru.agimate.controlapi.service.usage.QuotaScope;
+import ru.agimate.controlapi.service.usage.ToolPrice;
+import ru.agimate.controlapi.service.usage.ToolPricer;
 import ru.agimate.controlapi.service.usage.ToolUsageReport;
 import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,13 +47,25 @@ class ToolUsageGateTest {
     private UsageQuotaEnforcer quotaEnforcer;
     @Mock
     private UsageMeter usageMeter;
+    @Mock
+    private ToolPricer toolPricer;
 
     @InjectMocks
     private ToolUsageGate gate;
 
     @Test
+    @DisplayName("тул без строки в таблице цен бесплатен: квота не проверяется")
+    void unpricedToolSkipsQuota() {
+        when(toolPricer.toolPrice(CONNECTOR, TOOL)).thenReturn(new ToolPrice(Points.ZERO, PricingMode.FREE));
+
+        assertEquals(Optional.empty(), gate.check(log()));
+        verifyNoInteractions(quotaEnforcer);
+    }
+
+    @Test
     @DisplayName("отказ квоты возвращает английский текст для агента, а не сообщение исключения")
     void refusalReturnsAgentFacingMessage() {
+        priced();
         doThrow(new QuotaExceededException("Дневной лимит трат на инструмент «web.web_search» исчерпан."))
                 .when(quotaEnforcer).check(any(), any());
 
@@ -62,7 +80,9 @@ class ToolUsageGateTest {
     @Test
     @DisplayName("квота в порядке — пустой ответ")
     void allowedReturnsEmpty() {
+        priced();
         assertEquals(Optional.empty(), gate.check(log()));
+        verify(quotaEnforcer).check(new QuotaScope.ToolScope(CONNECTOR, TOOL), USER_ID);
     }
 
     @Test
@@ -95,6 +115,11 @@ class ToolUsageGateTest {
         when(usageMeter.recordTool(any())).thenThrow(new IllegalStateException("db is down"));
 
         assertDoesNotThrow(() -> gate.charge(log()));
+    }
+
+    private void priced() {
+        when(toolPricer.toolPrice(CONNECTOR, TOOL))
+                .thenReturn(new ToolPrice(Points.of(BigDecimal.ONE), PricingMode.ESTIMATE));
     }
 
     private static ToolCallLog log() {

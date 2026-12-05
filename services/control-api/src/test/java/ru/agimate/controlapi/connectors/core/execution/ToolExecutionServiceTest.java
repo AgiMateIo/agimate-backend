@@ -18,7 +18,6 @@ import ru.agimate.controlapi.connectors.core.IntegrationConnectorHandler;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ToolExecutionPolicy;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
-import ru.agimate.controlapi.connectors.core.ToolUsageMode;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.connectors.core.dto.CredentialField;
 import ru.agimate.controlapi.connectors.core.dto.IntegrationValidationResult;
@@ -200,7 +199,6 @@ class ToolExecutionServiceTest {
                     withSettings().extraInterfaces(ToolProvider.class));
             ToolProvider provider = (ToolProvider) handler;
             when(provider.executionPolicy(any(), any())).thenReturn(ToolExecutionPolicy.replayable());
-            when(provider.usageMode(any())).thenReturn(ToolUsageMode.FREE);
             when(provider.executeTool(any(), any(), any())).thenReturn(Map.of("ok", "1"));
             when(connectorRegistry.getHandler(CONNECTOR)).thenReturn(handler);
             when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
@@ -508,7 +506,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("отсутствие таймаута падает до claim и до провайдера")
         void missingNonReplayableTimeoutFailsBeforeProvider() {
-            connector = new FakeConnector(() -> ToolExecutionPolicy.nonReplayable(null));
+            connector = new FakeConnector(() -> ToolExecutionPolicy.nonReplayable(null), null);
             when(connectorRegistry.getHandler(CONNECTOR)).thenReturn(connector);
             ToolCallLog log = log();
 
@@ -537,13 +535,13 @@ class ToolExecutionServiceTest {
     }
 
     @Nested
-    @DisplayName("квота и списание (BILLABLE)")
+    @DisplayName("квота и списание")
     class BillablePath {
 
         @Test
         @DisplayName("отказ квоты: ошибка с текстом отказа, провайдер не вызван, списания нет")
         void replayableRefusedByQuota() {
-            connector = connector(ToolExecutionPolicy.replayable(), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.replayable());
             when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
             when(toolUsageGate.check(any())).thenReturn(Optional.of(QUOTA_MESSAGE));
             ToolCallLog log = log();
@@ -564,7 +562,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("успешный вызов списывается ровно один раз — после записи результата")
         void replayableChargedAfterRecord() {
-            connector = connector(ToolExecutionPolicy.replayable(), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.replayable());
             stubConnection();
             when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
             when(toolUsageGate.check(any())).thenReturn(Optional.empty());
@@ -583,7 +581,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("отменённый вызов не проверяет квоту и не списывается")
         void cancelledSkipsGate() {
-            connector = connector(ToolExecutionPolicy.replayable(), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.replayable());
             when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(true);
 
             toolExecutionService.executeTool(log());
@@ -595,7 +593,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("сбой инструмента не списывается")
         void failureIsNotCharged() {
-            connector = failingConnector(new ConnectorException("command rejected"), ToolUsageMode.BILLABLE);
+            connector = failingConnector(new ConnectorException("command rejected"));
             stubConnection();
             when(toolUsageGate.check(any())).thenReturn(Optional.empty());
 
@@ -606,35 +604,9 @@ class ToolExecutionServiceTest {
         }
 
         @Test
-        @DisplayName("FREE-тул не трогает gate")
-        void freeToolSkipsGate() {
-            connector = connector(ToolExecutionPolicy.replayable(), ToolUsageMode.FREE);
-            stubConnection();
-            when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
-
-            toolExecutionService.executeTool(log());
-
-            assertEquals(1, connector.executions.get());
-            verifyNoInteractions(toolUsageGate);
-        }
-
-        @Test
-        @DisplayName("LLM-тул не трогает gate: расход приходит LLM-путём")
-        void llmToolSkipsGate() {
-            connector = connector(ToolExecutionPolicy.replayable(), ToolUsageMode.LLM);
-            stubConnection();
-            when(agentRunRepository.isCancelRequested(RUN_ID)).thenReturn(false);
-
-            toolExecutionService.executeTool(log());
-
-            assertEquals(1, connector.executions.get());
-            verifyNoInteractions(toolUsageGate);
-        }
-
-        @Test
         @DisplayName("необратимый вызов: отказ квоты после claim финализируется ошибкой, провайдер не вызван")
         void nonReplayableRefusedByQuota() {
-            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT));
             when(toolCallLogService.claimDispatch(LOG_ID, TIMEOUT)).thenReturn(true);
             when(toolCallLogService.isUnfinished(LOG_ID)).thenReturn(true);
             when(toolUsageGate.check(any())).thenReturn(Optional.of(QUOTA_MESSAGE));
@@ -657,7 +629,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("необратимый вызов: списание только после успешной финализации")
         void nonReplayableChargedAfterFinish() {
-            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT));
             stubConnection();
             when(toolCallLogService.claimDispatch(LOG_ID, TIMEOUT)).thenReturn(true);
             when(toolCallLogService.isUnfinished(LOG_ID)).thenReturn(true);
@@ -677,7 +649,7 @@ class ToolExecutionServiceTest {
         @Test
         @DisplayName("необратимый вызов: проигранный CAS не списывается")
         void lostFinishIsNotCharged() {
-            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT), ToolUsageMode.BILLABLE);
+            connector = connector(ToolExecutionPolicy.nonReplayable(TIMEOUT));
             stubConnection();
             when(toolCallLogService.claimDispatch(LOG_ID, TIMEOUT)).thenReturn(true);
             when(toolCallLogService.isUnfinished(LOG_ID)).thenReturn(true);
@@ -692,21 +664,13 @@ class ToolExecutionServiceTest {
     }
 
     private FakeConnector connector(ToolExecutionPolicy policy) {
-        return connector(policy, ToolUsageMode.FREE);
-    }
-
-    private FakeConnector connector(ToolExecutionPolicy policy, ToolUsageMode usageMode) {
-        FakeConnector fakeConnector = new FakeConnector(() -> policy, null, usageMode);
+        FakeConnector fakeConnector = new FakeConnector(() -> policy, null);
         when(connectorRegistry.getHandler(CONNECTOR)).thenReturn(fakeConnector);
         return fakeConnector;
     }
 
     private FakeConnector failingConnector(RuntimeException failure) {
-        return failingConnector(failure, ToolUsageMode.FREE);
-    }
-
-    private FakeConnector failingConnector(RuntimeException failure, ToolUsageMode usageMode) {
-        FakeConnector fakeConnector = new FakeConnector(ToolExecutionPolicy::replayable, failure, usageMode);
+        FakeConnector fakeConnector = new FakeConnector(ToolExecutionPolicy::replayable, failure);
         when(connectorRegistry.getHandler(CONNECTOR)).thenReturn(fakeConnector);
         return fakeConnector;
     }
@@ -765,18 +729,11 @@ class ToolExecutionServiceTest {
 
         private final Supplier<ToolExecutionPolicy> policy;
         private final RuntimeException failure;
-        private final ToolUsageMode usageMode;
         private final AtomicInteger executions = new AtomicInteger();
 
-        private FakeConnector(Supplier<ToolExecutionPolicy> policy) {
-            this(policy, null, ToolUsageMode.FREE);
-        }
-
-        private FakeConnector(Supplier<ToolExecutionPolicy> policy, RuntimeException failure,
-                              ToolUsageMode usageMode) {
+        private FakeConnector(Supplier<ToolExecutionPolicy> policy, RuntimeException failure) {
             this.policy = policy;
             this.failure = failure;
-            this.usageMode = usageMode;
         }
 
         @Override
@@ -802,11 +759,6 @@ class ToolExecutionServiceTest {
         @Override
         public ToolExecutionPolicy executionPolicy(String toolName, Map<String, Object> input) {
             return policy.get();
-        }
-
-        @Override
-        public ToolUsageMode usageMode(String toolName) {
-            return usageMode;
         }
 
         @Override

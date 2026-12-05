@@ -234,7 +234,7 @@ ConnectorHandler                — identity: connectorCode/Name, capabilities
 └── InternalConnectorHandler    — маркер (без credentials)
 
 Capability-интерфейсы (реализуются по необходимости):
-ToolProvider     — getTools, getTools(ctx), executeTool, sessionScopedTools, usageMode(toolName)
+ToolProvider     — getTools, getTools(ctx), executeTool, sessionScopedTools
 TriggerProvider  — getTriggers
 JobProvider      — getJobs, getJobs(ctx), executeJob
 PromptBlockProvider  — promptBlocks(ctx) → List<PromptBlock>
@@ -502,8 +502,8 @@ EN-инсталляции.
 - **Тулы**: `AgentToolCallService` → ABAC → `ToolCallLog` → `ConnectorService.pushToConnector` →
   `execution/ToolExecutionService` (`@Async`): по типу хендлера собирает Context (integration —
   свежие credentials по `log.connectionId`), вызывает `executeTool`, пишет результат в лог и доставляет агенту.
-  Платный тул (`ToolProvider.usageMode` = `BILLABLE`) проходит через `ToolUsageGate`: квота
-  проверяется до вызова, списание — после успеха; `LLM` и `FREE` `ToolUsageGate` не трогает
+  Тарифицированный тул (строка в `tool_tariffs`) проходит через `ToolUsageGate`: квота
+  проверяется до вызова, списание — после успеха; тул без строки бесплатен и гейт не трогает
   ([usage-accounting.md](../decisions/usage-accounting.md)).
 - **Задачи**: `jobs/ConnectorJobScheduler` (`@Scheduled` 1s) атомарно claim'ит готовые строки
   `connector_jobs` (`FOR UPDATE SKIP LOCKED`, lease = `now + timeout_seconds`), исполняет в virtual

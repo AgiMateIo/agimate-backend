@@ -2,16 +2,14 @@ package ru.agimate.controlapi.service.usage;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import ru.agimate.common.rest.error.BadRequestStatusException;
-import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
-import ru.agimate.controlapi.connectors.core.ToolUsageMode;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
-import ru.agimate.controlapi.controller.manage.dto.usage.ToolTariffResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.ToolCatalogueResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.ToolPointsResponse;
 import ru.agimate.controlapi.database.entities.ToolTariff;
 import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.repositories.ToolTariffRepository;
@@ -21,81 +19,84 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-@DisplayName("ToolTariffService: тарифы тулов для админки")
+@DisplayName("ToolTariffService: цены инструментов для админки")
 class ToolTariffServiceTest {
 
     private final ToolTariffRepository tariffRepository = mock(ToolTariffRepository.class);
     private final ToolTariffService service = new ToolTariffService(
             new ConnectorRegistry(List.<ConnectorHandler>of(
-                    new TestConnector("web", Map.of(
-                            "web_search", ToolUsageMode.BILLABLE,
-                            "web_read", ToolUsageMode.FREE)),
-                    new TestConnector("media", Map.of(
-                            "media_generate", ToolUsageMode.LLM)))),
+                    new TestConnector("web", Set.of("web_search", "web_read")),
+                    new TestConnector("media", Set.of("gen_image")))),
             tariffRepository);
 
     @Test
-    @DisplayName("список объединяет реестр и тарифы, осиротевшая строка остаётся без режима")
-    void listUnionsRegistryAndTariffs() {
+    @DisplayName("каталог: коннекторы с их тулами и текущей ценой, отсортированные")
+    void catalogueJoinsToolsAndPrices() {
+        when(tariffRepository.findAll()).thenReturn(List.of(
+                tariff("web", "web_search", "1", PriceOrigin.SEED)));
+
+        List<ToolCatalogueResponse> result = service.catalogue();
+
+        assertEquals(List.of("media", "web"),
+                result.stream().map(ToolCatalogueResponse::connectorCode).toList());
+        ToolCatalogueResponse web = result.get(1);
+        assertEquals(List.of("web_read", "web_search"),
+                web.tools().stream().map(tool -> tool.toolName()).toList());
+        assertEquals(new BigDecimal("1"), web.tools().get(1).pointsPerCall());
+        assertEquals(PriceOrigin.SEED, web.tools().get(1).priceOrigin());
+        assertNull(web.tools().get(0).pointsPerCall(), "без строки цены тул бесплатен");
+    }
+
+    @Test
+    @DisplayName("список — строки таблицы, отсортированные по коннектору и тулу")
+    void listReadsTheTableOnly() {
         when(tariffRepository.findAll()).thenReturn(List.of(
                 tariff("web", "web_search", "1", PriceOrigin.SEED),
                 tariff("gone", "old_tool", "2", PriceOrigin.MANUAL)));
 
-        List<ToolTariffResponse> result = service.list(null);
+        List<ToolPointsResponse> result = service.list(null);
 
         assertEquals(List.of(
-                new ToolTariffResponse("gone", "old_tool", null, new BigDecimal("2"), PriceOrigin.MANUAL),
-                new ToolTariffResponse("media", "media_generate", ToolUsageMode.LLM, null, null),
-                new ToolTariffResponse("web", "web_read", ToolUsageMode.FREE, null, null),
-                new ToolTariffResponse("web", "web_search", ToolUsageMode.BILLABLE,
-                        new BigDecimal("1"), PriceOrigin.SEED)),
+                new ToolPointsResponse("gone", "old_tool", new BigDecimal("2"), PriceOrigin.MANUAL),
+                new ToolPointsResponse("web", "web_search", new BigDecimal("1"), PriceOrigin.SEED)),
                 result);
     }
 
     @Test
-    @DisplayName("фильтр по коннектору оставляет только его тулы")
+    @DisplayName("фильтр по коннектору оставляет только его строки")
     void listFiltersByConnector() {
         when(tariffRepository.findAll()).thenReturn(List.of(
+                tariff("web", "web_search", "1", PriceOrigin.SEED),
                 tariff("gone", "old_tool", "2", PriceOrigin.MANUAL)));
 
-        List<ToolTariffResponse> result = service.list("web");
+        List<ToolPointsResponse> result = service.list("web");
 
-        assertEquals(2, result.size());
-        assertEquals("web", result.get(0).connectorCode());
+        assertEquals(1, result.size());
+        assertEquals("web_search", result.getFirst().toolName());
     }
 
     @Test
-    @DisplayName("новая цена создаёт ручную строку тарифа")
+    @DisplayName("новая цена создаёт ручную строку")
     void upsertCreatesManualRow() {
         when(tariffRepository.findByConnectorCodeAndToolName("web", "web_search"))
                 .thenReturn(Optional.empty());
         when(tariffRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        ToolTariffResponse response = service.upsert("web", "web_search", new BigDecimal("3"));
+        ToolPointsResponse response = service.upsert("web", "web_search", new BigDecimal("3"));
 
         assertEquals(new BigDecimal("3"), response.pointsPerCall());
         assertEquals(PriceOrigin.MANUAL, response.priceOrigin());
-        assertEquals(ToolUsageMode.BILLABLE, response.usageMode());
         verify(tariffRepository).save(any(ToolTariff.class));
-    }
-
-    @Test
-    @DisplayName("цену нельзя поставить тулу, который платформа не списывает")
-    void upsertRejectsNonBillableTool() {
-        assertThrows(BadRequestStatusException.class,
-                () -> service.upsert("web", "web_read", new BigDecimal("3")));
-        assertThrows(BadRequestStatusException.class,
-                () -> service.upsert("media", "media_generate", new BigDecimal("3")));
-        verify(tariffRepository, never()).save(any());
     }
 
     @Test
@@ -108,22 +109,15 @@ class ToolTariffServiceTest {
     }
 
     @Test
-    @DisplayName("у billable-тула строку удалить нельзя: бесплатность — это цена 0")
-    void deleteRejectsBillableTool() {
-        assertThrows(ConflictStatusException.class, () -> service.delete("web", "web_search"));
-        verify(tariffRepository, never()).delete(any());
-    }
+    @DisplayName("удаление строки делает тул бесплатным")
+    void deleteRemovesRow() {
+        ToolTariff row = tariff("web", "web_search", "2", PriceOrigin.MANUAL);
+        when(tariffRepository.findByConnectorCodeAndToolName("web", "web_search"))
+                .thenReturn(Optional.of(row));
 
-    @Test
-    @DisplayName("строка осиротевшего тула удаляется")
-    void deleteRemovesOrphanRow() {
-        ToolTariff orphan = tariff("gone", "old_tool", "2", PriceOrigin.MANUAL);
-        when(tariffRepository.findByConnectorCodeAndToolName("gone", "old_tool"))
-                .thenReturn(Optional.of(orphan));
+        service.delete("web", "web_search");
 
-        service.delete("gone", "old_tool");
-
-        verify(tariffRepository).delete(orphan);
+        verify(tariffRepository).delete(row);
     }
 
     @Test
@@ -145,15 +139,15 @@ class ToolTariffServiceTest {
                 .build();
     }
 
-    /** Registry stub: the tariff admin only reads tool names and their usage modes. */
+    /** Registry stub: the price list only needs each connector's tool names. */
     private static final class TestConnector implements ConnectorHandler, ToolProvider {
 
         private final String code;
-        private final Map<String, ToolUsageMode> modes;
+        private final Set<String> toolNames;
 
-        private TestConnector(String code, Map<String, ToolUsageMode> modes) {
+        private TestConnector(String code, Set<String> toolNames) {
             this.code = code;
-            this.modes = modes;
+            this.toolNames = toolNames;
         }
 
         @Override
@@ -164,7 +158,7 @@ class ToolTariffServiceTest {
         @Override
         public Map<String, ConnectorToolSpec> getTools() {
             Map<String, ConnectorToolSpec> tools = new HashMap<>();
-            modes.keySet().forEach(name -> tools.put(name, null));
+            toolNames.forEach(name -> tools.put(name, null));
             return tools;
         }
 
@@ -172,11 +166,6 @@ class ToolTariffServiceTest {
         public Map<String, Object> executeTool(ConnectorEnv env, String toolName,
                                                Map<String, Object> args) {
             throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public ToolUsageMode usageMode(String toolName) {
-            return modes.get(toolName);
         }
     }
 }
