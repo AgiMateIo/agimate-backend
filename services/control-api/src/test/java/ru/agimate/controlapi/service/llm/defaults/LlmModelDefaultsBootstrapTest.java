@@ -99,6 +99,27 @@ class LlmModelDefaultsBootstrapTest {
     }
 
     @Test
+    @DisplayName("строка, помеченная ручной, не трогается — ни возможности, ни цены")
+    void skipsManualRow() {
+        LlmModelDefaultsSeedEntry seeded = SEED.getFirst();
+        LlmModelDefaults manual = LlmModelDefaults.builder()
+                .id(UUID.randomUUID())
+                .model(seeded.model())
+                .displayName("Hand name")
+                .contextWindow(42)
+                .manual(true)
+                .build();
+        when(modelDefaultsRepository.findAll()).thenReturn(List.of(manual));
+
+        bootstrap.bootstrap();
+
+        assertEquals("Hand name", manual.getDisplayName());
+        assertEquals(42, manual.getContextWindow());
+        assertTrue(captureSaved().stream().noneMatch(row -> row.getModel().equals(seeded.model())),
+                "правка из админки не должна перезаписываться сидом");
+    }
+
+    @Test
     @DisplayName("строка вне снапшота не трогается")
     void leavesForeignRowAlone() {
         LlmModelDefaults foreign = LlmModelDefaults.builder()

@@ -88,4 +88,12 @@ public class LlmModelDefaults extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "price_origin", columnDefinition = "TEXT")
     private PriceOrigin priceOrigin;
+
+    /**
+     * The row is maintained by hand: the shipped snapshot skips it whole — capabilities and prices
+     * alike — until an admin resets it.
+     */
+    @Column(name = "manual", nullable = false)
+    @Builder.Default
+    private boolean manual = false;
 }

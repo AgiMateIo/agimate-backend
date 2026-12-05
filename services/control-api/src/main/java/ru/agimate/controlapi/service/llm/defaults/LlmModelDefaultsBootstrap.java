@@ -30,7 +30,8 @@ import java.util.stream.Collectors;
  * so a changed row cannot break a working provider's registry.
  *
  * <p>Rows are matched by {@code model}; a row absent from the file is left alone, so an entry added
- * by hand for a model we do not ship survives.
+ * by hand for a model we do not ship survives. A row marked {@code manual} — edited in the admin
+ * panel — is skipped whole, capabilities and prices alike.
  */
 @Slf4j
 @Component
@@ -58,6 +59,9 @@ public class LlmModelDefaultsBootstrap {
             LlmModelDefaults row = existing.get(entry.model());
             if (row == null) {
                 changed.add(apply(LlmModelDefaults.builder().model(entry.model()).build(), entry));
+            } else if (row.isManual()) {
+                // The admin's price sheet: the shipped snapshot must not argue with it.
+                continue;
             } else if (differs(row, entry)) {
                 // Untouched rows are not saved: an UPDATE per model on every start would make
                 // updated_at meaningless and write a few hundred rows for nothing.

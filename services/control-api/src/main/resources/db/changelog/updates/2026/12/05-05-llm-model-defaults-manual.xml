@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- The snapshot re-applies every seeded row on each start, so a capability edited in the admin
+         panel would vanish on the next restart. The flag is the way out: a hand-maintained row is
+         skipped by the bootstrap as a whole — capabilities and prices alike — until it is reset. -->
+    <changeSet id="llm-model-defaults-manual" author="agimate">
+        <addColumn tableName="llm_model_defaults">
+            <column name="manual" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
+</databaseChangeLog>
