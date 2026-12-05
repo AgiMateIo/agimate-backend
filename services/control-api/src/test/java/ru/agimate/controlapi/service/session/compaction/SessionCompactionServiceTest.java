@@ -24,12 +24,13 @@ import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
-import ru.agimate.controlapi.service.LlmUsageService;
 import ru.agimate.controlapi.service.llm.ChatCompletionsHttp;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.session.compaction.SessionCompactionService.Retelling;
 import ru.agimate.controlapi.service.session.compaction.SessionCompactionService.Work;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -72,7 +73,7 @@ class SessionCompactionServiceTest {
     @Mock private LlmModelDefaultsRepository modelDefaultsRepository;
     @Mock private LlmCredentialsResolver credentialsResolver;
     @Mock private ChatCompletionsHttp http;
-    @Mock private LlmUsageService usageService;
+    @Mock private UsageMeter usageMeter;
     @Mock private SessionCompactionWriter writer;
 
     private SessionCompactionService service;
@@ -80,7 +81,7 @@ class SessionCompactionServiceTest {
     @BeforeEach
     void setUp() {
         service = new SessionCompactionService(sessionRepository, runRepository, turnRepository, usageLogRepository,
-                providerModelRepository, modelDefaultsRepository, credentialsResolver, http, usageService, writer);
+                providerModelRepository, modelDefaultsRepository, credentialsResolver, http, usageMeter, writer);
     }
 
     private static AgentSession session(SessionTitleSource source) {
@@ -282,10 +283,12 @@ class SessionCompactionServiceTest {
 
             assertEquals(Set.of(Work.SUMMARY, Work.TITLE), done);
             verify(writer).write(SESSION_ID, AGENT_ID, newestFirst.get(1), "Ищем поставщика.", "cheap", "Поставщик");
-            ArgumentCaptor<LlmUsageService.UsageReport> usage = ArgumentCaptor.forClass(LlmUsageService.UsageReport.class);
-            verify(usageService).record(usage.capture());
+            ArgumentCaptor<LlmUsageReport> usage = ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(usage.capture());
             assertTrue(usage.getValue().callId().startsWith("routine:"));
-            assertNull(usage.getValue().runId());
+            assertNull(usage.getValue().runId(), "вызов ничей ран не обслуживал");
+            assertEquals(LlmPurpose.ROUTINE, usage.getValue().purpose());
+            assertNull(usage.getValue().reportedCostRub(), "в чате суммы нет — цену решает прайсер");
         }
 
         @Test

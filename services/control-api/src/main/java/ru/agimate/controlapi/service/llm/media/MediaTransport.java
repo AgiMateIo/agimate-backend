@@ -4,6 +4,7 @@ import ru.agimate.controlapi.database.enums.MediaTransportType;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.llm.ChatCompletionsHttp.Usage;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -39,15 +40,17 @@ public interface MediaTransport {
     }
 
     /**
-     * @param bytes {@code null} — the model answered without a picture; then {@code text} carries its
-     *              reply and that is a result, not an error
-     * @param usage {@code null} — the provider reported no token usage (media endpoints bill in money,
-     *              not tokens)
+     * @param bytes   {@code null} — the model answered without a picture; then {@code text} carries its
+     *                reply and that is a result, not an error
+     * @param usage   {@code null} — the provider reported no token usage (media endpoints bill in money,
+     *                not tokens)
+     * @param costRub the provider's own price of the call, {@code null} when it reported none — the
+     *                meter prefers it over any price table
      */
-    record GeneratedImage(byte[] bytes, String mime, String text, Usage usage) {
+    record GeneratedImage(byte[] bytes, String mime, String text, Usage usage, BigDecimal costRub) {
 
         public static GeneratedImage refusal(String text, Usage usage) {
-            return new GeneratedImage(null, null, text, usage);
+            return new GeneratedImage(null, null, text, usage, null);
         }
     }
 }

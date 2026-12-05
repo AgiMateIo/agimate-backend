@@ -11,7 +11,6 @@ import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.grpc.auth.WorkerPoolContextHolder;
 import ru.agimate.controlapi.grpc.mapper.RunContextMapper;
-import ru.agimate.controlapi.service.LlmUsageService;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
@@ -19,6 +18,8 @@ import ru.agimate.controlapi.service.runcontext.RunContextService;
 import ru.agimate.controlapi.service.runcontext.RunContextView;
 import ru.agimate.controlapi.service.trigger.RunActivityService;
 import ru.agimate.controlapi.service.trigger.SteeringService;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.storage.FileStorageService;
 import ru.agimate.controlapi.storage.StoredFileNotFoundException;
 import ru.agimate.agentworker.AgentContextGrpc;
@@ -70,7 +71,7 @@ public class AgentContextGrpcService extends AgentContextGrpc.AgentContextImplBa
     private final SteeringService steeringService;
     private final LlmCredentialsResolver llmCredentialsResolver;
     private final AgentRepository agentRepository;
-    private final LlmUsageService llmUsageService;
+    private final UsageMeter usageMeter;
     private final FileStorageService fileStorageService;
 
     /** Chunk size of a file's contents: << gRPC's default 4 MB message limit. */
@@ -264,11 +265,12 @@ public class AgentContextGrpcService extends AgentContextGrpc.AgentContextImplBa
             Agent agent = agentRepository.findById(agentId)
                     .orElseThrow(() -> new NotFoundStatusException("Agent not found: " + agentId));
 
-            boolean duplicate = llmUsageService.record(new LlmUsageService.UsageReport(
+            boolean duplicate = usageMeter.recordLlm(new LlmUsageReport(
                     request.getCallId(), runId, agentId, agent.getUserId(), providerId,
-                    request.getModel(),
+                    request.getModel(), LlmPurpose.CHAT,
                     request.getInputTokens(), request.getOutputTokens(),
-                    zeroToNull(request.getCacheReadTokens()), zeroToNull(request.getCacheWriteTokens())));
+                    zeroToNull(request.getCacheReadTokens()), zeroToNull(request.getCacheWriteTokens()),
+                    null, null));
 
             responseObserver.onNext(ReportLlmUsageResponse.newBuilder().setDuplicate(duplicate).build());
             responseObserver.onCompleted();

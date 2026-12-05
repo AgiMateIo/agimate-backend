@@ -16,6 +16,7 @@ import ru.agimate.controlapi.service.llm.ExtraBodyMerge;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -71,9 +72,8 @@ public class MediaEndpointTransport implements MediaTransport {
         }
         Map<String, Object> completed = awaitCompletion(resolved, submitted);
         InputImage image = imageFetcher.fetch(resultUrl(completed));
-        logCost(resolved, completed);
         // No token counts here: media endpoints bill in money, and inventing tokens would corrupt the log.
-        return new GeneratedImage(image.bytes(), image.mime(), "", null);
+        return new GeneratedImage(image.bytes(), image.mime(), "", null, costRub(completed));
     }
 
     /**
@@ -242,14 +242,26 @@ public class MediaEndpointTransport implements MediaTransport {
     }
 
     /**
-     * The provider's own price of the call. It is not written to {@code llm_usage_log} — that log
-     * counts tokens, and money has no column there yet — so the fact is at least visible in the log
-     * until the accounting learns about cost.
+     * The provider's own price of the call, in roubles. Providers disagree on the type — a number in
+     * most answers, a decimal string in some — and an unreadable amount is no report at all: the meter
+     * falls back to the price tables instead of writing a guess.
      */
-    private static void logCost(ResolvedLlm resolved, Map<String, Object> response) {
-        if (response.get("usage") instanceof Map<?, ?> usage && usage.get("cost_rub") != null) {
-            log.info("media generation model={} provider={} cost_rub={}",
-                    resolved.model(), resolved.provider().getId(), usage.get("cost_rub"));
+    static BigDecimal costRub(Map<String, Object> response) {
+        if (!(response.get("usage") instanceof Map<?, ?> usage)) {
+            return null;
+        }
+        Object value = usage.get("cost_rub");
+        if (value instanceof Number number) {
+            return parse(number.toString());
+        }
+        return value instanceof String text ? parse(text.strip()) : null;
+    }
+
+    private static BigDecimal parse(String value) {
+        try {
+            return value.isEmpty() ? null : new BigDecimal(value);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

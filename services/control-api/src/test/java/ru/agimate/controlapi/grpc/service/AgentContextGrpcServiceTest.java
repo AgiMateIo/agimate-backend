@@ -32,7 +32,6 @@ import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.grpc.auth.WorkerPoolContext;
 import ru.agimate.controlapi.grpc.auth.WorkerPoolContextHolder;
 import ru.agimate.controlapi.service.LlmProviderService;
-import ru.agimate.controlapi.service.LlmUsageService;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
@@ -42,7 +41,9 @@ import ru.agimate.controlapi.service.runcontext.RunContextService;
 import ru.agimate.controlapi.service.runcontext.RunContextView;
 import ru.agimate.controlapi.service.runcontext.RunHistoryMessage;
 import ru.agimate.controlapi.service.runcontext.RunTool;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 import ru.agimate.controlapi.database.enums.Disclosure;
 
@@ -79,7 +80,7 @@ class AgentContextGrpcServiceTest {
             mock(ru.agimate.controlapi.database.repositories.LlmProviderModelRepository.class);
     private final LlmProviderService llmProviderService = mock(LlmProviderService.class);
     private final AgentRepository agentRepository = mock(AgentRepository.class);
-    private final LlmUsageService llmUsageService = mock(LlmUsageService.class);
+    private final UsageMeter usageMeter = mock(UsageMeter.class);
     private final UsageQuotaEnforcer quotaEnforcer = mock(UsageQuotaEnforcer.class);
     private final ru.agimate.controlapi.storage.FileStorageService fileStorageService =
             mock(ru.agimate.controlapi.storage.FileStorageService.class);
@@ -98,7 +99,7 @@ class AgentContextGrpcServiceTest {
             mock(ru.agimate.controlapi.service.trigger.SteeringService.class),
             llmCredentialsResolver,
             agentRepository,
-            llmUsageService,
+            usageMeter,
             fileStorageService);
 
     @Test
@@ -313,13 +314,13 @@ class AgentContextGrpcServiceTest {
         private final UUID runId = UUID.randomUUID();
 
         @Test
-        @DisplayName("happy path: user_id берётся у агента, кэш-нули превращаются в NULL")
+        @DisplayName("happy path: CHAT, user_id у агента, кэш-нули в NULL, суммы и метку ставит метр")
         void recordsUsage() throws Exception {
             Agent agent = new Agent();
             agent.setId(agentId);
             agent.setUserId(userId);
             when(agentRepository.findById(agentId)).thenReturn(Optional.of(agent));
-            when(llmUsageService.record(any())).thenReturn(false);
+            when(usageMeter.recordLlm(any())).thenReturn(false);
 
             ReportLlmUsageResponse response = callReportUsage(ReportLlmUsageRequest.newBuilder()
                     .setCallId("wf-llm-1")
@@ -334,17 +335,22 @@ class AgentContextGrpcServiceTest {
                     .build());
 
             assertEquals(false, response.getDuplicate());
-            var captor = org.mockito.ArgumentCaptor.forClass(LlmUsageService.UsageReport.class);
-            verify(llmUsageService).record(captor.capture());
-            LlmUsageService.UsageReport report = captor.getValue();
+            var captor = org.mockito.ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(captor.capture());
+            LlmUsageReport report = captor.getValue();
             assertEquals("wf-llm-1", report.callId());
             assertEquals(runId, report.runId());
+            assertEquals(agentId, report.agentId());
             assertEquals(userId, report.userId());
             assertEquals(providerId, report.providerId());
+            assertEquals("gpt-5-mini", report.model());
+            assertEquals(LlmPurpose.CHAT, report.purpose(), "воркер зовёт только основной чат");
             assertEquals(100, report.inputTokens());
             assertEquals(20, report.outputTokens());
             assertEquals(50, report.cacheReadTokens());
             assertNull(report.cacheWriteTokens(), "0 в proto3 = «не прислано» → NULL");
+            assertNull(report.reportedCostRub(), "воркер не сообщает сумму — её посчитает прайсер");
+            assertNull(report.occurredAt(), "метку времени ставит час метра");
         }
 
         @Test
@@ -354,7 +360,7 @@ class AgentContextGrpcServiceTest {
             agent.setId(agentId);
             agent.setUserId(userId);
             when(agentRepository.findById(agentId)).thenReturn(Optional.of(agent));
-            when(llmUsageService.record(any())).thenReturn(true);
+            when(usageMeter.recordLlm(any())).thenReturn(true);
 
             ReportLlmUsageResponse response = callReportUsage(validRequest().build());
             assertEquals(true, response.getDuplicate());

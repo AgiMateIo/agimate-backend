@@ -10,6 +10,7 @@ import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.llm.media.MediaTransport.GenerationRequest;
 import ru.agimate.controlapi.service.llm.media.MediaTransport.InputImage;
 
+import java.math.BigDecimal;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -192,6 +194,29 @@ class MediaEndpointTransportTest {
             assertEquals("gen_2", MediaEndpointTransport.id(Map.of("id", "gen_2")));
             assertThrows(MediaInferenceException.class,
                     () -> MediaEndpointTransport.id(Map.of("status", "pending")));
+        }
+    }
+
+    @Nested
+    @DisplayName("стоимость")
+    class Cost {
+
+        @Test
+        @DisplayName("число и строка читаются одинаково")
+        void numberAndString() {
+            assertEquals(0, new BigDecimal("3.5").compareTo(
+                    MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", 3.5)))));
+            assertEquals(0, new BigDecimal("3.5").compareTo(
+                    MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "3.500000")))));
+        }
+
+        @Test
+        @DisplayName("нет суммы или она нечитаема — null, а не выдуманная цена")
+        void missingOrInvalid() {
+            assertNull(MediaEndpointTransport.costRub(Map.of("status", "completed")));
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of())));
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "not a price"))));
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", true))));
         }
     }
 }

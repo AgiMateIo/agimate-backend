@@ -22,13 +22,14 @@ import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmUsageLogRepository;
-import ru.agimate.controlapi.service.LlmUsageService;
 import ru.agimate.controlapi.service.llm.ChatCompletionsHttp;
 import ru.agimate.controlapi.service.llm.ExtraBodyMerge;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.runcontext.RunHistoryAssembler;
 import ru.agimate.controlapi.service.session.AgentSessionService;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -121,7 +122,7 @@ public class SessionCompactionService {
     private final LlmModelDefaultsRepository modelDefaultsRepository;
     private final LlmCredentialsResolver credentialsResolver;
     private final ChatCompletionsHttp http;
-    private final LlmUsageService usageService;
+    private final UsageMeter usageMeter;
     private final SessionCompactionWriter writer;
 
     /**
@@ -309,10 +310,11 @@ public class SessionCompactionService {
                     llm.provider().getId(), llm.model());
             usage = new ChatCompletionsHttp.Usage(0, 0, null);
         }
-        usageService.record(new LlmUsageService.UsageReport(
+        usageMeter.recordLlm(new LlmUsageReport(
                 USAGE_CALL_PREFIX + UUID.randomUUID(), null, session.getAgentId(), session.getUserId(),
-                llm.provider().getId(), llm.model(),
-                usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(), null));
+                llm.provider().getId(), llm.model(), LlmPurpose.ROUTINE,
+                usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(), null,
+                null, null));
     }
 
     /** The JSON object of the answer, tolerating a fence or a sentence around it. */

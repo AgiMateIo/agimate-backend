@@ -12,12 +12,16 @@ import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.StoredFile;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.service.LlmUsageService;
+import ru.agimate.controlapi.database.enums.MediaTransportType;
+import ru.agimate.controlapi.service.llm.ChatCompletionsHttp;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.llm.NoCapableModelException;
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService.ImageResult;
 import ru.agimate.controlapi.service.llm.media.MediaInferenceService.MediaCall;
+import ru.agimate.controlapi.service.llm.media.MediaTransport.GeneratedImage;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.storage.FileStorageService.FileContent;
 import ru.agimate.controlapi.storage.FileLink;
 import ru.agimate.controlapi.storage.FileStorageService;
@@ -26,6 +30,7 @@ import ru.agimate.controlapi.storage.NewFile;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -64,7 +69,9 @@ class MediaInferenceServiceTest {
     @Mock
     private FileStorageService fileStorageService;
     @Mock
-    private LlmUsageService llmUsageService;
+    private UsageMeter usageMeter;
+
+    private final StubEndpointTransport endpoint = new StubEndpointTransport();
 
     private MediaInferenceService service;
 
@@ -72,9 +79,25 @@ class MediaInferenceServiceTest {
     void setUp() {
         // Реальный CHAT_MODALITIES поверх замоканного http: тесты проверяют тело запроса, а не диспетчер.
         MediaTransportRegistry transports =
-                new MediaTransportRegistry(List.of(new ChatModalitiesTransport(http)));
+                new MediaTransportRegistry(List.of(new ChatModalitiesTransport(http), endpoint));
         service = new MediaInferenceService(
-                credentialsResolver, http, transports, fileStorageService, llmUsageService);
+                credentialsResolver, http, transports, fileStorageService, usageMeter);
+    }
+
+    /** Диалект, который отдаёт готовый ответ с уже посчитанной провайдером суммой. */
+    private static final class StubEndpointTransport implements MediaTransport {
+
+        private GeneratedImage result;
+
+        @Override
+        public MediaTransportType type() {
+            return MediaTransportType.MEDIA_ENDPOINT;
+        }
+
+        @Override
+        public GeneratedImage generate(GenerationRequest request) {
+            return result;
+        }
     }
 
     private final LlmProvider provider = LlmProvider.builder()
@@ -148,13 +171,37 @@ class MediaInferenceServiceTest {
             assertEquals(List.of(Map.of("role", "user", "content", "нарисуй кота")),
                     body.getValue().get("messages"));
 
-            ArgumentCaptor<LlmUsageService.UsageReport> usage =
-                    ArgumentCaptor.forClass(LlmUsageService.UsageReport.class);
-            verify(llmUsageService).record(usage.capture());
+            ArgumentCaptor<LlmUsageReport> usage =
+                    ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(usage.capture());
             assertEquals("media:tc-42", usage.getValue().callId());
             assertEquals(runId, usage.getValue().runId());
+            assertEquals(agentId, usage.getValue().agentId());
             assertEquals(1290, usage.getValue().outputTokens());
             assertEquals(provider.getId(), usage.getValue().providerId());
+            assertEquals(LlmPurpose.IMAGE, usage.getValue().purpose());
+            assertNull(usage.getValue().reportedCostRub(),
+                    "chat/completions суммы не сообщает — цену решает прайсер");
+        }
+
+        @Test
+        @DisplayName("провайдер сообщил сумму — она едет в отчёт как есть")
+        void reportedCostReachesTheReport() {
+            provider.setMediaTransport(MediaTransportType.MEDIA_ENDPOINT);
+            when(credentialsResolver.resolveFor(agentId, userId, LlmPurpose.IMAGE))
+                    .thenReturn(resolved("img-model", Map.of()));
+            endpoint.result = new GeneratedImage(PNG_BYTES, "image/png", "",
+                    new ChatCompletionsHttp.Usage(0, 0, null), new BigDecimal("3.500000"));
+            when(fileStorageService.store(any(NewFile.class), any()))
+                    .thenReturn(StoredFile.builder().id(UUID.randomUUID()).build());
+
+            service.generateImage(call, "нарисуй кота", List.of());
+
+            ArgumentCaptor<LlmUsageReport> usage = ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(usage.capture());
+            assertEquals(LlmPurpose.IMAGE, usage.getValue().purpose());
+            assertEquals(0, new BigDecimal("3.5").compareTo(usage.getValue().reportedCostRub()),
+                    "медиаэндпойнт считает в деньгах — сумма не теряется в логе");
         }
 
         @Test
@@ -190,10 +237,11 @@ class MediaInferenceServiceTest {
             assertEquals("не буду рисовать", result.text());
             verify(fileStorageService, never()).store(any(), any());
             // usage в ответе не было — нули, но факт вызова учтён
-            ArgumentCaptor<LlmUsageService.UsageReport> usage =
-                    ArgumentCaptor.forClass(LlmUsageService.UsageReport.class);
-            verify(llmUsageService).record(usage.capture());
+            ArgumentCaptor<LlmUsageReport> usage =
+                    ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(usage.capture());
             assertEquals(0, usage.getValue().outputTokens());
+            assertEquals(LlmPurpose.IMAGE, usage.getValue().purpose());
         }
 
         @Test
@@ -305,7 +353,13 @@ class MediaInferenceServiceTest {
             String answer = service.describeImage(call, "agf_img", "кто на фото?");
 
             assertEquals("на фото кот", answer);
-            verify(llmUsageService).record(any());
+            ArgumentCaptor<LlmUsageReport> usage = ArgumentCaptor.forClass(LlmUsageReport.class);
+            verify(usageMeter).recordLlm(usage.capture());
+            assertEquals(LlmPurpose.VISION, usage.getValue().purpose());
+            assertEquals(300, usage.getValue().inputTokens());
+            assertEquals(20, usage.getValue().outputTokens());
+            assertNull(usage.getValue().reportedCostRub(),
+                    "chat/completions суммы не сообщает — цену решает прайсер");
         }
 
         @Test

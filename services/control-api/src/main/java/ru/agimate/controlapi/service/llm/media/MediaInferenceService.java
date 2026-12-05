@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.StoredFile;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.service.LlmUsageService;
 import ru.agimate.controlapi.service.llm.ExtraBodyMerge;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
@@ -15,6 +14,8 @@ import ru.agimate.controlapi.service.llm.ChatCompletionsHttp.Usage;
 import ru.agimate.controlapi.service.llm.media.MediaTransport.GeneratedImage;
 import ru.agimate.controlapi.service.llm.media.MediaTransport.GenerationRequest;
 import ru.agimate.controlapi.service.llm.media.MediaTransport.InputImage;
+import ru.agimate.controlapi.service.usage.LlmUsageReport;
+import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.storage.FileStorageService.FileContent;
 import ru.agimate.controlapi.storage.FileStorageService;
 import ru.agimate.controlapi.storage.NewFile;
@@ -22,6 +23,7 @@ import ru.agimate.controlapi.storage.NewFile;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,7 +64,7 @@ public class MediaInferenceService {
     private final MediaInferenceHttp http;
     private final MediaTransportRegistry transports;
     private final FileStorageService fileStorageService;
-    private final LlmUsageService llmUsageService;
+    private final UsageMeter usageMeter;
 
     /**
      * Identity of a call: the owner of the files and quotas + the initiating agent + the initiating run
@@ -94,7 +96,7 @@ public class MediaInferenceService {
         MediaTransport transport = transports.forProvider(resolved.provider());
         GeneratedImage generated = transport.generate(
                 new GenerationRequest(resolved, prompt, sources));
-        recordUsage(call, resolved, generated.usage());
+        recordUsage(call, resolved, LlmPurpose.IMAGE, generated.usage(), generated.costRub());
 
         if (generated.bytes() == null) {
             log.info("media image call returned no image agent={} model={} transport={}",
@@ -125,7 +127,8 @@ public class MediaInferenceService {
                         List.of(textPart(prompt), imagePart(dataUri))))));
 
         Map<String, Object> response = http.chatCompletions(resolved.provider(), resolved.apiKey(), body);
-        recordUsage(call, resolved, MediaInferenceHttp.usage(response));
+        // A chat-completions answer carries no rouble amount; the price tables decide.
+        recordUsage(call, resolved, LlmPurpose.VISION, MediaInferenceHttp.usage(response), null);
         return MediaInferenceHttp.messageText(response);
     }
 
@@ -183,23 +186,25 @@ public class MediaInferenceService {
     }
 
     /**
-     * Token accounting through the same {@code llm_usage_log} and counters as the agent loop: over
-     * chat/completions, image models bill a picture as output tokens. No {@code usage} means zeroes
-     * plus a warning — the fact of the call stays in the log and the shortfall is visible. A media
-     * endpoint bills in money rather than tokens, so its calls are all zeroes here until the log
-     * learns about cost; the price is meanwhile logged by the transport.
+     * Accounting through the same journal and counters as the agent loop, under the call's own
+     * purpose: over chat/completions, image models bill a picture as output tokens. No {@code usage}
+     * means zeroes plus a warning — the fact of the call stays in the log and the shortfall is
+     * visible. A media endpoint bills in money rather than tokens, so its calls carry the provider's
+     * own {@code costRub} and no token counts at all.
      */
-    private void recordUsage(MediaCall call, ResolvedLlm resolved, Usage reported) {
+    private void recordUsage(MediaCall call, ResolvedLlm resolved, LlmPurpose purpose,
+                             Usage reported, BigDecimal costRub) {
         Usage usage = reported;
         if (usage == null) {
             log.warn("media response carried no usage provider={} model={} — recording zeros",
                     resolved.provider().getId(), resolved.model());
             usage = new Usage(0, 0, null);
         }
-        llmUsageService.record(new LlmUsageService.UsageReport(
+        usageMeter.recordLlm(new LlmUsageReport(
                 USAGE_CALL_PREFIX + call.callId(), call.runId(), call.agentId(), call.userId(),
-                resolved.provider().getId(), resolved.model(),
-                usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(), null));
+                resolved.provider().getId(), resolved.model(), purpose,
+                usage.inputTokens(), usage.outputTokens(), usage.cacheReadTokens(), null,
+                costRub, null));
     }
 
     private static Map<String, Object> textPart(String text) {

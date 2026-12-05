@@ -47,7 +47,7 @@ public class ChatModalitiesTransport implements MediaTransport {
         String text = MediaInferenceHttp.messageText(response);
         Optional<DataUri> image = MediaInferenceHttp.firstImage(response);
         return image
-                .map(uri -> new GeneratedImage(uri.bytes(), uri.mime(), text, usage))
+                .map(uri -> new GeneratedImage(uri.bytes(), uri.mime(), text, usage, null))
                 .orElseGet(() -> GeneratedImage.refusal(text, usage));
     }
 
