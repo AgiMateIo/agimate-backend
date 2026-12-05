@@ -70,7 +70,7 @@ public class UsageMeter {
     @Transactional
     public boolean recordTool(ToolUsageReport report) {
         ToolPrice price = toolPricer.toolPrice(report.connectorCode(), report.toolName());
-        if (price.mode() == PricingMode.FREE || price.points().toBigDecimal().signum() == 0) {
+        if (!price.billable()) {
             return false;
         }
         LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : LocalDateTime.now(clock);

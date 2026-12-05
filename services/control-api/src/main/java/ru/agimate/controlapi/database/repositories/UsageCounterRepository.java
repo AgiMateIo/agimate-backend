@@ -125,4 +125,24 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                                                     @Param("resource") UsageResource resource,
                                                     @Param("from") LocalDateTime from,
                                                     @Param("to") LocalDateTime to);
+
+    /** Counter buckets of one span — the counter side of the drift check. */
+    List<UsageCounter> findByBucketStartGreaterThanEqualAndBucketStartLessThan(
+            LocalDateTime from, LocalDateTime to);
+
+    /**
+     * Removes up to {@code batch} buckets older than {@code cutoff}, oldest first. The id subquery
+     * keeps a long-retained table from being swept in one unbounded statement.
+     */
+    @Modifying
+    @Query(value = """
+            DELETE FROM usage_counters
+            WHERE id IN (
+                SELECT id FROM usage_counters
+                WHERE bucket_start < :cutoff
+                ORDER BY bucket_start
+                LIMIT :batch
+            )
+            """, nativeQuery = true)
+    int deleteOldBuckets(@Param("cutoff") LocalDateTime cutoff, @Param("batch") int batch);
 }

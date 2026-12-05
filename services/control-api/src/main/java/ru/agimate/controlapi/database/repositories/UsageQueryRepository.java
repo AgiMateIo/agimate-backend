@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.projections.BreakdownRow;
 
@@ -77,4 +78,30 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
             ORDER BY points DESC, key
             """, nativeQuery = true)
     List<BreakdownRow> byConnection(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
+
+    /**
+     * Finished tool calls with no journal row — the crash-after-the-tool-was-paid case. The prefix
+     * is a parameter rather than a literal so the journal key has one definition,
+     * {@link ru.agimate.controlapi.service.usage.UsageCallIds#TOOL_PREFIX}. Oldest first: those are
+     * the closest to falling out of the recovery window for good.
+     */
+    @Query(value = """
+            SELECT t.* FROM tool_call_logs t
+            WHERE t.finish_at IS NOT NULL
+              AND t.finish_at >= :from
+              AND NOT EXISTS (SELECT 1 FROM usage_log u WHERE u.call_id = :toolPrefix || t.id::text)
+            ORDER BY t.finish_at
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<ToolCallLog> findUnchargedToolCalls(@Param("from") LocalDateTime from,
+                                             @Param("toolPrefix") String toolPrefix,
+                                             @Param("limit") int limit);
+
+    /**
+     * Journal rows of a time span, half-open, for the counter drift check: the reporter groups them
+     * by {@link ru.agimate.controlapi.service.usage.UsageBucket} in Java, so the drift comparison uses
+     * the very bucketing the meter writes with instead of a second SQL definition of it.
+     */
+    List<UsageLog> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(LocalDateTime from,
+                                                                       LocalDateTime to);
 }
