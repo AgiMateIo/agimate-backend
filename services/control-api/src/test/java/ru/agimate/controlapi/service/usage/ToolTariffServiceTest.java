@@ -8,8 +8,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
-import ru.agimate.controlapi.controller.manage.dto.usage.ToolCatalogueResponse;
-import ru.agimate.controlapi.controller.manage.dto.usage.ToolPointsResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.ToolTariffResponse;
 import ru.agimate.controlapi.database.entities.ToolTariff;
 import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.repositories.ToolTariffRepository;
@@ -22,7 +21,6 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -40,35 +38,17 @@ class ToolTariffServiceTest {
             tariffRepository);
 
     @Test
-    @DisplayName("каталог: коннекторы с их тулами и текущей ценой, отсортированные")
-    void catalogueJoinsToolsAndPrices() {
-        when(tariffRepository.findAll()).thenReturn(List.of(
-                tariff("web", "web_search", "1", PriceOrigin.SEED)));
-
-        List<ToolCatalogueResponse> result = service.catalogue();
-
-        assertEquals(List.of("media", "web"),
-                result.stream().map(ToolCatalogueResponse::connectorCode).toList());
-        ToolCatalogueResponse web = result.get(1);
-        assertEquals(List.of("web_read", "web_search"),
-                web.tools().stream().map(tool -> tool.toolName()).toList());
-        assertEquals(new BigDecimal("1"), web.tools().get(1).pointsPerCall());
-        assertEquals(PriceOrigin.SEED, web.tools().get(1).priceOrigin());
-        assertNull(web.tools().get(0).pointsPerCall(), "без строки цены тул бесплатен");
-    }
-
-    @Test
     @DisplayName("список — строки таблицы, отсортированные по коннектору и тулу")
     void listReadsTheTableOnly() {
         when(tariffRepository.findAll()).thenReturn(List.of(
                 tariff("web", "web_search", "1", PriceOrigin.SEED),
                 tariff("gone", "old_tool", "2", PriceOrigin.MANUAL)));
 
-        List<ToolPointsResponse> result = service.list(null);
+        List<ToolTariffResponse> result = service.list(null);
 
         assertEquals(List.of(
-                new ToolPointsResponse("gone", "old_tool", new BigDecimal("2"), PriceOrigin.MANUAL),
-                new ToolPointsResponse("web", "web_search", new BigDecimal("1"), PriceOrigin.SEED)),
+                new ToolTariffResponse("gone", "old_tool", new BigDecimal("2"), PriceOrigin.MANUAL),
+                new ToolTariffResponse("web", "web_search", new BigDecimal("1"), PriceOrigin.SEED)),
                 result);
     }
 
@@ -79,7 +59,7 @@ class ToolTariffServiceTest {
                 tariff("web", "web_search", "1", PriceOrigin.SEED),
                 tariff("gone", "old_tool", "2", PriceOrigin.MANUAL)));
 
-        List<ToolPointsResponse> result = service.list("web");
+        List<ToolTariffResponse> result = service.list("web");
 
         assertEquals(1, result.size());
         assertEquals("web_search", result.getFirst().toolName());
@@ -92,7 +72,7 @@ class ToolTariffServiceTest {
                 .thenReturn(Optional.empty());
         when(tariffRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        ToolPointsResponse response = service.upsert("web", "web_search", new BigDecimal("3"));
+        ToolTariffResponse response = service.upsert("web", "web_search", new BigDecimal("3"));
 
         assertEquals(new BigDecimal("3"), response.pointsPerCall());
         assertEquals(PriceOrigin.MANUAL, response.priceOrigin());

@@ -6,7 +6,7 @@ import ru.agimate.controlapi.database.enums.PriceOrigin;
 import java.math.BigDecimal;
 
 @Schema(description = "A connector tool and the points one call of it costs")
-public record ToolPointsResponse(
+public record ToolTariffResponse(
         @Schema(description = "Connector code")
         String connectorCode,
 

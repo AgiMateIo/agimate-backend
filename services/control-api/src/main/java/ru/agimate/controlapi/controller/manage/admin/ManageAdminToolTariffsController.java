@@ -13,40 +13,32 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.manage.dto.usage.ToolCatalogueResponse;
-import ru.agimate.controlapi.controller.manage.dto.usage.ToolPointsResponse;
-import ru.agimate.controlapi.controller.manage.dto.usage.UpdateToolPointsRequest;
+import ru.agimate.controlapi.controller.manage.dto.usage.ToolTariffResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.UpdateToolTariffRequest;
 import ru.agimate.controlapi.service.usage.ToolTariffService;
 
 import java.util.List;
 
 /**
- * The operator's price list for connector tools. The catalogue is the picker — every registered
- * connector and its tools with the current price; the {@code tool_tariffs} table is the single source
- * of billing: a listed tool is charged its points per call, an unlisted one is free.
+ * The operator's price list for connector tools — the {@code tool_tariffs} table itself. The table is
+ * the single source of billing: a listed tool is charged its points per call, an unlisted one is free.
+ * Connectors and their tools are read from the regular connector endpoints; this area only edits
+ * prices.
  */
 @RestController
-@RequestMapping(ManageAdminToolPointsController.PATH)
+@RequestMapping(ManageAdminToolTariffsController.PATH)
 @RequiredArgsConstructor
-@Tag(name = "Admin: tool points",
-        description = "Connector tools and the points one call costs; a tool without a row is free (ADMIN)")
-public class ManageAdminToolPointsController {
+@Tag(name = "Admin: tool tariffs",
+        description = "Points per call of connector tools; a tool without a row is free (ADMIN)")
+public class ManageAdminToolTariffsController {
 
-    public static final String PATH = ManageAdminPaths.PREFIX + "/tools";
+    public static final String PATH = ManageAdminPaths.PREFIX + "/tools/tariffs";
 
     private final ToolTariffService toolTariffService;
 
-    @Operation(summary = "List connectors and their tools with the current price",
-            description = "The picker's data: connector, its static tools, the price row of each "
-                    + "(null — free). Dynamic connectors with no static tools are absent")
-    @GetMapping("/")
-    public SuccessResponse<List<ToolCatalogueResponse>> catalogue() {
-        return SuccessResponse.ok(toolTariffService.catalogue());
-    }
-
     @Operation(summary = "List the price rows", description = "?connectorCode= narrows to one connector")
-    @GetMapping("/points/")
-    public SuccessResponse<List<ToolPointsResponse>> list(
+    @GetMapping("/")
+    public SuccessResponse<List<ToolTariffResponse>> list(
             @RequestParam(required = false) String connectorCode
     ) {
         return SuccessResponse.ok(toolTariffService.list(connectorCode));
@@ -55,18 +47,18 @@ public class ManageAdminToolPointsController {
     @Operation(summary = "Set the price of one tool call",
             description = "An upsert; the price becomes hand-entered and the shipped price file no "
                     + "longer overwrites it. 404 for a tool the build does not register")
-    @PutMapping("/points/{connectorCode}/{toolName}")
-    public SuccessResponse<ToolPointsResponse> update(
+    @PutMapping("/{connectorCode}/{toolName}")
+    public SuccessResponse<ToolTariffResponse> update(
             @PathVariable String connectorCode,
             @PathVariable String toolName,
-            @Valid @RequestBody UpdateToolPointsRequest request
+            @Valid @RequestBody UpdateToolTariffRequest request
     ) {
         return SuccessResponse.ok(
                 toolTariffService.upsert(connectorCode, toolName, request.pointsPerCall()));
     }
 
     @Operation(summary = "Remove a tool's price", description = "The tool becomes free")
-    @DeleteMapping("/points/{connectorCode}/{toolName}")
+    @DeleteMapping("/{connectorCode}/{toolName}")
     public SuccessResponse<Void> delete(
             @PathVariable String connectorCode,
             @PathVariable String toolName

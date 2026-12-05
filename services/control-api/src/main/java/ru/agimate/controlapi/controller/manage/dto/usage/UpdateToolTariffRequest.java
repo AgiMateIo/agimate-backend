@@ -8,7 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 
 @Schema(description = "Points one call of a connector tool costs")
-public record UpdateToolPointsRequest(
+public record UpdateToolTariffRequest(
         @NotNull
         @DecimalMin("0")
         @Digits(integer = 14, fraction = 6)
