@@ -1,0 +1,73 @@
+package ru.agimate.controlapi.database.repositories;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+import ru.agimate.controlapi.database.entities.UsageLog;
+import ru.agimate.controlapi.database.projections.BreakdownRow;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Reporting reads of the journal, grouped for the usage breakdown. One method per grouping rather
+ * than a column whitelist: the grouping column is static SQL, so nothing user-supplied ever reaches
+ * the query text.
+ */
+@Repository
+public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
+
+    /**
+     * Both resources of one agent are summed together — an agent's spend is one number regardless of
+     * whether it went to the model or to a connector tool.
+     */
+    @Query(value = """
+            SELECT agent_id::text AS key,
+                   COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens,
+                   COUNT(*) AS calls
+            FROM usage_log
+            WHERE user_id = :userId
+              AND created_at >= :from
+            GROUP BY agent_id
+            ORDER BY points DESC
+            """, nativeQuery = true)
+    List<BreakdownRow> byAgent(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
+
+    /** LLM rows only: a model cut over TOOL rows would be one meaningless bucket of null models. */
+    @Query(value = """
+            SELECT model AS key,
+                   COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens,
+                   COUNT(*) AS calls
+            FROM usage_log
+            WHERE user_id = :userId
+              AND resource = 'LLM'
+              AND model IS NOT NULL
+              AND created_at >= :from
+            GROUP BY model
+            ORDER BY points DESC
+            """, nativeQuery = true)
+    List<BreakdownRow> byModel(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
+
+    /** TOOL rows only: a tool call has no model, and its connection is what the cut is about. */
+    @Query(value = """
+            SELECT connection_id::text AS key,
+                   COALESCE(SUM(points), 0) AS points,
+                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
+                       AS tokens,
+                   COUNT(*) AS calls
+            FROM usage_log
+            WHERE user_id = :userId
+              AND resource = 'TOOL'
+              AND connection_id IS NOT NULL
+              AND created_at >= :from
+            GROUP BY connection_id
+            ORDER BY points DESC
+            """, nativeQuery = true)
+    List<BreakdownRow> byConnection(@Param("userId") UUID userId, @Param("from") LocalDateTime from);
+}
