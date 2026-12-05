@@ -19,6 +19,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -45,14 +46,16 @@ class ToolUsageGateTest {
     private ToolUsageGate gate;
 
     @Test
-    @DisplayName("отказ квоты возвращает её текст")
-    void refusalReturnsQuotaMessage() {
-        doThrow(new QuotaExceededException("Daily limit reached"))
+    @DisplayName("отказ квоты возвращает английский текст для агента, а не сообщение исключения")
+    void refusalReturnsAgentFacingMessage() {
+        doThrow(new QuotaExceededException("Дневной лимит трат на инструмент «web.web_search» исчерпан."))
                 .when(quotaEnforcer).check(any(), any());
 
         Optional<String> refusal = gate.check(log());
 
-        assertEquals(Optional.of("Daily limit reached"), refusal);
+        assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted. "
+                + "It frees up as older usage ages out."), refusal);
+        assertFalse(refusal.orElseThrow().contains("исчерпан"), refusal.orElseThrow());
         verify(quotaEnforcer).check(new QuotaScope.ToolScope(CONNECTOR, TOOL), USER_ID);
     }
 

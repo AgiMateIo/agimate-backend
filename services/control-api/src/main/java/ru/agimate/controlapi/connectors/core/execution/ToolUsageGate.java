@@ -24,6 +24,11 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ToolUsageGate {
 
+    /** Agent-facing: every tool error is English, while the enforcer's own message is written for a human. */
+    static final String REFUSAL =
+            "Tool call not allowed: the usage limit for this tool is exhausted. "
+                    + "It frees up as older usage ages out.";
+
     private final UsageQuotaEnforcer quotaEnforcer;
     private final UsageMeter usageMeter;
 
@@ -35,7 +40,10 @@ public class ToolUsageGate {
                     toolCallLog.getUserId());
             return Optional.empty();
         } catch (QuotaExceededException e) {
-            return Optional.of(e.getMessage());
+            // The original message is human-facing Russian — the agent gets the English refusal instead.
+            log.info("Tool '{}.{}' refused by quota (call {}): {}",
+                    toolCallLog.getConnectorCode(), toolCallLog.getName(), toolCallLog.getId(), e.getMessage());
+            return Optional.of(REFUSAL);
         }
     }
 
