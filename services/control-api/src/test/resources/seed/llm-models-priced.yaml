@@ -1,0 +1,13 @@
+models:
+  - model: "fixture/priced"
+    displayName: "Priced"
+    contextWindow: 128000
+    maxOutputTokens: 4096
+    inputModalities: ["text"]
+    outputModalities: ["text"]
+    supportedParameters: ["tools"]
+    inputUsdPerMtok: 3
+    outputUsdPerMtok: 15
+    cacheReadUsdPerMtok: 0.3
+    cacheWriteUsdPerMtok: 3.75
+    callUsd: 0.02

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import ru.agimate.controlapi.service.llm.catalog.LlmCatalogSeed;
 
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -110,6 +111,21 @@ class LlmModelDefaultsSeedTest {
     @DisplayName("битый путь роняет загрузку, а не отдаёт половину снапшота")
     void missingFileFails() {
         assertThrows(IllegalStateException.class, () -> LlmModelDefaultsSeed.load("seed/no-such-file.yaml"));
+    }
+
+    @Test
+    @DisplayName("ценовые поля читаются как USD за миллион токенов и необязательны")
+    void readsOptionalPriceFields() {
+        LlmModelDefaultsSeedEntry priced = LlmModelDefaultsSeed
+                .load("seed/llm-models-priced.yaml").getFirst();
+
+        assertEquals(new BigDecimal("3"), priced.inputUsdPerMtok());
+        assertEquals(new BigDecimal("15"), priced.outputUsdPerMtok());
+        assertEquals(new BigDecimal("0.3"), priced.cacheReadUsdPerMtok());
+        assertEquals(new BigDecimal("3.75"), priced.cacheWriteUsdPerMtok());
+        assertEquals(new BigDecimal("0.02"), priced.callUsd());
+
+        assertFalse(ENTRIES.getFirst().hasPrice(), "снапшот без цен по-прежнему допустим");
     }
 
     private static void assertNotEmptyOrNull(List<String> values, String model, String field) {

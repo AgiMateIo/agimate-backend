@@ -6,8 +6,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.LlmModelDefaults;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
+import ru.agimate.controlapi.service.usage.Points;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,8 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class LlmModelDefaultsBootstrap {
+
+    private static final BigDecimal POINTS_PER_USD = BigDecimal.valueOf(100);
 
     private final LlmModelDefaultsRepository modelDefaultsRepository;
 
@@ -61,22 +66,50 @@ public class LlmModelDefaultsBootstrap {
         log.info("LLM model defaults bootstrapped: {} seeded, {} written", seed.size(), changed.size());
     }
 
-    private static LlmModelDefaults apply(LlmModelDefaults row, LlmModelDefaultsSeedEntry entry) {
+    // apply and differs are package-private so the unit test can pin price handling without a context.
+    static LlmModelDefaults apply(LlmModelDefaults row, LlmModelDefaultsSeedEntry entry) {
         row.setDisplayName(entry.displayName());
         row.setContextWindow(entry.contextWindow());
         row.setMaxOutputTokens(entry.maxOutputTokens());
         row.setInputModalities(entry.inputModalities());
         row.setOutputModalities(entry.outputModalities());
         row.setSupportedParameters(entry.supportedParameters());
+        if (entry.hasPrice() && row.getPriceOrigin() != PriceOrigin.MANUAL) {
+            row.setInputPointsPerMtok(toPoints(entry.inputUsdPerMtok()));
+            row.setOutputPointsPerMtok(toPoints(entry.outputUsdPerMtok()));
+            row.setCacheReadPointsPerMtok(toPoints(entry.cacheReadUsdPerMtok()));
+            row.setCacheWritePointsPerMtok(toPoints(entry.cacheWriteUsdPerMtok()));
+            row.setCallPoints(toPoints(entry.callUsd()));
+            row.setPriceOrigin(PriceOrigin.SEED);
+        }
         return row;
     }
 
-    private static boolean differs(LlmModelDefaults row, LlmModelDefaultsSeedEntry entry) {
-        return !Objects.equals(row.getDisplayName(), entry.displayName())
+    static boolean differs(LlmModelDefaults row, LlmModelDefaultsSeedEntry entry) {
+        if (!Objects.equals(row.getDisplayName(), entry.displayName())
                 || !Objects.equals(row.getContextWindow(), entry.contextWindow())
                 || !Objects.equals(row.getMaxOutputTokens(), entry.maxOutputTokens())
                 || !Objects.equals(row.getInputModalities(), entry.inputModalities())
                 || !Objects.equals(row.getOutputModalities(), entry.outputModalities())
-                || !Objects.equals(row.getSupportedParameters(), entry.supportedParameters());
+                || !Objects.equals(row.getSupportedParameters(), entry.supportedParameters())) {
+            return true;
+        }
+        if (row.getPriceOrigin() == PriceOrigin.MANUAL || !entry.hasPrice()) {
+            return false;
+        }
+        return !sameRate(row.getInputPointsPerMtok(), toPoints(entry.inputUsdPerMtok()))
+                || !sameRate(row.getOutputPointsPerMtok(), toPoints(entry.outputUsdPerMtok()))
+                || !sameRate(row.getCacheReadPointsPerMtok(), toPoints(entry.cacheReadUsdPerMtok()))
+                || !sameRate(row.getCacheWritePointsPerMtok(), toPoints(entry.cacheWriteUsdPerMtok()))
+                || !sameRate(row.getCallPoints(), toPoints(entry.callUsd()));
+    }
+
+    /** USD → points; a point is a cent, so the factor is 100 whether the figure is per Mtok or per call. */
+    private static BigDecimal toPoints(BigDecimal usd) {
+        return usd == null ? null : Points.of(usd.multiply(POINTS_PER_USD)).toBigDecimal();
+    }
+
+    private static boolean sameRate(BigDecimal current, BigDecimal seeded) {
+        return current == null ? seeded == null : seeded != null && current.compareTo(seeded) == 0;
     }
 }

@@ -6,6 +6,7 @@ import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,18 @@ public class SeedYaml {
             throw new IllegalStateException(where + ": " + key + " is required");
         }
         return value;
+    }
+
+    /** {@code null} when the key is absent; a decimal seed value must be a YAML number, not a string. */
+    public static BigDecimal decimal(Map<?, ?> map, String key, String where) {
+        Object value = map.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof Number number)) {
+            throw new IllegalStateException(where + ": " + key + " must be a number");
+        }
+        return new BigDecimal(number.toString());
     }
 
     /** {@code null} when the key is absent — the field is nullable in every current reader. */

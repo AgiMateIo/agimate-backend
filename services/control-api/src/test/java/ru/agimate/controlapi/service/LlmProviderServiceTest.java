@@ -19,6 +19,7 @@ import ru.agimate.controlapi.database.entities.Secret;
 import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.model.LlmModelInfo;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
@@ -28,6 +29,7 @@ import ru.agimate.controlapi.database.repositories.SecretRepository;
 import ru.agimate.controlapi.service.llm.discovery.LlmModelDiscoveryService;
 import ru.agimate.controlapi.service.secret.SecretService;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -567,6 +569,81 @@ class LlmProviderServiceTest {
             assertTrue(manual.getFirstSeenAt() != null, "конфиг заведён руками до появления в листинге");
             assertEquals(Map.of("provider", Map.of("only", List.of("moonshotai"))), manual.getExtraBody(),
                     "extra_body при refresh не трогается");
+        }
+
+        @Test
+        @DisplayName("pricing в raw_metadata → цены в очках и price_origin=PROVIDER")
+        void appliesDiscoveredPricing() {
+            mockProviderWithKey();
+            Map<String, Object> raw = Map.of("pricing", Map.of(
+                    "prompt", "0.000003",
+                    "completion", "0.000015"));
+            when(modelDiscoveryService.discover(eq(provider), any())).thenReturn(List.of(
+                    new LlmModelInfo("moonshotai/kimi-k2.5", null, null, null,
+                            null, null, null, raw)));
+            when(llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()))
+                    .thenReturn(List.of());
+            when(llmProviderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.refreshModels(provider.getId(), adminId, true);
+
+            ArgumentCaptor<List<LlmProviderModel>> captor = ArgumentCaptor.forClass(List.class);
+            verify(llmProviderModelRepository).saveAll(captor.capture());
+            LlmProviderModel row = captor.getValue().get(0);
+            assertEquals(new BigDecimal("300.000000"), row.getInputPointsPerMtok());
+            assertEquals(new BigDecimal("1500.000000"), row.getOutputPointsPerMtok());
+            assertEquals(PriceOrigin.PROVIDER, row.getPriceOrigin());
+        }
+
+        @Test
+        @DisplayName("ручная цена (MANUAL) не перетирается ценой из листинга")
+        void keepsManualPriceOnRefresh() {
+            mockProviderWithKey();
+            LlmProviderModel manual = LlmProviderModel.builder()
+                    .llmProviderId(provider.getId()).model("moonshotai/kimi-k2.5")
+                    .inputPointsPerMtok(new BigDecimal("42.000000"))
+                    .priceOrigin(PriceOrigin.MANUAL)
+                    .status(LlmProviderModelStatus.AVAILABLE)
+                    .build();
+            Map<String, Object> raw = Map.of("pricing", Map.of("prompt", "0.000003",
+                    "completion", "0.000015"));
+            when(modelDiscoveryService.discover(eq(provider), any())).thenReturn(List.of(
+                    new LlmModelInfo("moonshotai/kimi-k2.5", null, null, null,
+                            null, null, null, raw)));
+            when(llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()))
+                    .thenReturn(List.of(manual));
+            when(llmProviderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.refreshModels(provider.getId(), adminId, true);
+
+            assertEquals(new BigDecimal("42.000000"), manual.getInputPointsPerMtok());
+            assertNull(manual.getOutputPointsPerMtok(), "discovery не дописывает цены в MANUAL-строку");
+            assertEquals(PriceOrigin.MANUAL, manual.getPriceOrigin());
+        }
+
+        @Test
+        @DisplayName("без pricing в листинге write-time оверлей добирает цену из defaults")
+        void defaultsFillPriceGaps() {
+            mockProviderWithKey();
+            when(modelDiscoveryService.discover(eq(provider), any())).thenReturn(List.of(
+                    new LlmModelInfo("whisper-1", null, 4096, null, null, null, null, null)));
+            when(llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()))
+                    .thenReturn(List.of());
+            when(llmModelDefaultsRepository.findByModelIn(List.of("whisper-1"))).thenReturn(List.of(
+                    LlmModelDefaults.builder()
+                            .model("whisper-1")
+                            .inputPointsPerMtok(new BigDecimal("300.000000"))
+                            .priceOrigin(PriceOrigin.SEED)
+                            .build()));
+            when(llmProviderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.refreshModels(provider.getId(), adminId, true);
+
+            ArgumentCaptor<List<LlmProviderModel>> captor = ArgumentCaptor.forClass(List.class);
+            verify(llmProviderModelRepository).saveAll(captor.capture());
+            LlmProviderModel row = captor.getValue().get(0);
+            assertEquals(new BigDecimal("300.000000"), row.getInputPointsPerMtok());
+            assertNull(row.getPriceOrigin(), "цена из defaults — не открытие провайдера");
         }
 
         @Test

@@ -26,12 +26,14 @@ import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.MediaTransportType;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.database.repositories.SecretRepository;
 import ru.agimate.controlapi.service.llm.discovery.LlmModelDiscoveryService;
+import ru.agimate.controlapi.service.llm.discovery.PricingParser;
 import ru.agimate.controlapi.service.dto.llm.LlmProviderUpdateCommand;
 import ru.agimate.controlapi.service.secret.SecretService;
 
@@ -345,6 +347,12 @@ public class LlmProviderService {
             row.setOutputModalities(info.outputModalities());
             row.setSupportedParameters(info.supportedParameters());
             row.setRawMetadata(info.rawMetadata());
+            // Discovery pricing is authoritative for its own row; the defaults overlay below only
+            // fills the fields it left null, so a discovered price survives.
+            Optional<PricingParser.PriceRates> rates = PricingParser.parse(info.rawMetadata());
+            if (rates.isPresent()) {
+                applyPrices(row, rates.get());
+            }
             applyDefaults(row, defaults.get(info.id())); // a write-time overlay: the gaps left by discovery
             row.setStatus(LlmProviderModelStatus.AVAILABLE);
             if (row.getFirstSeenAt() == null) {
@@ -362,6 +370,19 @@ public class LlmProviderService {
             }
         }
         llmProviderModelRepository.saveAll(toSave);
+    }
+
+    /** Hand-entered prices own the row; discovery must not mix its own rates into them. */
+    private static void applyPrices(LlmProviderModel row, PricingParser.PriceRates rates) {
+        if (row.getPriceOrigin() == PriceOrigin.MANUAL) {
+            return;
+        }
+        row.setInputPointsPerMtok(rates.inputPointsPerMtok());
+        row.setOutputPointsPerMtok(rates.outputPointsPerMtok());
+        row.setCacheReadPointsPerMtok(rates.cacheReadPointsPerMtok());
+        row.setCacheWritePointsPerMtok(rates.cacheWritePointsPerMtok());
+        row.setCallPoints(rates.callPoints());
+        row.setPriceOrigin(PriceOrigin.PROVIDER);
     }
 
     /**
@@ -390,6 +411,24 @@ public class LlmProviderService {
         }
         if (row.getSupportedParameters() == null) {
             row.setSupportedParameters(def.getSupportedParameters());
+        }
+        // A MANUAL row is the user's own price sheet: a null there means «not priced», not «fill».
+        if (row.getPriceOrigin() != PriceOrigin.MANUAL) {
+            if (row.getInputPointsPerMtok() == null) {
+                row.setInputPointsPerMtok(def.getInputPointsPerMtok());
+            }
+            if (row.getOutputPointsPerMtok() == null) {
+                row.setOutputPointsPerMtok(def.getOutputPointsPerMtok());
+            }
+            if (row.getCacheReadPointsPerMtok() == null) {
+                row.setCacheReadPointsPerMtok(def.getCacheReadPointsPerMtok());
+            }
+            if (row.getCacheWritePointsPerMtok() == null) {
+                row.setCacheWritePointsPerMtok(def.getCacheWritePointsPerMtok());
+            }
+            if (row.getCallPoints() == null) {
+                row.setCallPoints(def.getCallPoints());
+            }
         }
     }
 

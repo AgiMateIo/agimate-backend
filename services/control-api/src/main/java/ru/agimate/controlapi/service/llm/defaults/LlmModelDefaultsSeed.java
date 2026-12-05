@@ -34,7 +34,12 @@ public class LlmModelDefaultsSeed {
                     SeedYaml.integer(map, "maxOutputTokens", at),
                     SeedYaml.strings(map, "inputModalities", at),
                     SeedYaml.strings(map, "outputModalities", at),
-                    SeedYaml.strings(map, "supportedParameters", at)));
+                    SeedYaml.strings(map, "supportedParameters", at),
+                    SeedYaml.decimal(map, "inputUsdPerMtok", at),
+                    SeedYaml.decimal(map, "outputUsdPerMtok", at),
+                    SeedYaml.decimal(map, "cacheReadUsdPerMtok", at),
+                    SeedYaml.decimal(map, "cacheWriteUsdPerMtok", at),
+                    SeedYaml.decimal(map, "callUsd", at)));
         }
         return List.copyOf(entries);
     }

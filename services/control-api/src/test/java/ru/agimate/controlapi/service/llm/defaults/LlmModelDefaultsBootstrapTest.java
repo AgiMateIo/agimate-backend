@@ -8,12 +8,16 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.LlmModelDefaults;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,6 +32,7 @@ import static org.mockito.Mockito.when;
 class LlmModelDefaultsBootstrapTest {
 
     private static final List<LlmModelDefaultsSeedEntry> SEED = LlmModelDefaultsSeed.load();
+    private static final String PRICED_MODEL = "fixture/priced";
 
     @Mock
     private LlmModelDefaultsRepository modelDefaultsRepository;
@@ -113,5 +118,86 @@ class LlmModelDefaultsBootstrapTest {
 
         assertEquals("Hand-added", foreign.getDisplayName());
         assertTrue(captureSaved().stream().noneMatch(row -> row.getModel().equals("acme/private-model")));
+    }
+
+    @Test
+    @DisplayName("цены сида переводятся из USD за миллион токенов в очки (×100)")
+    void convertsSeedPricesIntoPoints() {
+        LlmModelDefaults row = LlmModelDefaultsBootstrap.apply(
+                LlmModelDefaults.builder().model(PRICED_MODEL).build(), pricedEntry());
+
+        assertEquals(new BigDecimal("300.000000"), row.getInputPointsPerMtok());
+        assertEquals(new BigDecimal("1500.000000"), row.getOutputPointsPerMtok());
+        assertEquals(new BigDecimal("30.000000"), row.getCacheReadPointsPerMtok());
+        assertEquals(new BigDecimal("375.000000"), row.getCacheWritePointsPerMtok());
+        assertEquals(new BigDecimal("2.000000"), row.getCallPoints());
+        assertEquals(PriceOrigin.SEED, row.getPriceOrigin());
+    }
+
+    @Test
+    @DisplayName("цена строки MANUAL не перезаписывается, неценовые поля обновляются")
+    void keepsManualPrices() {
+        LlmModelDefaults row = LlmModelDefaults.builder()
+                .model(PRICED_MODEL)
+                .displayName("Old name")
+                .inputPointsPerMtok(new BigDecimal("42.000000"))
+                .priceOrigin(PriceOrigin.MANUAL)
+                .build();
+
+        LlmModelDefaultsBootstrap.apply(row, pricedEntry());
+
+        assertEquals(new BigDecimal("42.000000"), row.getInputPointsPerMtok(),
+                "ручная цена — не повод её перетирать сидом");
+        assertNull(row.getOutputPointsPerMtok(), "сид не должен дописывать цены в MANUAL-строку");
+        assertEquals(PriceOrigin.MANUAL, row.getPriceOrigin());
+        assertEquals(pricedEntry().displayName(), row.getDisplayName(),
+                "неценовые поля сид обновляет и у MANUAL-строки");
+    }
+
+    @Test
+    @DisplayName("расхождение только в цене не трогает MANUAL-строку")
+    void manualPriceDoesNotMakeRowStale() {
+        LlmModelDefaultsSeedEntry entry = pricedEntry();
+        LlmModelDefaults row = LlmModelDefaults.builder()
+                .model(entry.model())
+                .displayName(entry.displayName())
+                .contextWindow(entry.contextWindow())
+                .maxOutputTokens(entry.maxOutputTokens())
+                .inputModalities(entry.inputModalities())
+                .outputModalities(entry.outputModalities())
+                .supportedParameters(entry.supportedParameters())
+                .inputPointsPerMtok(new BigDecimal("42.000000"))
+                .priceOrigin(PriceOrigin.MANUAL)
+                .build();
+
+        assertFalse(LlmModelDefaultsBootstrap.differs(row, entry),
+                "цены MANUAL не участвуют в сравнении — иначе каждый старт писал бы UPDATE");
+    }
+
+    @Test
+    @DisplayName("запись сида без цен не стирает уже известную цену")
+    void entryWithoutPricesLeavesPricesAlone() {
+        LlmModelDefaultsSeedEntry entry = new LlmModelDefaultsSeedEntry(
+                "bare/model", "Bare", null, null, null, null, null, null, null, null, null, null);
+        LlmModelDefaults row = LlmModelDefaults.builder()
+                .model(entry.model())
+                .displayName(entry.displayName())
+                .inputPointsPerMtok(new BigDecimal("7.000000"))
+                .priceOrigin(PriceOrigin.SEED)
+                .build();
+
+        assertFalse(LlmModelDefaultsBootstrap.differs(row, entry));
+
+        LlmModelDefaultsBootstrap.apply(row, entry);
+
+        assertEquals(new BigDecimal("7.000000"), row.getInputPointsPerMtok());
+        assertEquals(PriceOrigin.SEED, row.getPriceOrigin());
+    }
+
+    private static LlmModelDefaultsSeedEntry pricedEntry() {
+        return new LlmModelDefaultsSeedEntry(PRICED_MODEL, "Priced", 128000, 4096,
+                List.of("text"), List.of("text"), List.of("tools"),
+                new BigDecimal("3"), new BigDecimal("15"), new BigDecimal("0.3"),
+                new BigDecimal("3.75"), new BigDecimal("0.02"));
     }
 }
