@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
@@ -36,6 +37,12 @@ public class WebSearchQuotaBootstrap {
     private final ToolPricer toolPricer;
     private final WebProperties webProperties;
 
+    /**
+     * Runs after {@code ToolTariffBootstrap} ({@code @Order(1)}): on a fresh install the price exists
+     * only in the seed file until that listener persists it, and a missing price would skip the quota
+     * until the next restart — an unmetered money path.
+     */
+    @Order(2)
     @EventListener(ApplicationReadyEvent.class)
     public void bootstrap() {
         bootstrap(webProperties.getSearch().getDailyLimitPerUser());
@@ -50,9 +57,14 @@ public class WebSearchQuotaBootstrap {
                 .setScale(0, RoundingMode.DOWN)
                 .longValueExact();
         if (limitAmount <= 0) {
-            // A zero limit would block search forever, so the missing quota is the safer failure.
-            log.error("Web search quota is not created: {} points per call × {} per day = {} points",
-                    price.points().toBigDecimal(), dailyLimitPerUser, limitAmount);
+            if (dailyLimitPerUser == 0) {
+                // The documented "no limit" setting: no quota is the intended outcome, not a fault.
+                log.warn("Web search quota is not created: daily limit is 0 (no limit configured)");
+            } else {
+                // A zero limit would block search forever, so the missing quota is the safer failure.
+                log.error("Web search quota is not created: {} points per call × {} per day = {} points",
+                        price.points().toBigDecimal(), dailyLimitPerUser, limitAmount);
+            }
             return;
         }
         boolean exists = quotaRepository.existsByResourceAndConnectorCodeAndToolNameAndWindowAndMetric(

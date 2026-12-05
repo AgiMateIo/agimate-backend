@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.connectors.core.ConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
@@ -44,6 +45,7 @@ public class ToolTariffBootstrap {
     private final ToolTariffRepository tariffRepository;
     private final ConnectorRegistry connectorRegistry;
 
+    @Order(1)
     @EventListener(ApplicationReadyEvent.class)
     public void bootstrap() {
         bootstrap(loadSeed());

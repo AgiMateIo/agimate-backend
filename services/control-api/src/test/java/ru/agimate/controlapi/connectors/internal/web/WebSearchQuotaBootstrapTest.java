@@ -7,6 +7,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.core.annotation.Order;
 import ru.agimate.controlapi.database.entities.LlmQuota;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
@@ -16,10 +17,13 @@ import ru.agimate.controlapi.database.repositories.LlmQuotaRepository;
 import ru.agimate.controlapi.service.usage.Points;
 import ru.agimate.controlapi.service.usage.ToolPrice;
 import ru.agimate.controlapi.service.usage.ToolPricer;
+import ru.agimate.controlapi.service.usage.ToolTariffBootstrap;
 
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -110,6 +114,18 @@ class WebSearchQuotaBootstrapTest {
         bootstrap.bootstrap(DAILY_LIMIT);
 
         verify(quotaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("@Order ставит сид тарифов раньше расчёта квоты")
+    void tariffSeedRunsBeforeQuota() throws NoSuchMethodException {
+        Order tariff = ToolTariffBootstrap.class.getMethod("bootstrap").getAnnotation(Order.class);
+        Order quota = WebSearchQuotaBootstrap.class.getMethod("bootstrap").getAnnotation(Order.class);
+
+        assertNotNull(tariff, "сид тарифов должен быть упорядочен");
+        assertNotNull(quota, "расчёт квоты должен быть упорядочен");
+        assertTrue(tariff.value() < quota.value(),
+                "квота не должна читать тариф, который ещё не засеян в этом запуске");
     }
 
     private void givenPrice(Points points) {
