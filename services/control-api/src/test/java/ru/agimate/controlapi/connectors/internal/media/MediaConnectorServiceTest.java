@@ -48,14 +48,15 @@ class MediaConnectorServiceTest {
     }
 
     @Test
-    @DisplayName("генерация и редактирование невоспроизводимы: повтор после сбоя оплатил бы модель дважды")
+    @DisplayName("генерация и редактирование невоспроизводимы: повтор оплатил бы провайдера дважды")
     void generationIsNonReplayable() {
         for (String tool : List.of("gen_image", "edit_image", "combine_images")) {
             ToolExecutionPolicy policy = handler.executionPolicy(tool, Map.of());
 
             assertEquals(ToolExecutionPolicy.Kind.NON_REPLAYABLE, policy.kind(), tool);
-            assertEquals(Duration.ofSeconds(MediaToolService.GENERATION_TIMEOUT_SECONDS),
-                    policy.executionTimeout(), tool);
+            // Worst case of the transport is 45 minutes (a 25-minute read or a 20-minute poll budget
+            // plus a 25-minute read); a shorter deadline would drop a late, already-paid image.
+            assertEquals(Duration.ofMinutes(50), policy.executionTimeout(), tool);
         }
     }
 

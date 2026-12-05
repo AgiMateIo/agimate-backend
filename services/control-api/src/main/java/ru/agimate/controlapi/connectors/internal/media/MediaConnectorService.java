@@ -22,7 +22,15 @@ public class MediaConnectorService extends BaseConnectorHandler implements Inter
 
     public static final String CONNECTOR_CODE = "media";
 
-    /** Generation charges a model call the platform cannot get back — a replay would bill twice. */
+    /**
+     * Deadline of the whole generation attempt, past which recovery declares the row {@code unknown}.
+     * The transport's worst case is a 25-minute synchronous read or a 20-minute poll budget on top of
+     * a 25-minute read — 45 minutes. The tool's own timeout is a display-and-detach budget; the policy
+     * deadline must exceed the transport, or a late image would be dropped after the provider was paid.
+     */
+    static final Duration GENERATION_POLICY_BUDGET = Duration.ofMinutes(50);
+
+    /** Generation pays a model call the platform cannot get back — a replay pays the provider twice. */
     private static final Set<String> GENERATION_TOOLS =
             Set.of("gen_image", "edit_image", "combine_images");
 
@@ -56,15 +64,15 @@ public class MediaConnectorService extends BaseConnectorHandler implements Inter
     }
 
     /**
-     * Generation is dispatched at most once: repeating a paid image call after a crash would bill the
-     * user twice. Vision is read-only and safe to repeat.
+     * Generation is dispatched at most once: a replay would pay the provider twice and could return a
+     * different image. The journal keys on the log row's id, so the charge itself is already
+     * idempotent — the repeat is what must not happen. Vision is read-only and safe to repeat.
      */
     @Override
     public ToolExecutionPolicy executionPolicy(String toolName, Map<String, Object> input) {
         if (!GENERATION_TOOLS.contains(toolName)) {
             return super.executionPolicy(toolName, input);
         }
-        return ToolExecutionPolicy.nonReplayable(
-                Duration.ofSeconds(MediaToolService.GENERATION_TIMEOUT_SECONDS));
+        return ToolExecutionPolicy.nonReplayable(GENERATION_POLICY_BUDGET);
     }
 }
