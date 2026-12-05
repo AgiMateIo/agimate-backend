@@ -89,6 +89,14 @@ public class ModelDefaultsService {
             throw new NotFoundStatusException(
                     "The model is not in the shipped snapshot: " + row.getModel());
         }
+        // The seed path leaves MANUAL prices alone on purpose; a reset must let the snapshot win
+        // outright, so the hand-set prices are dropped before the row is applied.
+        row.setPriceOrigin(null);
+        row.setInputPointsPerMtok(null);
+        row.setOutputPointsPerMtok(null);
+        row.setCacheReadPointsPerMtok(null);
+        row.setCacheWritePointsPerMtok(null);
+        row.setCallPoints(null);
         LlmModelDefaultsBootstrap.apply(row, entry);
         row.setManual(false);
         return save(row);

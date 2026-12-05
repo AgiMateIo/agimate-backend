@@ -31,11 +31,11 @@ public record UpdateModelDefaultRequest(
 
         @Size(max = 8)
         @Schema(description = "Input modalities: text, image, audio, video, file")
-        List<@Pattern(regexp = "text|image|audio|video|file") String> inputModalities,
+        List<@NotBlank @Pattern(regexp = "text|image|audio|video|file") String> inputModalities,
 
         @Size(max = 8)
         @Schema(description = "Output modalities")
-        List<@Pattern(regexp = "text|image|audio|video|file") String> outputModalities,
+        List<@NotBlank @Pattern(regexp = "text|image|audio|video|file") String> outputModalities,
 
         @Size(max = 32)
         @Schema(description = "Request parameters the model accepts; max_tokens or "

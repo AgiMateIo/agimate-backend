@@ -122,6 +122,30 @@ class ModelDefaultsServiceTest {
     }
 
     @Test
+    @DisplayName("сброс перебивает ручные цены строки, помеченной MANUAL")
+    void resetOverridesManualPrices() {
+        LlmModelDefaults row = row(SHIPPED.model());
+        row.setManual(true);
+        row.setPriceOrigin(PriceOrigin.MANUAL);
+        row.setInputPointsPerMtok(new BigDecimal("999"));
+        row.setCallPoints(new BigDecimal("999"));
+        when(repository.findById(ROW_ID)).thenReturn(Optional.of(row));
+        when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        LlmModelDefaults expected = LlmModelDefaultsBootstrap.apply(
+                LlmModelDefaults.builder().model(SHIPPED.model()).build(), SHIPPED);
+
+        service.reset(ROW_ID);
+
+        assertEquals(expected.getInputPointsPerMtok(), row.getInputPointsPerMtok());
+        assertEquals(expected.getOutputPointsPerMtok(), row.getOutputPointsPerMtok());
+        assertEquals(expected.getCacheReadPointsPerMtok(), row.getCacheReadPointsPerMtok());
+        assertEquals(expected.getCacheWritePointsPerMtok(), row.getCacheWritePointsPerMtok());
+        assertEquals(expected.getCallPoints(), row.getCallPoints());
+        assertEquals(expected.getPriceOrigin(), row.getPriceOrigin());
+        assertFalse(row.isManual());
+    }
+
+    @Test
     @DisplayName("сброс модели вне снапшота — 404: восстанавливать нечего")
     void resetOfUnshippedModelIsNotFound() {
         LlmModelDefaults row = row("acme/private-model");
