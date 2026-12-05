@@ -85,16 +85,10 @@ class LlmModelDefaultsBootstrapTest {
     @DisplayName("совпадающая строка не переписывается")
     void skipsUnchangedRow() {
         LlmModelDefaultsSeedEntry seeded = SEED.getFirst();
-        LlmModelDefaults same = LlmModelDefaults.builder()
-                .id(UUID.randomUUID())
-                .model(seeded.model())
-                .displayName(seeded.displayName())
-                .contextWindow(seeded.contextWindow())
-                .maxOutputTokens(seeded.maxOutputTokens())
-                .inputModalities(seeded.inputModalities())
-                .outputModalities(seeded.outputModalities())
-                .supportedParameters(seeded.supportedParameters())
-                .build();
+        // apply, not a hand-built copy: the snapshot now carries prices, and a row missing them is
+        // a difference the bootstrap must write back.
+        LlmModelDefaults same = LlmModelDefaultsBootstrap.apply(
+                LlmModelDefaults.builder().id(UUID.randomUUID()).model(seeded.model()).build(), seeded);
         when(modelDefaultsRepository.findAll()).thenReturn(List.of(same));
 
         bootstrap.bootstrap();

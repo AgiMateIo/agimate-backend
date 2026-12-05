@@ -125,7 +125,9 @@ class LlmModelDefaultsSeedTest {
         assertEquals(new BigDecimal("3.75"), priced.cacheWriteUsdPerMtok());
         assertEquals(new BigDecimal("0.02"), priced.callUsd());
 
-        assertFalse(ENTRIES.getFirst().hasPrice(), "снапшот без цен по-прежнему допустим");
+        assertFalse(new LlmModelDefaultsSeedEntry("fixture/unpriced", null, null, null, null, null,
+                        null, null, null, null, null, null).hasPrice(),
+                "цена необязательна: запись без единого ценового поля допустима");
     }
 
     private static void assertNotEmptyOrNull(List<String> values, String model, String field) {
