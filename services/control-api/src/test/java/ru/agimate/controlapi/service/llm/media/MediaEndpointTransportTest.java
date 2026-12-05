@@ -227,5 +227,15 @@ class MediaEndpointTransportTest {
             assertNull(MediaEndpointTransport.costRub(
                     Map.of("usage", Map.of("cost_rub", new BigDecimal("1000001")))));
         }
+
+        @Test
+        @DisplayName("огромный показатель степени: отвергается без исключения и без гигантской строки")
+        void hugeExponentIsRejected() {
+            // 1E+999999999 would be a gigabyte as a plain string; the warning logs it in scientific form.
+            assertNull(MediaEndpointTransport.costRub(Map.of("usage", Map.of("cost_rub", "1e999999999"))));
+            // A 102-character literal is refused before BigDecimal ever sees it.
+            assertNull(MediaEndpointTransport.costRub(
+                    Map.of("usage", Map.of("cost_rub", "1e" + "9".repeat(100)))));
+        }
     }
 }

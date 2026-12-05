@@ -50,6 +50,8 @@ public class MediaEndpointTransport implements MediaTransport {
     private static final Duration POLL_INTERVAL = Duration.ofSeconds(5);
     private static final Duration POLL_BUDGET = Duration.ofMinutes(20);
     private static final int ERROR_BODY_PREVIEW = 300;
+    /** Bounds a price literal before it reaches {@code BigDecimal}: a longer one is not a price. */
+    private static final int MAX_COST_TEXT_LENGTH = 64;
     private static final String STATUS_COMPLETED = "completed";
     /** Filled from the call, never from the model's declaration. */
     private static final Set<String> CALLER_OWNED_PARAMS = Set.of("prompt", "images");
@@ -257,16 +259,23 @@ public class MediaEndpointTransport implements MediaTransport {
                 : value instanceof String text ? parse(text.strip()) : null;
         if (cost != null && (cost.signum() <= 0
                 || cost.compareTo(LlmUsageReport.MAX_REPORTED_COST_RUB) > 0)) {
+            // toString, never toPlainString: a negative scale such as 1E+999999999 would otherwise
+            // materialize a gigabyte-long log line.
             log.warn("media provider reported an unusable cost_rub={}; falling back to price tables",
-                    cost.toPlainString());
+                    cost.toString());
             return null;
         }
         return cost;
     }
 
     private static BigDecimal parse(String value) {
+        // Reject an absurd literal before BigDecimal exists: a huge exponent is cheap to parse but
+        // becomes a giant number the moment it is expanded.
+        if (value.isEmpty() || value.length() > MAX_COST_TEXT_LENGTH) {
+            return null;
+        }
         try {
-            return value.isEmpty() ? null : new BigDecimal(value);
+            return new BigDecimal(value);
         } catch (NumberFormatException e) {
             return null;
         }
