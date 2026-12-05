@@ -163,8 +163,8 @@
             <column name="tool_name" type="TEXT"/>
             <column name="connection_id" type="UUID"/>
             <column name="points" type="NUMERIC(20,6)"/>
-            <!-- PricingMode ordinal: REPORTED, ESTIMATE, ESTIMATE_FALLBACK, FREE. -->
-            <column name="pricing_mode" type="SMALLINT"/>
+            <!-- REPORTED, ESTIMATE, ESTIMATE_FALLBACK or FREE; TEXT as every other enum. -->
+            <column name="pricing_mode" type="TEXT"/>
             <column name="cost_rub" type="NUMERIC(20,6)"/>
             <column name="rub_per_usd" type="NUMERIC(20,6)"/>
         </addColumn>

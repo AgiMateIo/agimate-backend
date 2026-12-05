@@ -96,9 +96,9 @@ public class LlmUsageLog extends BaseEntity {
     @Column(name = "points", precision = 20, scale = 6)
     private BigDecimal points;
 
-    /** Ordinal of {@link PricingMode} — the journal stays numeric, unlike the TEXT enums. */
-    @Enumerated(EnumType.ORDINAL)
-    @Column(name = "pricing_mode", columnDefinition = "SMALLINT")
+    /** Stored as text: an ordinal would silently corrupt history if {@link PricingMode} reorders. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "pricing_mode", columnDefinition = "TEXT")
     private PricingMode pricingMode;
 
     /** The provider-reported amount in rubles; present only for {@link PricingMode#REPORTED}. */
