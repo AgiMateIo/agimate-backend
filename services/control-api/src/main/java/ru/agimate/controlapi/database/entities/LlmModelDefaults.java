@@ -14,14 +14,16 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * A curated capability fallback for models whose parameters cannot be discovered (providers such as
- * OpenAI and Anthropic return bare ids from {@code /models}). Global by first-party model id — that
- * id is unambiguous and there is no routing between hosters (aggregators do return metadata and
- * never reach this fallback).
+ * A curated capability and price fallback for models whose parameters cannot be discovered
+ * (providers such as OpenAI and Anthropic return bare ids from {@code /models}). Global by
+ * first-party model id — that id is unambiguous and there is no routing between hosters (aggregators
+ * do return metadata and never reach this fallback).
  *
- * <p>Fallback-only and per-field: during {@code refreshModels} the null fields of discovery are
- * filled in from here (discovered wins). A missing row means capabilities are {@code unknown}, just
- * as without the reference table — no mandatory synchronisation with {@link LlmProviderModel}.
+ * <p>Fallback-only and per-field: during {@code refreshModels} the null capability fields of
+ * discovery are filled in from here (discovered wins), and {@code LlmPricer} reads a curated price
+ * only when the provider's own row has none. The seed owns the price unless {@code price_origin} is
+ * {@code MANUAL}. A missing row means capabilities are {@code unknown}, just as without the
+ * reference table — no mandatory synchronisation with {@link LlmProviderModel}.
  */
 @Entity
 @Table(name = "llm_model_defaults", uniqueConstraints = {

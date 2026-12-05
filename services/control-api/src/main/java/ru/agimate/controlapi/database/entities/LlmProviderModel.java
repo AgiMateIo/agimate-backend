@@ -118,7 +118,10 @@ public class LlmProviderModel extends BaseEntity {
     @Column(name = "call_points", precision = 20, scale = 6)
     private BigDecimal callPoints;
 
-    /** {@code PROVIDER} for prices discovered from {@code raw_metadata}, never {@code MANUAL} here. */
+    /**
+     * {@code PROVIDER} for prices discovered from {@code raw_metadata}; {@code MANUAL} is entered by
+     * hand and discovery never overwrites it.
+     */
     @Enumerated(EnumType.STRING)
     @Column(name = "price_origin", columnDefinition = "TEXT")
     private PriceOrigin priceOrigin;
