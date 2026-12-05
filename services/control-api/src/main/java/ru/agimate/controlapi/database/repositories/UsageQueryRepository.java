@@ -28,8 +28,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT agent_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
-                   -- metric excludes it too, so the report must match the quota it explains.
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the tokens metric
+                   -- of the meter excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -46,8 +46,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT model AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
-                   -- metric excludes it too, so the report must match the quota it explains.
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the tokens metric
+                   -- of the meter excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -65,8 +65,8 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT connection_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's tokens
-                   -- metric excludes it too, so the report must match the quota it explains.
+                   -- cache_read_tokens stays out: a cache hit is nearly free, and the tokens metric
+                   -- of the meter excludes it too, so the report must match the quota it explains.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
