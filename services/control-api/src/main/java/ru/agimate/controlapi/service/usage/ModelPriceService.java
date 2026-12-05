@@ -7,7 +7,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceProviderResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.UpdateModelPriceRequest;
 import ru.agimate.controlapi.database.entities.LlmProvider;
@@ -43,18 +42,10 @@ public class ModelPriceService {
     private final LlmProviderRepository providerRepository;
     private final LlmPricer pricer;
 
-    /** The provider picker of the admin screen: the platform's own providers, in creation order. */
-    public List<ModelPriceProviderResponse> providers() {
-        return providerRepository.findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID)
-                .stream()
-                .map(provider -> new ModelPriceProviderResponse(provider.getId(), provider.getName()))
-                .toList();
-    }
-
     public Page<ModelPriceResponse> list(UUID providerId, String search, Pageable pageable) {
         List<UUID> providerIds;
         if (providerId == null) {
-            providerIds = providers().stream().map(ModelPriceProviderResponse::id).toList();
+            providerIds = platformProviderIds();
         } else {
             providerIds = List.of(requirePlatformProvider(providerId).getId());
         }
@@ -72,14 +63,14 @@ public class ModelPriceService {
 
     /** Replaces the row's hand-entered prices entirely; a null field inherits instead of pricing. */
     @Transactional
-    public ModelPriceResponse update(UUID modelRowId, UpdateModelPriceRequest request) {
+    public ModelPriceResponse update(UUID providerId, UUID modelRowId, UpdateModelPriceRequest request) {
         if (request.inputPointsPerMtok() == null && request.outputPointsPerMtok() == null
                 && request.cacheReadPointsPerMtok() == null
                 && request.cacheWritePointsPerMtok() == null && request.callPoints() == null) {
             throw new BadRequestStatusException(
                     "At least one price is required; reset restores the provider's own prices");
         }
-        LlmProviderModel row = require(modelRowId);
+        LlmProviderModel row = rowIdIn(providerId, modelRowId);
         LlmProvider provider = requirePlatformProvider(row.getLlmProviderId());
         row.setInputPointsPerMtok(request.inputPointsPerMtok());
         row.setOutputPointsPerMtok(request.outputPointsPerMtok());
@@ -97,8 +88,8 @@ public class ModelPriceService {
      * curated defaults to fill.
      */
     @Transactional
-    public ModelPriceResponse reset(UUID modelRowId) {
-        LlmProviderModel row = require(modelRowId);
+    public ModelPriceResponse reset(UUID providerId, UUID modelRowId) {
+        LlmProviderModel row = rowIdIn(providerId, modelRowId);
         LlmProvider provider = requirePlatformProvider(row.getLlmProviderId());
         Optional<PricingParser.PriceRates> rates = PricingParser.parse(row.getRawMetadata());
         row.setInputPointsPerMtok(rates.map(PricingParser.PriceRates::inputPointsPerMtok).orElse(null));
@@ -114,6 +105,23 @@ public class ModelPriceService {
     private LlmProviderModel require(UUID modelRowId) {
         return providerModelRepository.findById(modelRowId)
                 .orElseThrow(() -> new NotFoundStatusException("Model not found: " + modelRowId));
+    }
+
+    /** The path's provider must own the row — a row cannot be edited under someone else's provider. */
+    private LlmProviderModel rowIdIn(UUID providerId, UUID modelRowId) {
+        LlmProviderModel row = require(modelRowId);
+        if (!row.getLlmProviderId().equals(providerId)) {
+            throw new NotFoundStatusException("Model " + modelRowId + " of provider " + providerId
+                    + " not found");
+        }
+        return row;
+    }
+
+    private List<UUID> platformProviderIds() {
+        return providerRepository.findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID)
+                .stream()
+                .map(LlmProvider::getId)
+                .toList();
     }
 
     /** A user-owned provider is not the operator's price sheet; it answers 404 like a missing one. */

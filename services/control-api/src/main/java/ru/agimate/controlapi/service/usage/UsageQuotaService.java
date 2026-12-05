@@ -18,8 +18,14 @@ import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ToolScope;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * CRUD of the canonical quota — one row per {@link QuotaScope}, window and metric. The scope is a
@@ -89,6 +95,72 @@ public class UsageQuotaService {
         log.info("Created usage quota id={} scope={} window={} metric={} limit={}",
                 quota.getId(), scope, window, metric, limitAmount);
         return quota;
+    }
+
+    /** One desired row of a replaced quota set. */
+    public record QuotaSpec(SlidingWindow window, QuotaMetric metric, long limitAmount) {
+    }
+
+    /**
+     * Replaces the purpose's whole quota set: rows missing from {@code specs} are deleted, present
+     * ones are upserted. The admin form edits every window at once, and a row-per-window API would
+     * make the client carry quota ids it does not know. A duplicate window and metric is a client
+     * error, not a silent merge.
+     */
+    @Transactional
+    public List<UsageQuota> replace(LlmScope scope, List<QuotaSpec> specs) {
+        Set<WindowMetric> requested = new HashSet<>();
+        for (QuotaSpec spec : specs) {
+            if (spec.limitAmount() < 1) {
+                throw new BadRequestStatusException("Quota limit must be positive");
+            }
+            if (!requested.add(new WindowMetric(spec.window(), spec.metric()))) {
+                throw new BadRequestStatusException(
+                        "Duplicate window and metric in the quota set");
+            }
+        }
+
+        List<UsageQuota> existing = list(scope);
+        Map<WindowMetric, UsageQuota> byKey = existing.stream().collect(Collectors.toMap(
+                quota -> new WindowMetric(quota.getWindow(), quota.getMetric()), Function.identity()));
+
+        List<UsageQuota> toSave = new ArrayList<>();
+        for (QuotaSpec spec : specs) {
+            UsageQuota row = byKey.get(new WindowMetric(spec.window(), spec.metric()));
+            if (row == null) {
+                toSave.add(UsageQuota.builder()
+                        .resource(UsageResource.LLM)
+                        .modelPurpose(scope.purpose().name())
+                        .window(spec.window())
+                        .metric(spec.metric())
+                        .limitAmount(spec.limitAmount())
+                        .build());
+            } else if (row.getLimitAmount() != spec.limitAmount()) {
+                row.setLimitAmount(spec.limitAmount());
+                toSave.add(row);
+            }
+        }
+        List<UsageQuota> toDelete = existing.stream()
+                .filter(quota -> !requested.contains(
+                        new WindowMetric(quota.getWindow(), quota.getMetric())))
+                .toList();
+
+        quotaRepository.deleteAll(toDelete);
+        quotaRepository.saveAll(toSave);
+        log.info("Replaced usage quotas scope={} written={} removed={}",
+                scope, toSave.size(), toDelete.size());
+        return list(scope);
+    }
+
+    /** Removes every quota of the scope — the «no limits» state. */
+    @Transactional
+    public void deleteAll(LlmScope scope) {
+        List<UsageQuota> existing = list(scope);
+        quotaRepository.deleteAll(existing);
+        log.info("Deleted usage quotas scope={} removed={}", scope, existing.size());
+    }
+
+    private record WindowMetric(SlidingWindow window, QuotaMetric metric) {
     }
 
     @Transactional

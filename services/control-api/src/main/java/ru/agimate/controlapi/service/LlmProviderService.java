@@ -84,6 +84,21 @@ public class LlmProviderService {
         return result;
     }
 
+    /** The platform's own providers — the admin namespace never mixes in the admin's personal rows. */
+    public List<LlmProviderResponse> listPlatformProviders() {
+        return llmProviderRepository
+                .findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID).stream()
+                .map(LlmProviderResponse::from)
+                .toList();
+    }
+
+    /** 404 for a row that is not the platform's: the admin namespace owns only those. */
+    public LlmProvider requirePlatform(UUID id) {
+        return llmProviderRepository.findById(id)
+                .filter(LlmProviderService::isPlatform)
+                .orElseThrow(() -> new NotFoundStatusException("Platform LLM provider not found"));
+    }
+
     public LlmProviderResponse getForUser(UUID id, UUID userId, boolean admin) {
         return LlmProviderResponse.from(requireOwnedOrPlatformAdmin(id, userId, admin));
     }
@@ -225,7 +240,7 @@ public class LlmProviderService {
         if (purposePriority != null) {
             if (isPlatform(provider)) {
                 throw new BadRequestStatusException("Platform providers have no purpose lists; "
-                        + "configure platform purposes via /manage/admin/platform-llms");
+                        + "configure platform purposes via /manage/admin/llm/purposes");
             }
             validatePurposePriority(purposePriority);
             validateModelsKnown(provider, purposePriority.values().stream()

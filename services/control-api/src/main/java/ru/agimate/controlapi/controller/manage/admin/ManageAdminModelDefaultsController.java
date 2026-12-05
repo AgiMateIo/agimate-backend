@@ -38,7 +38,7 @@ import java.util.UUID;
                 + "nothing (ADMIN)")
 public class ManageAdminModelDefaultsController {
 
-    public static final String PATH = ManageAdminPaths.PREFIX + "/llm-model-defaults";
+    public static final String PATH = ManageAdminPaths.PREFIX + "/llm/default-models";
 
     private final ModelDefaultsService modelDefaultsService;
 

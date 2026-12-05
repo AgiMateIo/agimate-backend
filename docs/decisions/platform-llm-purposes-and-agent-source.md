@@ -97,12 +97,12 @@ CREATE INDEX idx_platform_llms_llm_provider_id ON platform_llms(llm_provider_id)
 
 - `POST /manage/llm-providers/platform` — создать платформенного провайдера: добавляется `name`
   (уникально среди системных), убирается `purposePriority`, строка создаётся выключенной.
-- `GET /manage/admin/platform-llms/` — плоский список привязок в порядке назначений и `priority`.
+- `GET /manage/admin/llm/purposes/` — плоский список привязок в порядке назначений и `priority`.
   Строки самодостаточные: `llmProviderId`, `providerName`, `providerType`, `purpose`, `priority`,
   `model` — админской странице не нужен отдельный join.
-- `PUT /manage/admin/platform-llms/{purpose}` — заменить цепочку списком привязок; `[]` равносилен
+- `PUT /manage/admin/llm/purposes/{purpose}` — заменить цепочку списком привязок; `[]` равносилен
   `DELETE`, на пустом назначении с непустым списком создаёт цепочку.
-- `DELETE /manage/admin/platform-llms/{purpose}` — снять назначение; на пустом назначении — 404, как
+- `DELETE /manage/admin/llm/purposes/{purpose}` — снять назначение; на пустом назначении — 404, как
   в `AgentLlmService.delete`.
 
 `/manage/admin` целиком закрыт ролью ADMIN в `SecurityConfig`, поэтому `@PreAuthorize` не нужен.

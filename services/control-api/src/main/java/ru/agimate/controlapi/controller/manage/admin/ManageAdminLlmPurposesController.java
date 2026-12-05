@@ -18,12 +18,12 @@ import java.util.List;
  * {@code ROLE_ADMIN} in {@code SecurityConfig}, so no method-level {@code @PreAuthorize} is needed.
  */
 @RestController
-@RequestMapping(ManageAdminPlatformLlmController.PATH)
+@RequestMapping(ManageAdminLlmPurposesController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Platform LLM purposes", description = "Ordered platform model chains per purpose (ADMIN)")
-public class ManageAdminPlatformLlmController {
+public class ManageAdminLlmPurposesController {
 
-    public static final String PATH = ManageAdminPaths.PREFIX + "/platform-llms";
+    public static final String PATH = ManageAdminPaths.PREFIX + "/llm/purposes";
 
     private final PlatformLlmService platformLlmService;
 

@@ -9,7 +9,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceProviderResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.UpdateModelPriceRequest;
 import ru.agimate.controlapi.database.entities.LlmProvider;
@@ -97,17 +96,6 @@ class ModelPriceServiceTest {
     }
 
     @Test
-    @DisplayName("провайдеров для выбора берёт из платформенных")
-    void providersArePlatformOnly() {
-        when(providerRepository.findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID))
-                .thenReturn(List.of(platformProvider()));
-
-        List<ModelPriceProviderResponse> providers = service.providers();
-
-        assertEquals(List.of(new ModelPriceProviderResponse(PROVIDER_ID, "Platform provider")), providers);
-    }
-
-    @Test
     @DisplayName("чужой BYOK-провайдер не входит в прайс-лист оператора")
     void userOwnedProviderIsNotFound() {
         when(providerRepository.findById(PROVIDER_ID))
@@ -124,7 +112,7 @@ class ModelPriceServiceTest {
         when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
         when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
 
-        service.update(MODEL_ROW_ID, new UpdateModelPriceRequest(
+        service.update(PROVIDER_ID, MODEL_ROW_ID, new UpdateModelPriceRequest(
                 new BigDecimal("1000"), null, null, null, new BigDecimal("5")));
 
         assertEquals(new BigDecimal("1000"), row.getInputPointsPerMtok());
@@ -141,7 +129,22 @@ class ModelPriceServiceTest {
     void updateWithoutAnyPriceIsRejected() {
         UpdateModelPriceRequest empty = new UpdateModelPriceRequest(null, null, null, null, null);
 
-        assertThrows(BadRequestStatusException.class, () -> service.update(MODEL_ROW_ID, empty));
+        assertThrows(BadRequestStatusException.class, () -> service.update(PROVIDER_ID, MODEL_ROW_ID, empty));
+        verify(modelRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("строку нельзя править или сбрасывать через чужого провайдера")
+    void rowMustBelongToTheProviderInThePath() {
+        when(modelRepository.findById(MODEL_ROW_ID)).thenReturn(Optional.of(modelRow()));
+        UUID otherProvider = UUID.randomUUID();
+        UpdateModelPriceRequest request =
+                new UpdateModelPriceRequest(new BigDecimal("1"), null, null, null, null);
+
+        assertThrows(NotFoundStatusException.class,
+                () -> service.update(otherProvider, MODEL_ROW_ID, request));
+        assertThrows(NotFoundStatusException.class,
+                () -> service.reset(otherProvider, MODEL_ROW_ID));
         verify(modelRepository, never()).save(any());
     }
 
@@ -158,7 +161,7 @@ class ModelPriceServiceTest {
         when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
         when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
 
-        service.reset(MODEL_ROW_ID);
+        service.reset(PROVIDER_ID, MODEL_ROW_ID);
 
         assertEquals(new BigDecimal("100.000000"), row.getInputPointsPerMtok());
         assertEquals(new BigDecimal("200.000000"), row.getOutputPointsPerMtok());
@@ -176,7 +179,7 @@ class ModelPriceServiceTest {
         when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
         when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
 
-        service.reset(MODEL_ROW_ID);
+        service.reset(PROVIDER_ID, MODEL_ROW_ID);
 
         assertNull(row.getInputPointsPerMtok());
         assertNull(row.getCallPoints());

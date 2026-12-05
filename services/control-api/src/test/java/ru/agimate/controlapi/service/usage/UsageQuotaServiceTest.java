@@ -300,4 +300,91 @@ class UsageQuotaServiceTest {
             verify(quotaRepository).delete(row);
         }
     }
+
+    @Nested
+    @DisplayName("замена набора квот назначения")
+    class ReplacePurposeQuotas {
+
+        private final LlmScope chat = new LlmScope(LlmPurpose.CHAT);
+
+        @Test
+        @DisplayName("меняет лимит существующей строки, удаляет лишнюю, создаёт недостающую")
+        void replacesTheWholeSet() {
+            UsageQuota changed = quota(SlidingWindow.DAY, QuotaMetric.POINTS, 10);
+            UsageQuota removed = quota(SlidingWindow.WEEK, QuotaMetric.POINTS, 20);
+            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
+                    .thenReturn(List.of(changed, removed));
+            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.replace(chat, List.of(
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 99),
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.MONTH, QuotaMetric.TOKENS, 5000)));
+
+            assertEquals(99L, changed.getLimitAmount());
+            verify(quotaRepository).deleteAll(List.of(removed));
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<UsageQuota>> saved = ArgumentCaptor.forClass(List.class);
+            verify(quotaRepository).saveAll(saved.capture());
+            assertEquals(2, saved.getValue().size());
+            UsageQuota created = saved.getValue().get(1);
+            assertEquals(UsageResource.LLM, created.getResource());
+            assertEquals("CHAT", created.getModelPurpose());
+            assertEquals(SlidingWindow.MONTH, created.getWindow());
+            assertEquals(QuotaMetric.TOKENS, created.getMetric());
+            assertEquals(5000L, created.getLimitAmount());
+        }
+
+        @Test
+        @DisplayName("дубль окна и метрики в теле — 400, база не трогается")
+        void duplicateInRequestIsRejected() {
+            assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 1),
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 2))));
+            verifyNoInteractions(quotaRepository);
+        }
+
+        @Test
+        @DisplayName("неположительный лимит в теле — 400")
+        void nonPositiveLimitIsRejected() {
+            assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
+                    new UsageQuotaService.QuotaSpec(SlidingWindow.DAY, QuotaMetric.POINTS, 0))));
+            verifyNoInteractions(quotaRepository);
+        }
+
+        @Test
+        @DisplayName("пустой набор удаляет все квоты назначения")
+        void emptySetRemovesEverything() {
+            UsageQuota first = quota(SlidingWindow.DAY, QuotaMetric.POINTS, 10);
+            UsageQuota second = quota(SlidingWindow.MONTH, QuotaMetric.TOKENS, 5000);
+            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
+                    .thenReturn(List.of(first, second));
+            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.replace(chat, List.of());
+
+            verify(quotaRepository).deleteAll(List.of(first, second));
+        }
+
+        @Test
+        @DisplayName("deleteAll снимает все квоты назначения")
+        void deleteAllRemovesRows() {
+            UsageQuota first = quota(SlidingWindow.DAY, QuotaMetric.POINTS, 10);
+            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
+                    .thenReturn(List.of(first));
+
+            service.deleteAll(chat);
+
+            verify(quotaRepository).deleteAll(List.of(first));
+        }
+
+        private UsageQuota quota(SlidingWindow window, QuotaMetric metric, long limit) {
+            return UsageQuota.builder()
+                    .resource(UsageResource.LLM)
+                    .modelPurpose(LlmPurpose.CHAT.name())
+                    .window(window)
+                    .metric(metric)
+                    .limitAmount(limit)
+                    .build();
+        }
+    }
 }

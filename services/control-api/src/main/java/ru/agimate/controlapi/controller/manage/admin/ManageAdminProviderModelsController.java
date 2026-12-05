@@ -17,43 +17,32 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.PageRequests;
 import ru.agimate.common.rest.PageResponse;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceProviderResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.ModelPriceResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.UpdateModelPriceRequest;
 import ru.agimate.controlapi.service.usage.ModelPriceService;
 
-import java.util.List;
 import java.util.UUID;
 
 /**
- * The operator's price sheet for models. Every row shows the effective price of each field and where
- * it came from; a hand-entered price beats discovery until it is reset back to it.
+ * The model registry of one platform provider, with the hand-entered price of each model. The
+ * provider in the path must own the model row — anything else is a 404, not a silent cross-provider
+ * edit.
  */
 @RestController
-@RequestMapping(ManageAdminModelPriceController.PATH)
+@RequestMapping(ManageAdminProviderModelsController.PATH)
 @RequiredArgsConstructor
-@Tag(name = "Admin: LLM model prices",
-        description = "Effective model prices with their sources, and the hand-entered override (ADMIN)")
-public class ManageAdminModelPriceController {
+@Tag(name = "Admin: provider models",
+        description = "Model prices of one platform provider (ADMIN)")
+public class ManageAdminProviderModelsController {
 
-    public static final String PATH = ManageAdminPaths.PREFIX + "/llm-model-prices";
+    public static final String PATH = ManageAdminPaths.PREFIX + "/llm/providers/{providerId}/models";
 
     private final ModelPriceService modelPriceService;
 
-    @Operation(summary = "List the platform providers whose models can be priced",
-            description = "The provider picker of the admin screen; user-owned (BYOK) providers are "
-                    + "out of scope")
-    @GetMapping("/providers/")
-    public SuccessResponse<List<ModelPriceProviderResponse>> providers() {
-        return SuccessResponse.ok(modelPriceService.providers());
-    }
-
-    @Operation(summary = "List model prices with each field's source",
-            description = "?providerId= narrows to one provider's models, ?search= matches the model id "
-                    + "case-insensitively; both optional, paged")
+    @Operation(summary = "List the provider's models with prices and each field's source")
     @GetMapping("/")
     public SuccessResponse<PageResponse<ModelPriceResponse>> list(
-            @RequestParam(required = false) UUID providerId,
+            @PathVariable UUID providerId,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
@@ -69,17 +58,21 @@ public class ManageAdminModelPriceController {
                     + "is required — reset restores the provider's own prices")
     @PutMapping("/{modelRowId}")
     public SuccessResponse<ModelPriceResponse> update(
+            @PathVariable UUID providerId,
             @PathVariable UUID modelRowId,
             @Valid @RequestBody UpdateModelPriceRequest request
     ) {
-        return SuccessResponse.ok(modelPriceService.update(modelRowId, request));
+        return SuccessResponse.ok(modelPriceService.update(providerId, modelRowId, request));
     }
 
     @Operation(summary = "Reset a model's prices to the provider's own",
             description = "Re-reads the prices the provider reported in its stored listing; fields it "
                     + "never priced fall back to the curated defaults")
     @DeleteMapping("/{modelRowId}")
-    public SuccessResponse<ModelPriceResponse> reset(@PathVariable UUID modelRowId) {
-        return SuccessResponse.ok(modelPriceService.reset(modelRowId));
+    public SuccessResponse<ModelPriceResponse> reset(
+            @PathVariable UUID providerId,
+            @PathVariable UUID modelRowId
+    ) {
+        return SuccessResponse.ok(modelPriceService.reset(providerId, modelRowId));
     }
 }
