@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import ru.agimate.controlapi.database.entities.LlmModelDefaults;
 import ru.agimate.controlapi.database.entities.LlmProviderModel;
+import ru.agimate.controlapi.database.enums.PriceOrigin;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
@@ -149,5 +150,46 @@ class LlmPricerTest {
         assertEquals(new BigDecimal("50.000000"),
                 price.pointsFor(1000, 1000, 0, 0).toBigDecimal());
         assertEquals(PricingMode.ESTIMATE, price.mode());
+    }
+
+    @Test
+    @DisplayName("detail называет источник каждого поля: MANUAL, SEED, FALLBACK, NONE")
+    void detailReportsFieldSources() {
+        when(providerModelRepository.findByLlmProviderIdAndModel(PROVIDER_ID, MODEL)).thenReturn(Optional.of(
+                LlmProviderModel.builder()
+                        .inputPointsPerMtok(new BigDecimal("500"))
+                        .priceOrigin(PriceOrigin.MANUAL)
+                        .build()));
+        when(defaultsRepository.findByModel(MODEL)).thenReturn(Optional.of(
+                LlmModelDefaults.builder()
+                        .outputPointsPerMtok(new BigDecimal("200"))
+                        .priceOrigin(PriceOrigin.SEED)
+                        .build()));
+
+        LlmPriceDetail detail = pricer.detail(PROVIDER_ID, MODEL);
+
+        assertEquals(new LlmPriceDetail.RatedPrice(new BigDecimal("500"), PriceSource.MANUAL),
+                detail.input());
+        assertEquals(new LlmPriceDetail.RatedPrice(new BigDecimal("200"), PriceSource.SEED),
+                detail.output());
+        assertEquals(PriceSource.FALLBACK, detail.cacheRead().source());
+        assertEquals(PriceSource.FALLBACK, detail.cacheWrite().source());
+        assertEquals(new BigDecimal("0"), detail.call().value());
+        assertEquals(PriceSource.NONE, detail.call().source());
+    }
+
+    @Test
+    @DisplayName("цена, найденная у провайдера, помечается PROVIDER, если она не ручная")
+    void providerPriceWithoutManualOriginIsProviderSourced() {
+        when(providerModelRepository.findByLlmProviderIdAndModel(PROVIDER_ID, MODEL)).thenReturn(Optional.of(
+                LlmProviderModel.builder()
+                        .inputPointsPerMtok(new BigDecimal("500"))
+                        .priceOrigin(PriceOrigin.PROVIDER)
+                        .build()));
+        when(defaultsRepository.findByModel(MODEL)).thenReturn(Optional.empty());
+
+        LlmPriceDetail detail = pricer.detail(PROVIDER_ID, MODEL);
+
+        assertEquals(PriceSource.PROVIDER, detail.input().source());
     }
 }
