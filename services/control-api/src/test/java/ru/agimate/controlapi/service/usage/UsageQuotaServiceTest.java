@@ -4,9 +4,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
@@ -29,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -207,6 +210,22 @@ class UsageQuotaServiceTest {
             for (SlidingWindow window : SlidingWindow.values()) {
                 service.create(new ProviderScope(PROVIDER_ID), window, QuotaMetric.POINTS, 1);
             }
+
+            ArgumentCaptor<UsageQuota> saved = ArgumentCaptor.forClass(UsageQuota.class);
+            verify(quotaRepository, times(SlidingWindow.values().length)).save(saved.capture());
+            assertEquals(List.of(SlidingWindow.values()), saved.getAllValues().stream()
+                    .map(UsageQuota::getWindow).toList());
+        }
+
+        @Test
+        @DisplayName("гонка с параллельным созданием: нарушение уникального ключа → 409, а не 500")
+        void concurrentDuplicateConflicts() {
+            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of());
+            when(quotaRepository.save(any()))
+                    .thenThrow(new DataIntegrityViolationException("uq_usage_quotas_key"));
+
+            assertThrows(ConflictStatusException.class, () -> service.create(
+                    new ProviderScope(PROVIDER_ID), SlidingWindow.DAY, QuotaMetric.POINTS, 100));
         }
     }
 

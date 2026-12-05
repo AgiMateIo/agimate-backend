@@ -3,9 +3,9 @@ package ru.agimate.controlapi.database.enums;
 import java.time.Duration;
 
 /**
- * Sliding window of a usage total or quota: the window always ends "now", so unlike {@link
- * UsageWindow} it has no calendar boundary. Units are fixed (a month is 30 days) to keep the sum
- * reproducible from the buckets it reads.
+ * Sliding window of a usage total or quota: the window always ends "now", so unlike a calendar
+ * window it has no boundary. Units are fixed (a month is 30 days) to keep the sum reproducible
+ * from the buckets it reads.
  */
 public enum SlidingWindow {
 

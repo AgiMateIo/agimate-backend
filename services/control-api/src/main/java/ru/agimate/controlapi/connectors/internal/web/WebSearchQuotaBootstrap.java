@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
@@ -72,14 +73,22 @@ public class WebSearchQuotaBootstrap {
         if (exists) {
             return;
         }
-        quotaRepository.save(UsageQuota.builder()
+        UsageQuota quota = UsageQuota.builder()
                 .resource(UsageResource.TOOL)
                 .connectorCode(CONNECTOR_CODE)
                 .toolName(TOOL_NAME)
                 .metric(QuotaMetric.POINTS)
                 .window(SlidingWindow.DAY)
                 .limitAmount(limitAmount)
-                .build());
-        log.info("Web search quota created: {} points/day", limitAmount);
+                .build();
+        try {
+            quotaRepository.save(quota);
+            log.info("Web search quota created: {} points/day", limitAmount);
+        } catch (DataIntegrityViolationException e) {
+            // Two cold-start replicas can both see no row and both insert; the loser violates
+            // uq_usage_quotas_key. The winner's row is exactly the quota this call wanted, so the
+            // conflict is success — and it must not fail ApplicationReadyEvent.
+            log.debug("Web search quota was created concurrently by another instance");
+        }
     }
 }

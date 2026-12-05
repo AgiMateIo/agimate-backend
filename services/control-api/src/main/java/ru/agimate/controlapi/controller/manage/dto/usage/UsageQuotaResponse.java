@@ -2,7 +2,6 @@ package ru.agimate.controlapi.controller.manage.dto.usage;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
@@ -21,7 +20,7 @@ public record UsageQuotaResponse(
         UsageResource resource,
 
         @Schema(description = "Purpose of a resource=LLM quota")
-        LlmPurpose modelPurpose,
+        String modelPurpose,
 
         @Schema(description = "Connector of a resource=TOOL quota")
         String connectorCode,
@@ -43,7 +42,9 @@ public record UsageQuotaResponse(
                 quota.getId(),
                 quota.getProviderId(),
                 quota.getResource(),
-                quota.getModelPurpose() == null ? null : LlmPurpose.valueOf(quota.getModelPurpose()),
+                // Stored text, not a parsed enum: a corrupt purpose is displayed as-is instead of
+                // failing the whole listing.
+                quota.getModelPurpose(),
                 quota.getConnectorCode(),
                 quota.getToolName(),
                 quota.getMetric(),

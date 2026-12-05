@@ -8,6 +8,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.annotation.Order;
+import org.springframework.dao.DataIntegrityViolationException;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.enums.QuotaMetric;
@@ -21,6 +22,7 @@ import ru.agimate.controlapi.service.usage.ToolTariffBootstrap;
 
 import java.math.BigDecimal;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -114,6 +116,20 @@ class WebSearchQuotaBootstrapTest {
         bootstrap.bootstrap(DAILY_LIMIT);
 
         verify(quotaRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("гонка двух холодных стартов: конфликт уникального ключа не роняет ApplicationReadyEvent")
+    void concurrentInsertIsTreatedAsCreated() {
+        givenPrice(Points.of(BigDecimal.ONE));
+        when(quotaRepository.existsByResourceAndConnectorCodeAndToolNameAndWindowAndMetric(
+                UsageResource.TOOL, CONNECTOR, TOOL, SlidingWindow.DAY, QuotaMetric.POINTS))
+                .thenReturn(false);
+        when(quotaRepository.save(any()))
+                .thenThrow(new DataIntegrityViolationException("uq_usage_quotas_key"));
+
+        assertDoesNotThrow(() -> bootstrap.bootstrap(DAILY_LIMIT));
+        verify(quotaRepository).save(any());
     }
 
     @Test

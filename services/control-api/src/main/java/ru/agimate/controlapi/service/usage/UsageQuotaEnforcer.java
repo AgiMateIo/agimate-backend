@@ -90,7 +90,15 @@ public class UsageQuotaEnforcer {
     }
 
     private static String purposeName(String purpose) {
-        return purpose == null ? "всех назначений" : switch (LlmPurpose.valueOf(purpose)) {
+        if (purpose == null) {
+            return "всех назначений";
+        }
+        LlmPurpose known = LlmPurpose.byNameOrNull(purpose);
+        if (known == null) {
+            // The text is only displayed: an unknown stored purpose shows as-is, never crashes.
+            return purpose;
+        }
+        return switch (known) {
             case CHAT -> "чата";
             case IMAGE -> "изображений";
             case VISION -> "распознавания изображений";

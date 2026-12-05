@@ -2,6 +2,7 @@ package ru.agimate.controlapi.service.usage;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.BadRequestStatusException;
@@ -77,7 +78,14 @@ public class UsageQuotaService {
                     .connectorCode(s.connectorCode())
                     .toolName(s.toolName());
         }
-        UsageQuota quota = quotaRepository.save(builder.build());
+        UsageQuota quota;
+        try {
+            quota = quotaRepository.save(builder.build());
+        } catch (DataIntegrityViolationException e) {
+            // The existence check races a concurrent create; the shape-specific unique key is the
+            // real guard, and the loser gets the same 409 as a sequential duplicate.
+            throw new ConflictStatusException("Quota for this scope, window and metric already exists");
+        }
         log.info("Created usage quota id={} scope={} window={} metric={} limit={}",
                 quota.getId(), scope, window, metric, limitAmount);
         return quota;
@@ -107,7 +115,13 @@ public class UsageQuotaService {
             return new ProviderScope(quota.getProviderId());
         }
         if (quota.getResource() == UsageResource.LLM) {
-            return new LlmScope(LlmPurpose.valueOf(quota.getModelPurpose()));
+            LlmPurpose purpose = LlmPurpose.byNameOrNull(quota.getModelPurpose());
+            if (purpose == null) {
+                // A typed purpose is required to build the scope, and this row cannot supply one.
+                throw new IllegalStateException(
+                        "Quota " + quota.getId() + " has an unknown model purpose");
+            }
+            return new LlmScope(purpose);
         }
         if (quota.getResource() == UsageResource.TOOL) {
             return new ToolScope(quota.getConnectorCode(), quota.getToolName());

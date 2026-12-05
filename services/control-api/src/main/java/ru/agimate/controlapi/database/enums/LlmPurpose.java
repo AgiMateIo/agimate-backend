@@ -32,6 +32,22 @@ public enum LlmPurpose {
     ROUTINE;
 
     /**
+     * Stored text to a constant, {@code null} when it is absent or unknown. Stored purposes are
+     * read back from the database, so a hand-edited or historical value must not throw on a listing.
+     */
+    public static LlmPurpose byNameOrNull(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (LlmPurpose purpose : values()) {
+            if (purpose.name().equals(name)) {
+                return purpose;
+            }
+        }
+        return null;
+    }
+
+    /**
      * A text purpose speaks chat/completions, where the registry defaults belong. Media endpoints
      * reject them, so the purpose decides — a new text purpose must be added here.
      */

@@ -37,7 +37,7 @@ class UsageReconciliationTaskTest {
     @BeforeEach
     void setUp() {
         properties = new UsageProperties();
-        properties.setCounterRetentionDays(30);
+        properties.setCounterRetentionDays(90);
         task = new UsageReconciliationTask(recoveryService, driftReporter, cleanupService, properties,
                 Clock.fixed(NOW.toInstant(UTC), UTC));
     }
@@ -53,7 +53,17 @@ class UsageReconciliationTaskTest {
 
             verify(recoveryService).recover(NOW.minusHours(24), UsageReconciliationTask.RECOVERY_LIMIT);
             verify(driftReporter).report(NOW.minusHours(24), NOW);
-            verify(cleanupService).purge(NOW.minusDays(30));
+            verify(cleanupService).purge(NOW.minusDays(90));
+        }
+
+        @Test
+        @DisplayName("порог хранения ниже окна месячной квоты поднимается до 31 дня")
+        void retentionIsClampedToTheLongestWindow() {
+            properties.setCounterRetentionDays(30);
+
+            task.reconcile();
+
+            verify(cleanupService).purge(NOW.minusDays(UsageProperties.MIN_COUNTER_RETENTION_DAYS));
         }
     }
 

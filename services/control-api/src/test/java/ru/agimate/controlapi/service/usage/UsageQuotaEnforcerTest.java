@@ -187,6 +187,21 @@ class UsageQuotaEnforcerTest {
 
             assertDoesNotThrow(() -> enforcer.check(new LlmScope(LlmPurpose.CHAT), USER_ID));
         }
+
+        @Test
+        @DisplayName("неизвестное сохранённое назначение выводится как есть, а не роняет проверку")
+        void unknownStoredPurposeIsDisplayedAsIs() {
+            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.CHAT.name()))
+                    .thenReturn(List.of(resourceQuota(UsageResource.LLM, "LEGACY_CHAT",
+                            null, null, SlidingWindow.DAY, QuotaMetric.POINTS, 10)));
+            when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.DAY))
+                    .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.check(new LlmScope(LlmPurpose.CHAT), USER_ID));
+
+            assertTrue(e.getMessage().contains("LEGACY_CHAT"), e.getMessage());
+        }
     }
 
     @Test
