@@ -37,6 +37,9 @@ public class ManageAdminProviderModelsController {
 
     public static final String PATH = ManageAdminPaths.PREFIX + "/llm/providers/{providerId}/models";
 
+    /** The model picker reads the whole provider listing, so this list allows larger pages. */
+    private static final int MAX_PAGE_SIZE = 500;
+
     private final ModelPriceService modelPriceService;
 
     @Operation(summary = "List the provider's models with prices and each field's source")
@@ -48,7 +51,7 @@ public class ManageAdminProviderModelsController {
             @RequestParam(defaultValue = "20") int size
     ) {
         Page<ModelPriceResponse> result = modelPriceService.list(providerId, search,
-                PageRequests.of(page, size, Sort.by("model").ascending()));
+                PageRequests.of(page, size, Sort.by("model").ascending(), MAX_PAGE_SIZE));
         return SuccessResponse.ok(PageResponse.from(result));
     }
 

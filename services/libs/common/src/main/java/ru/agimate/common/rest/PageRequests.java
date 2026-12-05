@@ -21,6 +21,11 @@ public final class PageRequests {
     }
 
     public static PageRequest of(int page, int size, Sort sort) {
-        return PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, MAX_SIZE), sort);
+        return of(page, size, sort, MAX_SIZE);
+    }
+
+    /** Same clamp, but with a cap the endpoint chooses for a listing a client reads whole. */
+    public static PageRequest of(int page, int size, Sort sort, int maxSize) {
+        return PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, maxSize), sort);
     }
 }

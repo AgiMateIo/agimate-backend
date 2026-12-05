@@ -76,6 +76,33 @@ class ModelPriceServiceTest {
         assertEquals(PriceSource.SEED, response.inputPointsPerMtok().source());
         assertEquals(PriceSource.NONE, response.callPoints().source());
         assertFalse(response.manual());
+        assertNull(response.contextWindow());
+    }
+
+    @Test
+    @DisplayName("строка прайс-листа несёт возможности модели из реестра")
+    void listCarriesModelCapabilities() {
+        LlmProviderModel row = modelRow();
+        row.setContextWindow(1_048_576);
+        row.setMaxOutputTokens(8192);
+        row.setInputModalities(List.of("text", "image"));
+        row.setOutputModalities(List.of("text", "image"));
+        row.setSupportedParameters(List.of("tools", "temperature"));
+        when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
+        when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
+                List.of(PROVIDER_ID), "", PAGEABLE))
+                .thenReturn(new PageImpl<>(List.of(row), PAGEABLE, 1));
+        when(providerRepository.findAllById(List.of(PROVIDER_ID)))
+                .thenReturn(List.of(platformProvider()));
+        when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
+
+        ModelPriceResponse response = service.list(PROVIDER_ID, null, PAGEABLE).getContent().get(0);
+
+        assertEquals(1_048_576, response.contextWindow());
+        assertEquals(8192, response.maxOutputTokens());
+        assertEquals(List.of("text", "image"), response.inputModalities());
+        assertEquals(List.of("text", "image"), response.outputModalities());
+        assertEquals(List.of("tools", "temperature"), response.supportedParameters());
     }
 
     @Test

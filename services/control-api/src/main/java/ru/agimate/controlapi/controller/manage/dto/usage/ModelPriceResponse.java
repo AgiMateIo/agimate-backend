@@ -8,6 +8,7 @@ import ru.agimate.controlapi.service.usage.LlmPriceDetail;
 import ru.agimate.controlapi.service.usage.PriceSource;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 @Schema(description = "Effective price of one model, each field with the source it came from")
@@ -29,6 +30,21 @@ public record ModelPriceResponse(
 
         @Schema(description = "Availability per the last listing refresh")
         LlmProviderModelStatus status,
+
+        @Schema(description = "Context window in tokens (when known)")
+        Integer contextWindow,
+
+        @Schema(description = "Max output tokens (when known)")
+        Integer maxOutputTokens,
+
+        @Schema(description = "Input modalities, e.g. [\"text\",\"image\"] — \"image\" means the model has vision")
+        List<String> inputModalities,
+
+        @Schema(description = "Output modalities, e.g. [\"image\"] / [\"audio\"] — basis for model-as-tool routing")
+        List<String> outputModalities,
+
+        @Schema(description = "Supported request parameters, e.g. [\"tools\",\"reasoning\"]")
+        List<String> supportedParameters,
 
         @Schema(description = "Points per million input tokens")
         RatedPriceResponse inputPointsPerMtok,
@@ -57,6 +73,11 @@ public record ModelPriceResponse(
                 entity.getModel(),
                 entity.getDisplayName(),
                 entity.getStatus(),
+                entity.getContextWindow(),
+                entity.getMaxOutputTokens(),
+                entity.getInputModalities(),
+                entity.getOutputModalities(),
+                entity.getSupportedParameters(),
                 RatedPriceResponse.from(price.input()),
                 RatedPriceResponse.from(price.output()),
                 RatedPriceResponse.from(price.cacheRead()),

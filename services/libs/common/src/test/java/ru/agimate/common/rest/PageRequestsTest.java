@@ -28,6 +28,12 @@ class PageRequestsTest {
     }
 
     @Test
+    @DisplayName("ограничивает размер потолком, который передал вызывающий")
+    void capsSizeAtCallerCap() {
+        assertEquals(500, PageRequests.of(0, 100_000, Sort.unsorted(), 500).getPageSize());
+    }
+
+    @Test
     @DisplayName("lifts a size below one and a negative page instead of throwing")
     void liftsInvalid() {
         var r = PageRequests.of(-1, 0);
