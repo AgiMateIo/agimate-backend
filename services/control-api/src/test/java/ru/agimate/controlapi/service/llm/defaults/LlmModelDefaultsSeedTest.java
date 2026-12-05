@@ -130,6 +130,26 @@ class LlmModelDefaultsSeedTest {
                 "цена необязательна: запись без единого ценового поля допустима");
     }
 
+    @Test
+    @DisplayName("цены не отрицательные: сентинел провайдера — это «неизвестно», а не ставка")
+    void pricesAreNonNegative() {
+        // OpenRouter отдаёт -1 у роутеров с плавающей ценой; умножение на 1e6 превращало это в
+        // -1000000 USD/Mtok, и засев писал отрицательную цену, уменьшавшую списание.
+        for (LlmModelDefaultsSeedEntry entry : ENTRIES) {
+            assertNonNegative(entry.inputUsdPerMtok(), entry.model(), "inputUsdPerMtok");
+            assertNonNegative(entry.outputUsdPerMtok(), entry.model(), "outputUsdPerMtok");
+            assertNonNegative(entry.cacheReadUsdPerMtok(), entry.model(), "cacheReadUsdPerMtok");
+            assertNonNegative(entry.cacheWriteUsdPerMtok(), entry.model(), "cacheWriteUsdPerMtok");
+            assertNonNegative(entry.callUsd(), entry.model(), "callUsd");
+        }
+    }
+
+    private static void assertNonNegative(BigDecimal price, String model, String field) {
+        if (price != null) {
+            assertTrue(price.signum() >= 0, model + ": " + field + " отрицателен (" + price + ")");
+        }
+    }
+
     private static void assertNotEmptyOrNull(List<String> values, String model, String field) {
         if (values == null) {
             return;

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- The first snapshot carried OpenRouter's -1 sentinel for routers whose cost depends on the
+         model they pick (auto, bodybuilder, …), multiplied by 1e6 as if it were a rate: -1000000 USD
+         per Mtok, seeded as -100000000 points. The file no longer carries those fields, but the
+         bootstrap only re-applies prices it has, so an installation seeded from the broken file
+         would keep them. A negative price is not a price: clear those fields (zero stays — a free
+         model really is priced at zero) and drop the origin when nothing priced remains. MANUAL rows
+         are the admin's own numbers and are left alone. -->
+    <changeSet id="drop-negative-llm-model-default-prices" author="agimate">
+        <sql><![CDATA[
+            UPDATE llm_model_defaults
+            SET input_points_per_mtok = CASE WHEN input_points_per_mtok < 0
+                                             THEN NULL ELSE input_points_per_mtok END,
+                output_points_per_mtok = CASE WHEN output_points_per_mtok < 0
+                                              THEN NULL ELSE output_points_per_mtok END,
+                cache_read_points_per_mtok = CASE WHEN cache_read_points_per_mtok < 0
+                                                  THEN NULL ELSE cache_read_points_per_mtok END,
+                cache_write_points_per_mtok = CASE WHEN cache_write_points_per_mtok < 0
+                                                   THEN NULL ELSE cache_write_points_per_mtok END,
+                call_points = CASE WHEN call_points < 0 THEN NULL ELSE call_points END,
+                price_origin = CASE
+                    WHEN input_points_per_mtok >= 0 OR output_points_per_mtok >= 0
+                        OR cache_read_points_per_mtok >= 0 OR cache_write_points_per_mtok >= 0
+                        OR call_points >= 0
+                    THEN price_origin
+                    ELSE NULL
+                END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE manual = false
+              AND (input_points_per_mtok < 0 OR output_points_per_mtok < 0
+                   OR cache_read_points_per_mtok < 0 OR cache_write_points_per_mtok < 0
+                   OR call_points < 0);
+        ]]></sql>
+    </changeSet>
+
+</databaseChangeLog>

@@ -22,6 +22,10 @@
 # is re-applied unless the price was entered by hand (MANUAL). These are reference prices, not a
 # bill: a gateway charging its own margin differs, and a provider reporting its own price wins.
 #
+# A provider sentinel is not a price: OpenRouter reports -1 for the routers whose cost depends on
+# the model they pick (auto, bodybuilder, …). Such a field is left out here — «unknown», priced by
+# the configured rates — and a price dropped from the file is cleared from seeded rows on start.
+#
 # Not represented, because the schema has no field for them: per-image and per-audio rates,
 # web-search and internal-reasoning prices, the one-hour cache rate and context-tier overrides —
 # the base token rate is used. The listing carries no per-call price, so `callUsd` is unset and
@@ -1688,8 +1692,6 @@ models:
     contextWindow: 1000000
     inputModalities: ["text"]
     outputModalities: ["text"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openai/gpt-3.5-turbo-0613"
     displayName: "OpenAI: GPT-3.5 Turbo (older v0613)"
     contextWindow: 4095
@@ -2325,8 +2327,6 @@ models:
     inputModalities: ["text", "image", "audio", "file", "video"]
     outputModalities: ["text", "image"]
     supportedParameters: ["frequency_penalty", "include_reasoning", "logit_bias", "logprobs", "max_tokens", "min_p", "prediction", "presence_penalty", "reasoning", "reasoning_effort", "repetition_penalty", "response_format", "seed", "stop", "structured_outputs", "temperature", "tool_choice", "tools", "top_a", "top_k", "top_logprobs", "top_p", "web_search_options"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openrouter/auto-beta"
     displayName: "Auto Router (Beta)"
     contextWindow: 2000000
@@ -2334,8 +2334,6 @@ models:
     inputModalities: ["text", "image", "audio", "file", "video"]
     outputModalities: ["text", "image"]
     supportedParameters: ["frequency_penalty", "include_reasoning", "logit_bias", "logprobs", "max_completion_tokens", "max_tokens", "min_p", "parallel_tool_calls", "presence_penalty", "reasoning", "reasoning_effort", "repetition_penalty", "response_format", "seed", "stop", "strict_tool_schemas", "structured_outputs", "temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "verbosity"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openrouter/auto-code"
     displayName: "Auto Code"
     contextWindow: 2000000
@@ -2343,15 +2341,11 @@ models:
     inputModalities: ["text", "image", "audio", "file", "video"]
     outputModalities: ["text", "image"]
     supportedParameters: ["frequency_penalty", "include_reasoning", "logit_bias", "logprobs", "max_completion_tokens", "max_tokens", "min_p", "parallel_tool_calls", "presence_penalty", "reasoning", "reasoning_effort", "repetition_penalty", "response_format", "seed", "stop", "strict_tool_schemas", "structured_outputs", "temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "verbosity"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openrouter/bodybuilder"
     displayName: "Body Builder (beta)"
     contextWindow: 128000
     inputModalities: ["text"]
     outputModalities: ["text"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openrouter/free"
     displayName: "Free Models Router"
     contextWindow: 200000
@@ -2365,16 +2359,12 @@ models:
     contextWindow: 1000000
     inputModalities: ["text"]
     outputModalities: ["text"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "openrouter/pareto-code"
     displayName: "Pareto Code Router"
     contextWindow: 2000000
     inputModalities: ["text"]
     outputModalities: ["text"]
     supportedParameters: ["frequency_penalty", "include_reasoning", "logit_bias", "logprobs", "max_completion_tokens", "max_tokens", "min_p", "parallel_tool_calls", "presence_penalty", "reasoning", "reasoning_effort", "repetition_penalty", "response_format", "seed", "stop", "structured_outputs", "temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "verbosity"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "particle-ai/particle-1"
     displayName: "Particle AI: Particle-1"
     contextWindow: 1048576
@@ -3205,8 +3195,6 @@ models:
     inputModalities: ["audio", "file", "image", "text", "video"]
     outputModalities: ["text"]
     supportedParameters: ["frequency_penalty", "include_reasoning", "logit_bias", "logprobs", "max_completion_tokens", "max_tokens", "min_p", "parallel_tool_calls", "presence_penalty", "reasoning", "reasoning_effort", "repetition_penalty", "response_format", "seed", "stop", "strict_tool_schemas", "structured_outputs", "temperature", "tool_choice", "tools", "top_k", "top_logprobs", "top_p", "verbosity"]
-    inputUsdPerMtok: -1000000
-    outputUsdPerMtok: -1000000
   - model: "upstage/solar-mini-4-5"
     displayName: "Upstage: Solar Mini 4.5"
     contextWindow: 524288
