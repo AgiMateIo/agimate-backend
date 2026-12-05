@@ -43,6 +43,7 @@ import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
 import java.net.UnknownHostException;
 import java.security.KeyPair;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -57,7 +58,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -97,6 +97,9 @@ public class SshExecutor {
     private static final String UPLOAD_FAILED = "SSH file upload failed";
     private static final String UPLOAD_UNKNOWN_OUTCOME =
             "The SSH file upload outcome is unknown after a connection failure";
+
+    /** Temp names are unpredictable and opened exclusively, so a planted symlink cannot be followed. */
+    private static final SecureRandom TEMP_RANDOM = new SecureRandom();
 
     /**
      * The wire names of the SHA-1 algorithms: {@code ssh-rsa}/{@code ssh-dss} and their certificate
@@ -409,12 +412,15 @@ public class SshExecutor {
         String directory = slash < 0 ? "" : target.substring(0, slash + 1);
         String name = target.substring(slash + 1);
         return directory + "." + name + ".agimate-tmp-"
-                + Long.toHexString(ThreadLocalRandom.current().nextLong());
+                + "%016x%016x".formatted(TEMP_RANDOM.nextLong(), TEMP_RANDOM.nextLong());
     }
 
     private static void write(SftpClient sftp, String path, InputStream content, long deadlineNanos)
             throws IOException {
-        try (OutputStream out = sftp.write(path)) {
+        List<SftpClient.OpenMode> modes = List.of(SftpClient.OpenMode.Write,
+                SftpClient.OpenMode.Create, SftpClient.OpenMode.Exclusive,
+                SftpClient.OpenMode.Truncate);
+        try (OutputStream out = sftp.write(path, modes)) {
             byte[] buffer = new byte[32 * 1024];
             int read;
             while ((read = content.read(buffer)) >= 0) {

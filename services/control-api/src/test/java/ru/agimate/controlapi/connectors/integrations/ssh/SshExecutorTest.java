@@ -52,6 +52,7 @@ import java.security.KeyPair;
 import java.security.PublicKey;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
@@ -1024,7 +1027,7 @@ class SshExecutorTest {
                     () -> upload(TARGET, null, new byte[]{1}, false));
 
             assertTrue(e.getMessage().contains("overwrite=true"), e.getMessage());
-            verify(stub.sftp, never()).write(anyString());
+            verify(stub.sftp, never()).write(anyString(), anyCollection());
         }
 
         @Test
@@ -1036,7 +1039,26 @@ class SshExecutorTest {
                     () -> upload(TARGET, null, new byte[]{1}, true));
 
             assertTrue(e.getMessage().contains("posix-rename"), e.getMessage());
-            verify(stub.sftp, never()).write(anyString());
+            verify(stub.sftp, never()).write(anyString(), anyCollection());
+        }
+
+        @Test
+        @DisplayName("temp открывается эксклюзивно — предсозданный симлинк не читается")
+        void tempFileIsOpenedExclusively() throws Exception {
+            stub.missing(TARGET);
+
+            upload(TARGET, null, new byte[]{1}, false);
+
+            ArgumentCaptor<Collection<SftpClient.OpenMode>> modes = openModes();
+            verify(stub.sftp).write(anyString(), modes.capture());
+            assertTrue(modes.getValue().containsAll(List.of(SftpClient.OpenMode.Write,
+                    SftpClient.OpenMode.Create, SftpClient.OpenMode.Exclusive)));
+        }
+
+        @SuppressWarnings("unchecked")
+        private static ArgumentCaptor<Collection<SftpClient.OpenMode>> openModes() {
+            return (ArgumentCaptor<Collection<SftpClient.OpenMode>>) (ArgumentCaptor<?>)
+                    ArgumentCaptor.forClass(Collection.class);
         }
 
         @Test
@@ -1200,7 +1222,7 @@ class SshExecutorTest {
             doAnswer(invocation -> {
                 uploadedPath = invocation.getArgument(0);
                 return uploaded;
-            }).when(sftp).write(anyString());
+            }).when(sftp).write(anyString(), anyCollection());
         }
 
         void supportsPosixRename() {
