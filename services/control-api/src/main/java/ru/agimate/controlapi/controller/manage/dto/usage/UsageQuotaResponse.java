@@ -2,7 +2,6 @@ package ru.agimate.controlapi.controller.manage.dto.usage;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
@@ -28,13 +27,10 @@ public record UsageQuotaResponse(
         @Schema(description = "Tool of a resource=TOOL quota")
         String toolName,
 
-        @Schema(description = "Metric: POINTS — money spent, TOKENS — raw tokens")
-        QuotaMetric metric,
-
         @Schema(description = "Sliding window ending now (UTC)")
         SlidingWindow window,
 
-        @Schema(description = "Limit per window in the metric's units")
+        @Schema(description = "Limit per window in points")
         long limitAmount
 ) {
     public static UsageQuotaResponse from(UsageQuota quota) {
@@ -47,7 +43,6 @@ public record UsageQuotaResponse(
                 quota.getModelPurpose(),
                 quota.getConnectorCode(),
                 quota.getToolName(),
-                quota.getMetric(),
                 quota.getWindow(),
                 quota.getLimitAmount());
     }

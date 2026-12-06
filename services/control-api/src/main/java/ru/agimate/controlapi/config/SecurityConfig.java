@@ -50,7 +50,6 @@ import ru.agimate.controlapi.controller.manage.ManageSkillController;
 import ru.agimate.controlapi.controller.manage.ManageTaxonomyController;
 import ru.agimate.controlapi.controller.manage.ManageSessionController;
 import ru.agimate.controlapi.controller.manage.ManageUsageBreakdownController;
-import ru.agimate.controlapi.controller.manage.ManageUsageQuotaController;
 import ru.agimate.controlapi.controller.manage.ManageWebchatController;
 import ru.agimate.controlapi.controller.manage.ManageWebhookDeliveryLogsController;
 import ru.agimate.controlapi.controller.manage.admin.ManageAdminPaths;
@@ -159,7 +158,6 @@ public class SecurityConfig {
             ManageCentrifugoTokenController.PATH + "/**",
             ManageLlmProviderController.PATH + "/**",
             ManageLlmUsageController.PATH + "/**",
-            ManageUsageQuotaController.PATH + "/**",
             ManageUsageBreakdownController.PATH + "/**",
             ManageChannelController.PATH + "/**",
             ManageWebchatController.PATH + "/**",

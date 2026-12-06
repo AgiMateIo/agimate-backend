@@ -8,7 +8,7 @@ import org.springframework.util.StringUtils;
 
 /**
  * Operator settings of the web connector (docs/connectors/web.md). The search key is the platform's:
- * users have no key of their own, which is why searches are capped per user.
+ * users have no key of their own.
  */
 @Component
 @ConfigurationProperties(prefix = "app.connectors.web")
@@ -16,16 +16,7 @@ import org.springframework.util.StringUtils;
 @Setter
 public class WebProperties {
 
-    private Search search = new Search();
     private Yandex yandex = new Yandex();
-
-    @Getter
-    @Setter
-    public static class Search {
-
-        /** Searches per user over a sliding 24 hours; {@code 0} — no limit. */
-        private int dailyLimitPerUser = 100;
-    }
 
     @Getter
     @Setter

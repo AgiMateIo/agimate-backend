@@ -62,14 +62,6 @@ public final class PlatformLlmDtos {
                                           boolean enabled) {
     }
 
-    // ---- quotas ----------------------------------------------------------------------------
-
-    public record UsageQuotaList(List<UsageQuotaItem> items, boolean truncated) {
-    }
-
-    public record UsageQuotaItem(String id, String window, String metric, long limitAmount) {
-    }
-
     // ---- agent LLM bindings ----------------------------------------------------------------
 
     public record AgentLlmBindingList(List<AgentLlmBinding> items, boolean truncated) {
@@ -98,6 +90,6 @@ public final class PlatformLlmDtos {
                                  long requests, List<LlmUsageQuota> quotas) {
     }
 
-    public record LlmUsageQuota(String metric, long limitAmount, BigDecimal remaining) {
+    public record LlmUsageQuota(long limitAmount, BigDecimal remaining) {
     }
 }

@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Quotas shrink to two windows and one metric.
+         - Only FIVE_HOURS and WEEK remain. THREE_HOURS becomes FIVE_HOURS with the same limit;
+           DAY becomes WEEK ×7; MONTH becomes WEEK ×7/30 (rounded down, never below one).
+         - Quotas are points-only. TOKENS rows have no point equivalent and are deleted.
+         - A provider quota is a platform-provider ceiling; BYOK providers have none. Their rows
+           are deleted rather than left enforced but unmanageable.
+         - The old web/search quota was created by the removed config bootstrap, so its legacy DAY
+           row is deleted; the administrator sets a new one through the admin API.
+         The unique key is dropped while DAY and MONTH collapse into WEEK: without that, the first
+         update would collide with an already existing weekly row. Merging keeps the stricter limit
+         — the one the user could not exceed before. -->
+    <changeSet id="quota-windows-and-points-only" author="agimate">
+        <sql>
+            ALTER TABLE usage_quotas DROP CONSTRAINT uq_usage_quotas_key;
+
+            DELETE FROM usage_quotas WHERE metric = 'TOKENS';
+
+            <!-- Platform providers are owned by the system user; every other provider row is BYOK.
+                 NOT EXISTS also removes rows whose provider disappeared. -->
+            DELETE FROM usage_quotas q
+            WHERE q.provider_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM llm_providers p
+                  WHERE p.id = q.provider_id
+                    AND p.user_id = '00000000-0000-0000-0000-000000000000'
+              );
+
+            DELETE FROM usage_quotas
+            WHERE resource = 'TOOL' AND connector_code = 'web' AND tool_name = 'web_search'
+              AND window_kind = 'DAY';
+
+            UPDATE usage_quotas
+            SET window_kind = 'FIVE_HOURS', updated_at = CURRENT_TIMESTAMP
+            WHERE window_kind = 'THREE_HOURS';
+
+            UPDATE usage_quotas
+            SET window_kind = 'WEEK', limit_amount = limit_amount * 7, updated_at = CURRENT_TIMESTAMP
+            WHERE window_kind = 'DAY';
+
+            UPDATE usage_quotas
+            SET window_kind = 'WEEK',
+                limit_amount = GREATEST(1, (limit_amount * 7) / 30),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE window_kind = 'MONTH';
+
+            WITH limits AS (
+                SELECT id,
+                       MIN(limit_amount) OVER (
+                           PARTITION BY provider_id, resource, model_purpose, connector_code,
+                                        tool_name, window_kind
+                       ) AS min_limit
+                FROM usage_quotas
+            )
+            UPDATE usage_quotas q
+            SET limit_amount = limits.min_limit,
+                updated_at = CURRENT_TIMESTAMP
+            FROM limits
+            WHERE q.id = limits.id;
+
+            DELETE FROM usage_quotas q
+            USING (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY provider_id, resource, model_purpose, connector_code,
+                                        tool_name, window_kind
+                           ORDER BY id
+                       ) AS rn
+                FROM usage_quotas
+            ) ranked
+            WHERE q.id = ranked.id AND ranked.rn > 1;
+
+            ALTER TABLE usage_quotas DROP COLUMN metric;
+            ALTER TABLE usage_quotas
+                ADD CONSTRAINT uq_usage_quotas_key UNIQUE NULLS NOT DISTINCT
+                    (provider_id, resource, model_purpose, connector_code, tool_name, window_kind);
+        </sql>
+    </changeSet>
+
+    <!-- The platform skill is seeded only once, so a deployed environment keeps the old body. Only
+         the exact seeded phrases are replaced; an edited body is left untouched. The second pair
+         covers an environment that already ran the intermediate wording of this changeset. -->
+    <changeSet id="platform-skill-quota-tools-removed" author="agimate">
+        <sql>
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'квоты `list/create/update/delete_llm_quota`',
+                                     'лимиты квот задаёт администратор (тула квот нет)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%list/create/update/delete_llm_quota%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'квоты `list_llm_quotas` (только просмотр, лимиты задаёт администратор)',
+                                     'лимиты квот задаёт администратор (тула квот нет)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%квоты `list_llm_quotas`%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'quotas `list/create/update/delete_llm_quota`',
+                                     'quota limits are set by the administrator (there is no quota tool)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%list/create/update/delete_llm_quota%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'quotas `list_llm_quotas` (read-only; the administrator sets the limits)',
+                                     'quota limits are set by the administrator (there is no quota tool)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%quotas `list_llm_quotas`%';
+        </sql>
+    </changeSet>
+
+    <!-- Seeded skills are not overwritten, so the deployed web and platform bodies need the same
+         wording shift: the refusal text and the absence of BYOK quotas. Exact phrases only. -->
+    <changeSet id="skill-quota-text-after-metric-removal" author="agimate">
+        <sql>
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     '«Daily web search limit reached» — лимит поиска на сутки исчерпан.',
+                                     '«Tool call not allowed: the usage limit for this tool is exhausted» — лимит поиска исчерпан.'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'web'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%Daily web search limit reached% — лимит поиска на сутки исчерпан.%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     '«Daily web search limit reached» — the daily search limit is used up.',
+                                     '«Tool call not allowed: the usage limit for this tool is exhausted» — the search limit is used up.'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'web'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%Daily web search limit reached% — the daily search limit is used up.%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'модели, квоты, привязки к агентам',
+                                     'модели, привязки к агентам'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%модели, квоты, привязки к агентам%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'models, quotas, bindings to agents',
+                                     'models, bindings to agents'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%models, quotas, bindings to agents%';
+        </sql>
+    </changeSet>
+</databaseChangeLog>

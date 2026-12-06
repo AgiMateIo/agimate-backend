@@ -4,7 +4,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
-import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.database.entities.Agent;
@@ -15,7 +14,6 @@ import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
@@ -28,8 +26,6 @@ import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.dto.llm.LlmProviderUpdateCommand;
 import ru.agimate.controlapi.service.dto.llm.LlmUsageSnapshot;
 import ru.agimate.controlapi.service.llm.LlmUsageQueryService;
-import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
-import ru.agimate.controlapi.service.usage.UsageQuotaService;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -64,14 +60,13 @@ class PlatformLlmToolServiceTest {
     private final AgentLlmRepository agentLlmRepository = mock(AgentLlmRepository.class);
     private final AgentRepository agentRepository = mock(AgentRepository.class);
     private final LlmProviderService llmProviderService = mock(LlmProviderService.class);
-    private final UsageQuotaService usageQuotaService = mock(UsageQuotaService.class);
     private final AgentLlmService agentLlmService = mock(AgentLlmService.class);
     private final LlmUsageQueryService llmUsageQueryService = mock(LlmUsageQueryService.class);
 
     private final PlatformLlmToolService llmTools = new PlatformLlmToolService(
             llmProviderRepository, platformLlmRepository, llmProviderModelRepository,
             llmProviderCatalogRepository, agentLlmRepository, agentRepository, llmProviderService,
-            usageQuotaService, agentLlmService, llmUsageQueryService);
+            agentLlmService, llmUsageQueryService);
     private final PlatformConnectorService handler = new PlatformConnectorService(
             mock(PlatformAgentToolService.class), mock(PlatformConnectionToolService.class), llmTools,
             mock(PlatformWorkspaceToolService.class), mock(PlatformObservabilityToolService.class));
@@ -165,37 +160,6 @@ class PlatformLlmToolServiceTest {
     }
 
     @Test
-    @DisplayName("create_llm_quota: 409 провайдера превращается в ConnectorException")
-    void quotaCreateConflictIsTranslated() {
-        UUID providerId = UUID.randomUUID();
-        when(llmProviderService.requireOwned(providerId, USER_ID)).thenReturn(provider(USER_ID, providerId));
-        when(usageQuotaService.create(new ProviderScope(providerId), SlidingWindow.DAY,
-                QuotaMetric.POINTS, 1000L))
-                .thenThrow(new ConflictStatusException("Quota for this scope, window and metric already exists"));
-
-        var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(ownerEnv(),
-                "create_llm_quota", Map.of("providerId", providerId.toString(),
-                        "metric", "POINTS", "window", "DAY", "limitAmount", 1000L)));
-
-        assertTrue(ex.getMessage().contains("already exists"), ex.getMessage());
-    }
-
-    @Test
-    @DisplayName("create_llm_quota: мусор в metric — ConnectorException с допустимыми значениями")
-    void quotaCreateRejectsGarbageMetric() {
-        UUID providerId = UUID.randomUUID();
-        when(llmProviderService.requireOwned(providerId, USER_ID)).thenReturn(provider(USER_ID, providerId));
-
-        var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(ownerEnv(),
-                "create_llm_quota", Map.of("providerId", providerId.toString(),
-                        "metric", "BOGUS", "window", "DAY", "limitAmount", 1000L)));
-
-        assertTrue(ex.getMessage().contains("POINTS"), ex.getMessage());
-        assertTrue(ex.getMessage().contains("TOKENS"), ex.getMessage());
-        verifyNoInteractions(usageQuotaService);
-    }
-
-    @Test
     @DisplayName("set_agent_llm: заменяет цепочку назначения списком в заданном порядке")
     void agentLlmSetReplacesTheWholeChain() {
         UUID agentId = UUID.randomUUID();
@@ -266,10 +230,10 @@ class PlatformLlmToolServiceTest {
         UUID byokId = UUID.randomUUID();
         LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
                 List.of(new LlmUsageSnapshot.WindowUsage(
-                        SlidingWindow.DAY, today.atStartOfDay(), new java.math.BigDecimal("2.5"),
+                        SlidingWindow.FIVE_HOURS, today.atStartOfDay(), new java.math.BigDecimal("2.5"),
                         300L, 7L,
                         List.of(new LlmUsageSnapshot.QuotaUsage(
-                                QuotaMetric.POINTS, 10L, new java.math.BigDecimal("7.5"))))));
+                                10L, new java.math.BigDecimal("7.5"))))));
         when(llmUsageQueryService.usageForUserSnapshot(USER_ID)).thenReturn(List.of(snapshot));
 
         Map<?, ?> result = (Map<?, ?>) handler.executeTool(ownerEnv(), "get_llm_usage", Map.of());
@@ -284,7 +248,7 @@ class PlatformLlmToolServiceTest {
         List<?> windows = (List<?>) item.get("windows");
         assertEquals(1, windows.size());
         Map<?, ?> day = (Map<?, ?>) windows.get(0);
-        assertEquals("DAY", day.get("window"));
+        assertEquals("FIVE_HOURS", day.get("window"));
         assertEquals(today.atStartOfDay().toString(), day.get("windowStart"));
         assertEquals(0, new java.math.BigDecimal("2.5").compareTo((java.math.BigDecimal) day.get("points")));
         assertEquals(300L, ((Number) day.get("tokens")).longValue());
@@ -292,7 +256,6 @@ class PlatformLlmToolServiceTest {
         List<?> quotas = (List<?>) day.get("quotas");
         assertEquals(1, quotas.size());
         Map<?, ?> quota = (Map<?, ?>) quotas.get(0);
-        assertEquals("POINTS", quota.get("metric"));
         assertEquals(10L, ((Number) quota.get("limitAmount")).longValue());
         assertEquals(0, new java.math.BigDecimal("7.5").compareTo((java.math.BigDecimal) quota.get("remaining")));
     }

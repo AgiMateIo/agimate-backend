@@ -29,7 +29,7 @@ import java.util.List;
 @RequestMapping(ManageAdminPurposeQuotaController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Admin: purpose quotas",
-        description = "Limits on a platform model purpose in points or tokens (ADMIN)")
+        description = "Limits on a platform model purpose in points (ADMIN)")
 public class ManageAdminPurposeQuotaController {
 
     public static final String PATH = ManageAdminPaths.PREFIX + "/llm/purposes/{purpose}/quotas";
@@ -43,7 +43,7 @@ public class ManageAdminPurposeQuotaController {
     }
 
     @Operation(summary = "Replace the purpose's quota set",
-            description = "Rows missing from the list are removed; a duplicate window and metric "
+            description = "Rows missing from the list are removed; a duplicate window "
                     + "is a 400")
     @PutMapping("/")
     public SuccessResponse<List<UsageQuotaResponse>> replace(

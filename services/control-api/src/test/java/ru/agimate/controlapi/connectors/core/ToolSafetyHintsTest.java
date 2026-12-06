@@ -93,7 +93,6 @@ class ToolSafetyHintsTest {
             "PlatformConnectionToolService.unbind_connection",
             "PlatformLlmToolService.delete_agent_llm",
             "PlatformLlmToolService.delete_llm_provider",
-            "PlatformLlmToolService.delete_llm_quota",
             "PlatformObservabilityToolService.cancel_run",
             "PlatformObservabilityToolService.cancel_session",
             "PlatformWorkspaceToolService.delete_job",

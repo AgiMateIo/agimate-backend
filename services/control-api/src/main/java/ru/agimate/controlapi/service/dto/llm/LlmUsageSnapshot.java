@@ -1,6 +1,5 @@
 package ru.agimate.controlapi.service.dto.llm;
 
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.math.BigDecimal;
@@ -19,7 +18,7 @@ import java.util.UUID;
  * @param providerName  provider name
  * @param source        "USER" — own (BYOK) provider, usage of the whole provider;
  *                      "PLATFORM" — platform provider, usage of the current user
- * @param windows       the four sliding windows, each ending now
+ * @param windows       the two sliding windows, each ending now
  */
 public record LlmUsageSnapshot(
         UUID llmProviderId,
@@ -41,7 +40,6 @@ public record LlmUsageSnapshot(
 
     /** Remaining of one of the provider's quotas in this window. */
     public record QuotaUsage(
-            QuotaMetric metric,
             long limitAmount,
             BigDecimal remaining
     ) {

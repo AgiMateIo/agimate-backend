@@ -16,8 +16,8 @@ import java.util.List;
 @Schema(description = "Replace the quota set of a model purpose")
 public record ReplacePurposeQuotasRequest(
         @NotNull
-        @Size(max = 8)
-        @Schema(description = "At most one row per window and metric")
+        @Size(max = 2)
+        @Schema(description = "At most one row per window")
         List<@Valid QuotaSpecRequest> quotas
 ) {
     @Schema(description = "One sliding-window limit, in points")

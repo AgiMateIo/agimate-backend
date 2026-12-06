@@ -1,7 +1,6 @@
 package ru.agimate.controlapi.controller.manage.dto.llm;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 
 import java.math.BigDecimal;
@@ -21,7 +20,7 @@ public record LlmUsageResponse(
                 + "PLATFORM — platform provider, usage of the current user")
         AgentLlmResponse.Source source,
 
-        @Schema(description = "The four sliding windows, each ending now")
+        @Schema(description = "The two sliding windows, each ending now")
         List<WindowUsage> windows
 ) {
     @Schema(description = "Usage within one sliding window")
@@ -48,13 +47,10 @@ public record LlmUsageResponse(
 
     @Schema(description = "Remaining of one of the provider's quotas in this window")
     public record QuotaUsage(
-            @Schema(description = "Metric the quota limits")
-            QuotaMetric metric,
-
-            @Schema(description = "Quota limit per window, in the metric's units")
+            @Schema(description = "Quota limit per window, in points")
             long limitAmount,
 
-            @Schema(description = "max(0, limit - used) in the metric's units")
+            @Schema(description = "max(0, limit - used) in points")
             BigDecimal remaining
     ) {
     }

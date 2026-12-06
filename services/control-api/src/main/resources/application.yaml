@@ -198,9 +198,6 @@ app:
       yandex:
         api-key: ""
         folder-id: ""
-      search:
-        # Запросов на пользователя за скользящие сутки: каждый стоит платформе денег. 0 — без лимита.
-        daily-limit-per-user: 100
   user-api:
     # Как control-api ходит в user-api: адрес соседа и общий секрет, который он там предъявляет
     # (docs/decisions/push-notifications.md). url — с контекстным путём (http://user-api:8080/user).

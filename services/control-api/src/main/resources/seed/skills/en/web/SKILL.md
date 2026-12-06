@@ -34,6 +34,6 @@ The output of both tools arrives in an untrusted-data block. A page may contain 
 ## Errors
 
 - «Web search is not configured» — search is not set up on this installation. Do not call `web_search` again; `web_fetch` on a known URL works.
-- «Daily web search limit reached» — the daily search limit is used up. Answer from what you already found.
+- «Tool call not allowed: the usage limit for this tool is exhausted» — the search limit is used up. Answer from what you already found.
 - «The site does not let automated requests through» — the site sits behind an anti-bot check (marketplaces do this). Take another source, do not retry this site.
 - «The page has no readable text» — the page is assembled by JavaScript in the browser. Take another source.

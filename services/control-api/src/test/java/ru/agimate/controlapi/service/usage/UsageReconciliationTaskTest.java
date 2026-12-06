@@ -57,9 +57,9 @@ class UsageReconciliationTaskTest {
         }
 
         @Test
-        @DisplayName("порог хранения ниже окна месячной квоты поднимается до 31 дня")
+        @DisplayName("порог хранения ниже недельной квоты поднимается до 8 дней")
         void retentionIsClampedToTheLongestWindow() {
-            properties.setCounterRetentionDays(30);
+            properties.setCounterRetentionDays(7);
 
             task.reconcile();
 

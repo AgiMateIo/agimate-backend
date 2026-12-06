@@ -4,15 +4,13 @@ import java.time.Duration;
 
 /**
  * Sliding window of a usage total or quota: the window always ends "now", so unlike a calendar
- * window it has no boundary. Units are fixed (a month is 30 days) to keep the sum reproducible
- * from the buckets it reads.
+ * window it has no boundary. Two windows cover both jobs: a five-hour burst guard and a weekly
+ * budget.
  */
 public enum SlidingWindow {
 
-    THREE_HOURS(Duration.ofHours(3)),
-    DAY(Duration.ofHours(24)),
-    WEEK(Duration.ofDays(7)),
-    MONTH(Duration.ofDays(30));
+    FIVE_HOURS(Duration.ofHours(5)),
+    WEEK(Duration.ofDays(7));
 
     private final Duration duration;
 

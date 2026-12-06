@@ -8,11 +8,11 @@
 - **Owner операций:** человек-владелец агента (`ConnectorEnv.userId`). Все листинги и мутации user-scoped — мета-агент управляет только ресурсами своего владельца.
 - **Реализация:** тонкий адаптер поверх существующих сервисов. Пять тул-сервисов — `PlatformAgentToolService`, `PlatformConnectionToolService`, `PlatformLlmToolService`, `PlatformWorkspaceToolService`, `PlatformObservabilityToolService` — плюс статические хелперы `PlatformToolsSupport`; один фасад `PlatformConnectorService` передаёт все модули в `BaseConnectorHandler` (дубль имени тула между модулями — ошибка на конструкторе). Чтение — из репозиториев, запись — через сервисные command-перегрузки (без зависимости от `controller/**`). Доменные `*StatusException` транслируются в `ConnectorException`.
 
-## Инструменты (83)
+## Инструменты (79)
 
 Новые тулы помечены **(новый)**, расширенные — **(расширен)**; 13 прежних тулов перенесены без изменения поведения и не помечены.
 
-Все листинги владельца и сводки (24 тула: `list_agents`, `list_skills`, `list_files`, `list_agent_skills`, `list_connectors`, `list_connections`, `list_connection_tools`, `list_connection_agents`, `list_agent_connections`, `list_channels`, `list_policies`, `list_llm_providers`, `list_llm_provider_models`, `list_llm_quotas`, `list_agent_llms`, `get_llm_usage`, `list_runs`, `list_sessions`, `list_tool_call_logs`, `list_trigger_logs`, `list_webhook_deliveries`, `list_teams`, `list_boards`, `list_connector_jobs`) возвращают списочное поле (имя у каждого своё — `items`, `agents`, `skills`, `models` и т.д.) плюс `truncated: true|false`. Каждый ограничен первыми 100 записями (или первой страницей из 100); `truncated` показывает, что результат неполный. Статические каталоги (`list_channel_handlers`, `list_llm_provider_catalog`, `list_presets`) не капятся — их объём ограничен системой; `get_run_turns` — осознанное исключение, объявленное в описании тула.
+Все листинги владельца и сводки (23 тула: `list_agents`, `list_skills`, `list_files`, `list_agent_skills`, `list_connectors`, `list_connections`, `list_connection_tools`, `list_connection_agents`, `list_agent_connections`, `list_channels`, `list_policies`, `list_llm_providers`, `list_llm_provider_models`, `list_agent_llms`, `get_llm_usage`, `list_runs`, `list_sessions`, `list_tool_call_logs`, `list_trigger_logs`, `list_webhook_deliveries`, `list_teams`, `list_boards`, `list_connector_jobs`) возвращают списочное поле (имя у каждого своё — `items`, `agents`, `skills`, `models` и т.д.) плюс `truncated: true|false`. Каждый ограничен первыми 100 записями (или первой страницей из 100); `truncated` показывает, что результат неполный. Статические каталоги (`list_channel_handlers`, `list_llm_provider_catalog`, `list_presets`) не капятся — их объём ограничен системой; `get_run_turns` — осознанное исключение, объявленное в описании тула.
 
 ### Агенты, навыки, файлы — `PlatformAgentToolService` (21)
 
@@ -67,7 +67,7 @@
 | `update_policy` **(новый)** | Правка эффекта/фильтра/описания политики (PATCH-семантика); о себе — нельзя |
 | `delete_policy` **(новый)** | Удалить политику; о себе — нельзя |
 
-### LLM — `PlatformLlmToolService` (16, все новые)
+### LLM — `PlatformLlmToolService` (12, все новые)
 
 | Тул | Назначение |
 |---|---|
@@ -79,14 +79,10 @@
 | `refresh_llm_provider_models` **(новый)** | Синхронизировать реестр моделей из `/models` по сохранённому ключу (заодно проверяет ключ) |
 | `list_llm_provider_models` **(новый)** | Модели провайдера со статусами; `search` — подстрока имени/displayName (реестр капится 100 — поиск достаёт модели за пределом) |
 | `list_llm_provider_catalog` **(новый)** | Каталог известных LLM-шлюзов: точный baseUrl, модели по целям (`purposePriority`), где взять ключ (`apiKeyUrl`) — значения для query-параметров setup-ссылки; перед `create_llm_provider` |
-| `list_llm_quotas` **(новый)** | Квоты провайдера: метрика (`POINTS` — деньги, `TOKENS` — сырые токены) × скользящее окно (`THREE_HOURS`/`DAY`/`WEEK`/`MONTH`, всегда заканчивается сейчас); субъекта USER/AGENT/TOTAL больше нет — провайдерская квота одна на провайдера |
-| `create_llm_quota` **(новый)** | Создать квоту: обязательные `metric` (`POINTS`/`TOKENS`), `window` (`THREE_HOURS`/`DAY`/`WEEK`/`MONTH`) и `limitAmount` типа Long (дубль окно+метрика → конфликт) |
-| `update_llm_quota` **(новый)** | Сменить обязательный `limitAmount` типа Long |
-| `delete_llm_quota` **(новый)** | Удалить квоту |
 | `list_agent_llms` **(новый)** | Эффективная конфигурация агента: у PLATFORM — строки платформы (все назначения у `GENERIC`, только медиа у внешнего) плюс свои неактивные (`active = false`); у BYOK — только свои активные. Цель (purpose) → провайдер + модель + `priority` + `source` |
 | `set_agent_llm` **(новый)** | Заменить цепочку привязок назначения списком `bindings` (до пяти, дубли пар отклоняются; CHAT по умолчанию). Непустая цепочка на PLATFORM-агенте **переключает его в BYOK** в том же вызове; пустой список снимает назначение и источник не меняет |
 | `delete_agent_llm` **(новый)** | Снять назначение целиком; под BYOK платформа не подставляется — CHAT без привязки даёт понятный отказ до добавления модели |
-| `get_llm_usage` **(новый)** | Расход и остаток квоты по провайдерам за четыре скользящих окна (`THREE_HOURS`/`DAY`/`WEEK`/`MONTH`, каждое заканчивается сейчас): очки, токены и вызовы. Каждый включённый платформенный провайдер — отдельный субъект, показывается свой расход; первые 100 провайдеров |
+| `get_llm_usage` **(новый)** | Расход и остаток квоты по провайдерам за два скользящих окна (`FIVE_HOURS`/`WEEK`, каждое заканчивается сейчас): очки, токены и вызовы. Каждый включённый платформенный провайдер — отдельный субъект, показывается свой расход; первые 100 провайдеров |
 
 ### Команды, доски, джобы — `PlatformWorkspaceToolService` (13, все новые)
 
@@ -151,7 +147,7 @@
 - **Именованные секреты не ходят ни в одну сторону.** `apiKey` (LLM-провайдеры), `webhookAuthHeader` (агенты), ключ агента и креды подключений не принимаются параметром тула и не возвращаются; ввод — через deep-link в UI: страница агента (она же `keyUrl`), создание/страница провайдера. Эндпоинт провайдера (`baseUrl`) тоже не меняется тулом после создания — по нему платформа шлёт сохранённый ключ при refresh. Наружу — только производные: `get_agent` → `hasWebhookAuth`, провайдеры → `apiKeyMask` (префикс + первые 4 + `…` + последние 4). `webhookUrl` эхо-ится — URL не секрет. `extraBody` (провайдерский конфиг) — произвольный map, эхо-ится как есть: это не канал для секретов. Как защита в глубину `list_tool_call_logs`, `get_run_turns` и другие read-пути вырезают `plaintextKey`/`apiKey`/`webhookAuthHeader` из JSON аргументов и результатов перед возвратом (сырой `output` исторических вызовов всё же лежит в `tool_call_logs` и доступен владельцу в UI).
 - **Ключ агента выдаётся только через UI.** `create_agent` и `regenerate_agent_key` возвращают `keyUrl` на `/dashboard/agents/<id>`, где ключ показывается один раз; секреты через тулы не ходят.
 - **PATCH-семантика — одно правило для всех update-тулов.** Параметр не прислан (`null`) = не трогаем; пустая строка / пустой объект / пустой список = очистить. Тул сам резолвит «не трогаем» через текущую запись, где сервис не умеет null-семантику; где сервис умеет (`AgentService.patch`, `LlmProviderService.update`, `AgenticTeamService.patch`) — сырые значения передаются как есть. Исключения из «пусто = очистить»: **enum-параметры** (`update_agent.type`, `update_policy.effect`) — пустое значение = не прислано (очистки для enum не существует, иначе пустая строка молча переключала бы тип агента); **name** — пустая строка это ошибка (`update_agent`, `update_team`, `update_channel`, `update_llm_provider`) либо «не трогаем» (`update_connection`).
-- **Листинги.** Все листинги владельца и сводки (24 тула — список в шапке раздела) отдают `{items, truncated}`; каждая выдача ограничена первыми 100 записями (или первой страницей), а `truncated` сообщает о неполном результате (ровно 100 строк — не truncation). Статические каталоги (`list_channel_handlers`, `list_llm_provider_catalog`, `list_presets`) не капятся — их объём ограничен системой; `get_run_turns` — осознанное исключение, объявленное в описании тула. Rate-limit общий MCP (120/мин на агента).
+- **Листинги.** Все листинги владельца и сводки (23 тула — список в шапке раздела) отдают `{items, truncated}`; каждая выдача ограничена первыми 100 записями (или первой страницей), а `truncated` сообщает о неполном результате (ровно 100 строк — не truncation). Статические каталоги (`list_channel_handlers`, `list_llm_provider_catalog`, `list_presets`) не капятся — их объём ограничен системой; `get_run_turns` — осознанное исключение, объявленное в описании тула. Rate-limit общий MCP (120/мин на агента).
 - **Deep-link для подключений — без изменений** (см. ниже).
 
 ## Deep-link для подключений (контракт фронта)

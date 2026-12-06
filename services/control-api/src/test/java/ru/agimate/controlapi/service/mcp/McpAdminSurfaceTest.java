@@ -122,7 +122,6 @@ class McpAdminSurfaceTest {
             mock(LlmProviderModelRepository.class),
             mock(LlmProviderCatalogRepository.class), mock(AgentLlmRepository.class), agentRepository,
             mock(ru.agimate.controlapi.service.LlmProviderService.class),
-            mock(ru.agimate.controlapi.service.usage.UsageQuotaService.class),
             mock(AgentLlmService.class), mock(ru.agimate.controlapi.service.llm.LlmUsageQueryService.class));
     private final PlatformWorkspaceToolService workspaceTools = new PlatformWorkspaceToolService(
             mock(AgenticTeamRepository.class), mock(AgentPresetRepository.class),
@@ -189,13 +188,13 @@ class McpAdminSurfaceTest {
     }
 
     @Test
-    @DisplayName("tools/list отдаёт все 83 тула platform-коннектора под коротким хендлом")
+    @DisplayName("tools/list отдаёт все 79 тулов platform-коннектора под коротким хендлом")
     void listsTheWholePlatformSurface() {
         JsonRpcResponse response = handle("tools/list", Map.of());
 
         assertFalse(response.error() != null);
         ToolsListResult result = (ToolsListResult) response.result();
-        assertEquals(83, result.tools().size());
+        assertEquals(79, result.tools().size());
         assertTrue(result.tools().stream().map(McpTool::name).allMatch(n -> n.startsWith("platform__")));
         assertTrue(result.tools().stream().map(McpTool::name)
                 .anyMatch(n -> n.equals("platform__delete_agent")));

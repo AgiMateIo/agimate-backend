@@ -9,10 +9,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
 import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
@@ -38,26 +36,25 @@ class UsageQuotaEnforcerTest {
     private static final UUID PROVIDER_ID = UUID.randomUUID();
 
     @Mock
-    private UsageQuotaRepository quotaRepository;
+    private UsageQuotaService usageQuotaService;
     @Mock
     private UsageTotalsService totalsService;
 
     @InjectMocks
     private UsageQuotaEnforcer enforcer;
 
-    private static UsageQuota providerQuota(SlidingWindow window, QuotaMetric metric, long limit) {
+    private static UsageQuota providerQuota(SlidingWindow window, long limit) {
         return UsageQuota.builder()
                 .id(UUID.randomUUID())
                 .providerId(PROVIDER_ID)
                 .window(window)
                 .limitAmount(limit)
-                .metric(metric)
                 .build();
     }
 
     private static UsageQuota resourceQuota(UsageResource resource, String purpose,
                                             String connectorCode, String toolName,
-                                            SlidingWindow window, QuotaMetric metric, long limit) {
+                                            SlidingWindow window, long limit) {
         return UsageQuota.builder()
                 .id(UUID.randomUUID())
                 .resource(resource)
@@ -66,7 +63,6 @@ class UsageQuotaEnforcerTest {
                 .toolName(toolName)
                 .window(window)
                 .limitAmount(limit)
-                .metric(metric)
                 .build();
     }
 
@@ -77,59 +73,36 @@ class UsageQuotaEnforcerTest {
         @Test
         @DisplayName("квот нет — ограничений нет, суммы не читаются")
         void noQuotasIsUnlimited() {
-            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of());
+            when(usageQuotaService.list(new ProviderScope(PROVIDER_ID))).thenReturn(List.of());
 
             assertDoesNotThrow(() -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
             verifyNoInteractions(totalsService);
         }
 
         @Test
-        @DisplayName("POINTS сравнивает очки, а не токены")
+        @DisplayName("сравнивает очки, а не токены")
         void pointsMetricReadsPoints() {
-            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    providerQuota(SlidingWindow.DAY, QuotaMetric.POINTS, 100)));
-            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.DAY))
+            when(usageQuotaService.list(new ProviderScope(PROVIDER_ID))).thenReturn(List.of(
+                    providerQuota(SlidingWindow.FIVE_HOURS, 100)));
+            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("50"), 1_000_000, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
         }
 
         @Test
-        @DisplayName("POINTS на пределе → отказ с русским текстом про старение трат")
+        @DisplayName("очки на пределе → отказ с русским текстом про старение трат")
         void pointsLimitExceeded() {
-            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    providerQuota(SlidingWindow.DAY, QuotaMetric.POINTS, 100)));
-            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.DAY))
+            when(usageQuotaService.list(new ProviderScope(PROVIDER_ID))).thenReturn(List.of(
+                    providerQuota(SlidingWindow.FIVE_HOURS, 100)));
+            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("100"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
 
-            assertTrue(e.getMessage().contains("Дневной"), e.getMessage());
+            assertTrue(e.getMessage().contains("Пятичасовой"), e.getMessage());
             assertTrue(e.getMessage().contains("освобождается по мере старения трат"), e.getMessage());
-        }
-
-        @Test
-        @DisplayName("TOKENS сравнивает токены, а не очки")
-        void tokensMetricReadsTokens() {
-            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    providerQuota(SlidingWindow.MONTH, QuotaMetric.TOKENS, 500)));
-            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH))
-                    .thenReturn(new UsageSum(new BigDecimal("1000000"), 100, 0));
-
-            assertDoesNotThrow(() -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
-        }
-
-        @Test
-        @DisplayName("TOKENS на пределе → отказ")
-        void tokensLimitExceeded() {
-            when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
-                    providerQuota(SlidingWindow.MONTH, QuotaMetric.TOKENS, 500)));
-            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH))
-                    .thenReturn(new UsageSum(BigDecimal.ZERO, 500, 0));
-
-            assertThrows(QuotaExceededException.class,
-                    () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
         }
     }
 
@@ -140,10 +113,10 @@ class UsageQuotaEnforcerTest {
         @Test
         @DisplayName("LLM-квота назначения читается по ресурсу и назначению")
         void llmPurposeQuota() {
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.CHAT.name()))
+            when(usageQuotaService.list(new LlmScope(LlmPurpose.CHAT)))
                     .thenReturn(List.of(resourceQuota(UsageResource.LLM, LlmPurpose.CHAT.name(),
-                            null, null, SlidingWindow.THREE_HOURS, QuotaMetric.POINTS, 10)));
-            when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS))
+                            null, null, SlidingWindow.FIVE_HOURS, 10)));
+            when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -155,21 +128,20 @@ class UsageQuotaEnforcerTest {
         @Test
         @DisplayName("TOOL-квота читается по ресурсу, коннектору и имени инструмента")
         void toolQuota() {
-            when(quotaRepository.findAllByResourceAndConnectorCodeAndToolName(
-                    UsageResource.TOOL, "web", "web_search"))
+            when(usageQuotaService.list(new ToolScope("web", "web_search")))
                     .thenReturn(List.of(resourceQuota(UsageResource.TOOL, null, "web", "web_search",
-                            SlidingWindow.DAY, QuotaMetric.POINTS, 10)));
-            when(totalsService.totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.DAY))
+                            SlidingWindow.FIVE_HOURS, 10)));
+            when(totalsService.totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("9"), 0, 0));
 
             assertDoesNotThrow(() -> enforcer.check(new ToolScope("web", "web_search"), USER_ID));
-            verify(totalsService).totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.DAY);
+            verify(totalsService).totals(new ToolScope("web", "web_search"), USER_ID, SlidingWindow.FIVE_HOURS);
         }
 
         @Test
         @DisplayName("ресурсная квота без строк — без ограничений")
         void noResourceQuotas() {
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.IMAGE.name()))
+            when(usageQuotaService.list(new LlmScope(LlmPurpose.IMAGE)))
                     .thenReturn(List.of());
 
             assertDoesNotThrow(() -> enforcer.check(new LlmScope(LlmPurpose.IMAGE), USER_ID));
@@ -179,9 +151,9 @@ class UsageQuotaEnforcerTest {
         @Test
         @DisplayName("под лимитом проходит, предел — это включительно: used >= limit")
         void limitIsInclusive() {
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.CHAT.name()))
+            when(usageQuotaService.list(new LlmScope(LlmPurpose.CHAT)))
                     .thenReturn(List.of(resourceQuota(UsageResource.LLM, LlmPurpose.CHAT.name(),
-                            null, null, SlidingWindow.WEEK, QuotaMetric.POINTS, 10)));
+                            null, null, SlidingWindow.WEEK, 10)));
             when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.WEEK))
                     .thenReturn(new UsageSum(new BigDecimal("9.999999"), 0, 0));
 
@@ -191,10 +163,10 @@ class UsageQuotaEnforcerTest {
         @Test
         @DisplayName("неизвестное сохранённое назначение выводится как есть, а не роняет проверку")
         void unknownStoredPurposeIsDisplayedAsIs() {
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.CHAT.name()))
+            when(usageQuotaService.list(new LlmScope(LlmPurpose.CHAT)))
                     .thenReturn(List.of(resourceQuota(UsageResource.LLM, "LEGACY_CHAT",
-                            null, null, SlidingWindow.DAY, QuotaMetric.POINTS, 10)));
-            when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.DAY))
+                            null, null, SlidingWindow.FIVE_HOURS, 10)));
+            when(totalsService.totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -205,17 +177,17 @@ class UsageQuotaEnforcerTest {
     }
 
     @Test
-    @DisplayName("отказ называет и окно, и метрику")
+    @DisplayName("отказ называет окно и цель")
     void messageNamesTheQuota() {
-        when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
-                providerQuota(SlidingWindow.WEEK, QuotaMetric.TOKENS, 10)));
+        when(usageQuotaService.list(new ProviderScope(PROVIDER_ID))).thenReturn(List.of(
+                providerQuota(SlidingWindow.WEEK, 10)));
         when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK))
-                .thenReturn(new UsageSum(BigDecimal.ZERO, 10, 0));
+                .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
         QuotaExceededException e = assertThrows(QuotaExceededException.class,
                 () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
 
         assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
-        assertTrue(e.getMessage().contains("токенов"), e.getMessage());
+        assertTrue(e.getMessage().contains("трат"), e.getMessage());
     }
 }

@@ -68,9 +68,9 @@ delete/regenerate, команды — были намеренно вне кон�
   `board`: остаются только `list_boards` (краткие сведения без задач) и `create_board`. Поэтому
   первичное наполнение доски команды — двухшаговый поток: создать доску через `platform`, затем
   привязанный коннектор `board` создаёт задачи и ведёт их.
-- **Усечённые листинги явны.** Все листинги владельца и сводки (24: agents, skills, files,
+- **Усечённые листинги явны.** Все листинги владельца и сводки (23: agents, skills, files,
   agent_skills, connectors, connections, connection_tools, connection_agents, agent_connections,
-  channels, policies, llm_providers, llm_provider_models, llm_quotas, agent_llms, llm_usage,
+  channels, policies, llm_providers, llm_provider_models, agent_llms, llm_usage,
   runs, sessions, tool_call_logs, trigger_logs, webhook_deliveries, teams, boards, connector_jobs)
   ограничены первыми 100 записями (или первой страницей) и возвращают `{items, truncated}`,
   чтобы клиент не считал результат полным; флаг точен на границе: ровно 100 строк — не
@@ -202,7 +202,7 @@ ABAC уже гейтит (`agent_connections` + `agent_connection_policies`), MC
   Введён хелпер в `PlatformToolsSupport`: Page-листинги используют `page.hasNext()`, потоковые —
   fetch `MAX+1` + `cap(...)`; три листинга (`list_connection_tools`, `list_connection_agents`,
   `list_agent_connections`) имели флаг без капа — теперь капятся по-настоящему. `list_agent_skills`
-  и `get_llm_usage` получили cap+флаг (перечисление: 24 листинга владельца; manage-API уже
+  и `get_llm_usage` получили cap+флаг (перечисление: 23 листинга владельца; manage-API уже
   пагинирует те же навыки).
 
 ## Отложено сознательно

@@ -34,6 +34,6 @@ starters:
 ## Ошибки
 
 - «Web search is not configured» — поиск на этой инсталляции не подключён. Больше не вызывай `web_search`; `web_fetch` по известному адресу работает.
-- «Daily web search limit reached» — лимит поиска на сутки исчерпан. Отвечай по уже найденному.
+- «Tool call not allowed: the usage limit for this tool is exhausted» — лимит поиска исчерпан. Отвечай по уже найденному.
 - «The site does not let automated requests through» — сайт закрыт антибот-проверкой (так бывает у маркетплейсов). Возьми другой источник, не повторяй запрос к этому сайту.
 - «The page has no readable text» — страница собирается JavaScript'ом в браузере. Возьми другой источник.

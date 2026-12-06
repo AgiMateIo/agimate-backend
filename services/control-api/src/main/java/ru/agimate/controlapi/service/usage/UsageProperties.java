@@ -26,7 +26,7 @@ public class UsageProperties {
      * 3-hour granularity and the moment the purge runs.
      */
     static final int MIN_COUNTER_RETENTION_DAYS =
-            (int) SlidingWindow.MONTH.duration().toDays() + 1;
+            (int) SlidingWindow.WEEK.duration().toDays() + 1;
 
     /** Roubles per US dollar: converts a provider-reported amount in roubles into points. */
     private BigDecimal rubPerUsd = BigDecimal.valueOf(100);

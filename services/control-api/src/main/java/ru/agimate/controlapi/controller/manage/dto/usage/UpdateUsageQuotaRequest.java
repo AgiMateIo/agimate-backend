@@ -5,14 +5,14 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 /**
- * Editing a quota's limit only. The scope, window and metric are the row's business key — changing
- * one of them means a different quota (delete + create).
+ * Editing a quota's limit only. The scope and window are the row's business key — changing
+ * either means another quota (delete and create).
  */
 @Schema(description = "Update a quota's limit")
 public record UpdateUsageQuotaRequest(
         @NotNull
         @Min(1)
-        @Schema(description = "New limit per window in the metric's units")
+        @Schema(description = "New limit per window in points")
         Long limitAmount
 ) {
 }

@@ -7,7 +7,6 @@ import ru.agimate.controlapi.controller.manage.dto.llm.AgentLlmResponse;
 import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
@@ -117,7 +116,7 @@ public class LlmUsageQueryService {
             UsageSum sum = totals.get(window).get(providerId);
             List<QuotaRemaining> remaining = quotas.stream()
                     .filter(quota -> quota.getWindow() == window)
-                    .map(quota -> new QuotaRemaining(quota.getMetric(), quota.getLimitAmount(),
+                    .map(quota -> new QuotaRemaining(quota.getLimitAmount(),
                             remaining(quota, sum)))
                     .toList();
             windows.add(new WindowUsage(window, WindowBounds.of(now, window.duration()).start(),
@@ -126,11 +125,9 @@ public class LlmUsageQueryService {
         return windows;
     }
 
-    /** The usage the quota compares against, in the quota's own units. */
+    /** The usage the quota compares against: resource and provider quotas are measured in points. */
     private static BigDecimal remaining(UsageQuota quota, UsageSum sum) {
-        BigDecimal used = quota.getMetric() == QuotaMetric.TOKENS
-                ? BigDecimal.valueOf(sum.tokens()) : sum.points();
-        return BigDecimal.valueOf(quota.getLimitAmount()).subtract(used).max(BigDecimal.ZERO);
+        return BigDecimal.valueOf(quota.getLimitAmount()).subtract(sum.points()).max(BigDecimal.ZERO);
     }
 
     private LlmUsageResponse toResponse(Subject subject, List<UsageQuota> quotas,
@@ -144,7 +141,7 @@ public class LlmUsageQueryService {
                                 w.points(), w.tokens(), w.requests(),
                                 w.quotas().stream()
                                         .map(q -> new LlmUsageResponse.QuotaUsage(
-                                                q.metric(), q.limitAmount(), q.remaining()))
+                                                q.limitAmount(), q.remaining()))
                                         .toList()))
                         .toList());
     }
@@ -160,7 +157,7 @@ public class LlmUsageQueryService {
                                 w.points(), w.tokens(), w.requests(),
                                 w.quotas().stream()
                                         .map(q -> new LlmUsageSnapshot.QuotaUsage(
-                                                q.metric(), q.limitAmount(), q.remaining()))
+                                                q.limitAmount(), q.remaining()))
                                         .toList()))
                         .toList());
     }
@@ -172,6 +169,6 @@ public class LlmUsageQueryService {
                                long tokens, long requests, List<QuotaRemaining> quotas) {
     }
 
-    private record QuotaRemaining(QuotaMetric metric, long limitAmount, BigDecimal remaining) {
+    private record QuotaRemaining(long limitAmount, BigDecimal remaining) {
     }
 }

@@ -11,7 +11,6 @@ import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
@@ -29,7 +28,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -111,14 +109,12 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(platform));
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
                 UsageQuota.builder().providerId(byokId)
-                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(100L).build(),
-                UsageQuota.builder().providerId(byokId)
-                        .window(SlidingWindow.DAY).metric(QuotaMetric.TOKENS).limitAmount(1000L).build(),
+                        .window(SlidingWindow.FIVE_HOURS).limitAmount(100L).build(),
                 UsageQuota.builder().providerId(platformId)
-                        .window(SlidingWindow.MONTH).metric(QuotaMetric.TOKENS).limitAmount(500L).build()));
+                        .window(SlidingWindow.WEEK).limitAmount(500L).build()));
         stubTotals(List.of(byokId, platformId), Map.of(
-                byokId, totalsOf(SlidingWindow.DAY, new UsageSum(new BigDecimal("2.5"), 300, 7)),
-                platformId, totalsOf(SlidingWindow.MONTH, new UsageSum(new BigDecimal("4"), 400, 2))));
+                byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(new BigDecimal("2.5"), 300, 7)),
+                platformId, totalsOf(SlidingWindow.WEEK, new UsageSum(new BigDecimal("4"), 400, 2))));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -127,37 +123,33 @@ class LlmUsageQueryServiceTest {
         LlmUsageResponse byokUsage = result.get(0);
         assertEquals(byokId, byokUsage.llmProviderId());
         assertEquals(AgentLlmResponse.Source.USER, byokUsage.source());
-        LlmUsageResponse.WindowUsage day = window(byokUsage, SlidingWindow.DAY);
-        assertEquals(LocalDateTime.of(2026, 12, 4, 10, 30), day.windowStart(),
+        LlmUsageResponse.WindowUsage fiveHours = window(byokUsage, SlidingWindow.FIVE_HOURS);
+        assertEquals(LocalDateTime.of(2026, 12, 5, 5, 30), fiveHours.windowStart(),
                 "начало окна — WindowBounds от текущего момента");
-        assertEquals(0, day.points().compareTo(new BigDecimal("2.5")), day.points().toString());
-        assertEquals(300L, day.tokens());
-        assertEquals(7L, day.requests());
-        assertEquals(2, day.quotas().size(), "обе квоты провайдера — POINTS и TOKENS");
-        Map<QuotaMetric, LlmUsageResponse.QuotaUsage> quotas = day.quotas().stream()
-                .collect(Collectors.toMap(LlmUsageResponse.QuotaUsage::metric, q -> q));
-        assertEquals(100L, quotas.get(QuotaMetric.POINTS).limitAmount());
-        assertEquals(0, quotas.get(QuotaMetric.POINTS).remaining().compareTo(new BigDecimal("97.5")));
-        assertEquals(1000L, quotas.get(QuotaMetric.TOKENS).limitAmount());
-        assertEquals(0, quotas.get(QuotaMetric.TOKENS).remaining().compareTo(new BigDecimal("700")));
+        assertEquals(0, fiveHours.points().compareTo(new BigDecimal("2.5")), fiveHours.points().toString());
+        assertEquals(300L, fiveHours.tokens());
+        assertEquals(7L, fiveHours.requests());
+        assertEquals(1, fiveHours.quotas().size(), "у провайдера одна пятичасовая квота");
+        assertEquals(100L, fiveHours.quotas().get(0).limitAmount());
+        assertEquals(0, fiveHours.quotas().get(0).remaining().compareTo(new BigDecimal("97.5")));
 
-        LlmUsageResponse.WindowUsage month = window(byokUsage, SlidingWindow.MONTH);
-        assertEquals(LocalDateTime.of(2026, 11, 5, 10, 30), month.windowStart());
-        assertTrue(month.quotas().isEmpty(), "месячной квоты у BYOK нет");
+        LlmUsageResponse.WindowUsage week = window(byokUsage, SlidingWindow.WEEK);
+        assertEquals(LocalDateTime.of(2026, 11, 28, 10, 30), week.windowStart());
+        assertTrue(week.quotas().isEmpty(), "недельной квоты у BYOK нет");
 
         LlmUsageResponse platformUsage = result.get(1);
         assertNull(platformUsage.llmProviderId(), "платформенный провайдер не адресуем");
         assertEquals(AgentLlmResponse.Source.PLATFORM, platformUsage.source());
-        LlmUsageResponse.WindowUsage platformMonth = window(platformUsage, SlidingWindow.MONTH);
-        assertEquals(0, platformMonth.points().compareTo(new BigDecimal("4")));
-        assertEquals(400L, platformMonth.tokens());
-        assertEquals(2L, platformMonth.requests());
-        assertEquals(1, platformMonth.quotas().size());
-        assertEquals(0, platformMonth.quotas().get(0).remaining().compareTo(new BigDecimal("100")));
+        LlmUsageResponse.WindowUsage platformWeek = window(platformUsage, SlidingWindow.WEEK);
+        assertEquals(0, platformWeek.points().compareTo(new BigDecimal("4")));
+        assertEquals(400L, platformWeek.tokens());
+        assertEquals(2L, platformWeek.requests());
+        assertEquals(1, platformWeek.quotas().size());
+        assertEquals(0, platformWeek.quotas().get(0).remaining().compareTo(new BigDecimal("496")));
     }
 
     @Test
-    @DisplayName("вью отдаёт все четыре скользящих окна и считает каждое через UsageTotalsService")
+    @DisplayName("вью отдаёт оба скользящих окна и считает каждое через UsageTotalsService")
     void everySlidingWindowIsRead() {
         UUID byokId = UUID.randomUUID();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
@@ -166,12 +158,11 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(byokId),
-                Map.of(byokId, totalsOf(SlidingWindow.DAY, new UsageSum(BigDecimal.ONE, 10, 1))));
+                Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(BigDecimal.ONE, 10, 1))));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
-        assertEquals(List.of(SlidingWindow.THREE_HOURS, SlidingWindow.DAY,
-                        SlidingWindow.WEEK, SlidingWindow.MONTH),
+        assertEquals(List.of(SlidingWindow.FIVE_HOURS, SlidingWindow.WEEK),
                 result.get(0).windows().stream().map(LlmUsageResponse.WindowUsage::window).toList());
         for (SlidingWindow window : SlidingWindow.values()) {
             verify(totalsService).totalsByProvider(USER_ID, List.of(byokId), window);
@@ -192,8 +183,8 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(first, second, disabled));
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(first.getId(), second.getId()), Map.of(
-                first.getId(), totalsOf(SlidingWindow.DAY, zero()),
-                second.getId(), totalsOf(SlidingWindow.DAY, zero())));
+                first.getId(), totalsOf(SlidingWindow.FIVE_HOURS, zero()),
+                second.getId(), totalsOf(SlidingWindow.FIVE_HOURS, zero())));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -218,20 +209,19 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
                 UsageQuota.builder().providerId(byokId)
-                        .window(SlidingWindow.DAY).metric(QuotaMetric.POINTS).limitAmount(10L).build()));
+                        .window(SlidingWindow.FIVE_HOURS).limitAmount(10L).build()));
         stubTotals(List.of(byokId),
-                Map.of(byokId, totalsOf(SlidingWindow.DAY, new UsageSum(new BigDecimal("3"), 30, 3))));
+                Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(new BigDecimal("3"), 30, 3))));
 
         var snapshot = service().usageForUserSnapshot(USER_ID);
 
         assertEquals(1, snapshot.size());
-        var day = snapshot.get(0).windows().stream()
-                .filter(w -> w.window() == SlidingWindow.DAY).findFirst().orElseThrow();
-        assertEquals(0, day.points().compareTo(new BigDecimal("3")));
-        assertEquals(30L, day.tokens());
-        assertEquals(3L, day.requests());
-        assertEquals(QuotaMetric.POINTS, day.quotas().get(0).metric());
-        assertEquals(0, day.quotas().get(0).remaining().compareTo(new BigDecimal("7")));
+        var fiveHours = snapshot.get(0).windows().stream()
+                .filter(w -> w.window() == SlidingWindow.FIVE_HOURS).findFirst().orElseThrow();
+        assertEquals(0, fiveHours.points().compareTo(new BigDecimal("3")));
+        assertEquals(30L, fiveHours.tokens());
+        assertEquals(3L, fiveHours.requests());
+        assertEquals(0, fiveHours.quotas().get(0).remaining().compareTo(new BigDecimal("7")));
     }
 
     @Test
@@ -244,9 +234,9 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(anyList())).thenReturn(List.of(
                 UsageQuota.builder().resource(UsageResource.LLM)
-                        .modelPurpose(LlmPurpose.CHAT.name()).window(SlidingWindow.DAY)
-                        .metric(QuotaMetric.POINTS).limitAmount(10L).build()));
-        stubTotals(List.of(byokId), Map.of(byokId, totalsOf(SlidingWindow.DAY, zero())));
+                        .modelPurpose(LlmPurpose.CHAT.name()).window(SlidingWindow.FIVE_HOURS)
+                        .limitAmount(10L).build()));
+        stubTotals(List.of(byokId), Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, zero())));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 

@@ -106,23 +106,24 @@ class UsageTotalsServiceTest {
     class Provider {
 
         @Test
-        @DisplayName("3 часа с началом внутри бакета: бакеты [09:00, 09:00] + журнал [07:30, 09:00)")
+        @DisplayName("5 часов с началом внутри бакета: бакеты [06:00, 09:00] + журнал [05:30, 06:00)")
         void bucketAndTail() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
-            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, firstFullBucket))
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
+            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
+            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
                     .thenReturn(sum("2.5", 100, 10));
             when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
                     .thenReturn(sum("1.5", 40, 4));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
+                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.FIVE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("4.0")), totals.points().toString());
             assertEquals(140, totals.tokens());
             assertEquals(14, totals.requests(), "запросы тоже складываются: бакеты + хвост");
-            verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, firstFullBucket);
+            verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket);
             verify(logRepository).sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket);
         }
 
@@ -130,13 +131,13 @@ class UsageTotalsServiceTest {
         @DisplayName("начало ровно на границе: хвост не читается — только бакеты")
         void alignedStartSkipsTail() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
                     .thenReturn(sum("2.5", 100, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
+                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("2.5")), totals.points().toString());
             assertEquals(100, totals.tokens());
@@ -144,19 +145,19 @@ class UsageTotalsServiceTest {
         }
 
         @Test
-        @DisplayName("30 дней: бакеты до текущего [12:00 05.11, 09:00 05.12] и хвост [10:30, 12:00) 05.11")
-        void monthWindowReachesCurrentBucket() {
+        @DisplayName("7 суток: бакеты до текущего [12:00 28.11, 09:00 05.12] и хвост [10:30, 12:00) 28.11")
+        void weekWindowReachesCurrentBucket() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 5, 12, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 12, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 11, 5, 10, 30);
+            LocalDateTime start = LocalDateTime.of(2026, 11, 28, 10, 30);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
                     .thenReturn(sum("10", 1000, 0));
             when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
                     .thenReturn(sum("1", 50, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.MONTH);
+                    .totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("11")), totals.points().toString());
             assertEquals(1050, totals.tokens());
@@ -168,12 +169,12 @@ class UsageTotalsServiceTest {
         @DisplayName("провайдерская область не читает платформенных провайдеров")
         void providerScopeDoesNotReadPlatformProviders() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
                     .thenReturn(sum("1", 10, 0));
 
-            serviceAt(now).totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.THREE_HOURS);
+            serviceAt(now).totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK);
 
             verifyNoInteractions(platformLlmProviders);
         }
@@ -187,17 +188,18 @@ class UsageTotalsServiceTest {
         @DisplayName("LLM: сумма по ресурсу и назначению идёт по включённым провайдерам платформы")
         void llmPurposeSumsPlatformProviders() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
+            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
             List<UUID> providers = List.of(PLATFORM_PROVIDER_1, PLATFORM_PROVIDER_2);
             when(platformLlmProviders.enabledProviderIds()).thenReturn(providers);
             when(counterRepository.sumByLlmPurpose(USER_ID, LlmPurpose.CHAT.name(), providers,
-                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 80, 0));
+                    firstFullBucket, currentBucket)).thenReturn(sum("2", 80, 0));
             when(logRepository.sumByLlmPurpose(USER_ID, LlmPurpose.CHAT.name(), providers,
                     start, firstFullBucket)).thenReturn(sum("1", 20, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS);
+                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.FIVE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("3")), totals.points().toString());
             assertEquals(100, totals.tokens());
@@ -209,7 +211,7 @@ class UsageTotalsServiceTest {
             when(platformLlmProviders.enabledProviderIds()).thenReturn(List.of());
 
             UsageTotalsService.UsageSum totals = serviceAt(LocalDateTime.of(2026, 12, 5, 10, 30))
-                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.MONTH);
+                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.WEEK);
 
             assertEquals(0, totals.points().signum());
             assertEquals(0, totals.tokens());
@@ -220,20 +222,21 @@ class UsageTotalsServiceTest {
         @DisplayName("TOOL: бакеты и хвост по коннектору и имени инструмента")
         void toolSumsItsBucketsAndTail() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
+            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
             when(counterRepository.sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME,
-                    firstFullBucket, firstFullBucket)).thenReturn(sum("2", 0, 0));
+                    firstFullBucket, currentBucket)).thenReturn(sum("2", 0, 0));
             when(logRepository.sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME, start, firstFullBucket))
                     .thenReturn(sum("3", 0, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new ToolScope(CONNECTOR_CODE, TOOL_NAME), USER_ID, SlidingWindow.THREE_HOURS);
+                    .totals(new ToolScope(CONNECTOR_CODE, TOOL_NAME), USER_ID, SlidingWindow.FIVE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("5")), totals.points().toString());
             assertEquals(0, totals.tokens());
             verify(counterRepository).sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME,
-                    firstFullBucket, firstFullBucket);
+                    firstFullBucket, currentBucket);
             verify(logRepository).sumByTool(USER_ID, CONNECTOR_CODE, TOOL_NAME, start, firstFullBucket);
         }
 
@@ -241,7 +244,7 @@ class UsageTotalsServiceTest {
         @DisplayName("хвост не запрашивается, когда окно выровнено — даже для LLM")
         void alignedLlmWindowSkipsTail() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             List<UUID> providers = List.of(PLATFORM_PROVIDER_1);
             when(platformLlmProviders.enabledProviderIds()).thenReturn(providers);
@@ -249,7 +252,7 @@ class UsageTotalsServiceTest {
                     firstFullBucket, currentBucket)).thenReturn(sum("2", 80, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.THREE_HOURS);
+                    .totals(new LlmScope(LlmPurpose.CHAT), USER_ID, SlidingWindow.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("2")), totals.points().toString());
             verifyNoInteractions(logRepository);
@@ -264,11 +267,12 @@ class UsageTotalsServiceTest {
         @DisplayName("один запрос на бакеты и один на хвост, результат сгруппирован по провайдеру")
         void groupsByProvider() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 7, 30);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
+            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
             List<UUID> ids = List.of(PROVIDER_ID, PLATFORM_PROVIDER_1);
             when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, firstFullBucket)).thenReturn(List.of(
+                    firstFullBucket, currentBucket)).thenReturn(List.of(
                     providerSum(PROVIDER_ID, "2.5", 100, 10),
                     providerSum(PLATFORM_PROVIDER_1, "1", 10, 1)));
             when(logRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
@@ -276,7 +280,7 @@ class UsageTotalsServiceTest {
                     providerSum(PROVIDER_ID, "1.5", 40, 4)));
 
             Map<UUID, UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.THREE_HOURS);
+                    .totalsByProvider(USER_ID, ids, SlidingWindow.FIVE_HOURS);
 
             assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("4.0")),
                     totals.get(PROVIDER_ID).points().toString());
@@ -286,7 +290,7 @@ class UsageTotalsServiceTest {
             assertEquals(10, totals.get(PLATFORM_PROVIDER_1).tokens());
             assertEquals(1, totals.get(PLATFORM_PROVIDER_1).requests());
             verify(counterRepository).sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, firstFullBucket);
+                    firstFullBucket, currentBucket);
             verify(logRepository).sumByProviders(USER_ID, ids, UsageResource.LLM, start, firstFullBucket);
         }
 
@@ -294,14 +298,14 @@ class UsageTotalsServiceTest {
         @DisplayName("провайдер без строк присутствует нулём, а не null")
         void providerWithoutRowsIsZero() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             List<UUID> ids = List.of(PROVIDER_ID, PLATFORM_PROVIDER_1);
             when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
                     firstFullBucket, currentBucket)).thenReturn(List.of());
 
             Map<UUID, UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.THREE_HOURS);
+                    .totalsByProvider(USER_ID, ids, SlidingWindow.WEEK);
 
             assertEquals(0, totals.get(PLATFORM_PROVIDER_1).points().signum());
             assertEquals(0, totals.get(PLATFORM_PROVIDER_1).tokens());
@@ -313,7 +317,7 @@ class UsageTotalsServiceTest {
         @DisplayName("пустой список провайдеров — пустая карта без единого запроса")
         void emptyIdsNeedNoQuery() {
             Map<UUID, UsageSum> totals = serviceAt(LocalDateTime.of(2026, 12, 5, 10, 30))
-                    .totalsByProvider(USER_ID, List.of(), SlidingWindow.DAY);
+                    .totalsByProvider(USER_ID, List.of(), SlidingWindow.WEEK);
 
             assertEquals(Map.of(), totals);
             verifyNoInteractions(counterRepository, logRepository);
@@ -323,7 +327,7 @@ class UsageTotalsServiceTest {
         @DisplayName("выровненное окно — только бакеты, хвост не читается")
         void alignedSkipsTail() {
             LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
+            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
             LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             List<UUID> ids = List.of(PROVIDER_ID);
             when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
@@ -331,7 +335,7 @@ class UsageTotalsServiceTest {
                     providerSum(PROVIDER_ID, "2", 20, 2)));
 
             Map<UUID, UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.THREE_HOURS);
+                    .totalsByProvider(USER_ID, ids, SlidingWindow.WEEK);
 
             assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("2")));
             verifyNoInteractions(logRepository);

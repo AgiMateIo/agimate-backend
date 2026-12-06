@@ -4,7 +4,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
@@ -18,8 +17,7 @@ import java.util.UUID;
  */
 @Schema(description = "Create a quota on a provider, a model purpose or a tool")
 public record CreateUsageQuotaRequest(
-        @Schema(description = "Provider scope: the provider's wallet ceiling (BYOK, or a platform "
-                + "provider for an admin)")
+        @Schema(description = "Provider scope: a platform provider's wallet ceiling")
         UUID providerId,
 
         @Schema(description = "Resource scope: LLM — a model purpose, TOOL — a connector tool")
@@ -35,16 +33,12 @@ public record CreateUsageQuotaRequest(
         String toolName,
 
         @NotNull
-        @Schema(description = "Metric: POINTS — money spent, TOKENS — raw tokens")
-        QuotaMetric metric,
-
-        @NotNull
         @Schema(description = "Sliding window ending now (UTC)")
         SlidingWindow window,
 
         @NotNull
         @Min(1)
-        @Schema(description = "Limit per window in the metric's units")
+        @Schema(description = "Limit per window in points")
         Long limitAmount
 ) {
 }

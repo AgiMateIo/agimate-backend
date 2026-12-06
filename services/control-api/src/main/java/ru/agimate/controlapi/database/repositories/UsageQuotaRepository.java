@@ -3,8 +3,6 @@ package ru.agimate.controlapi.database.repositories;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.util.Collection;
@@ -31,11 +29,4 @@ public interface UsageQuotaRepository extends JpaRepository<UsageQuota, UUID> {
     List<UsageQuota> findAllByResourceAndConnectorCodeAndToolName(UsageResource resource,
                                                                   String connectorCode,
                                                                   String toolName);
-
-    /** Whether a resource quota of this exact shape already exists — the bootstrap must not duplicate it. */
-    boolean existsByResourceAndConnectorCodeAndToolNameAndWindowAndMetric(UsageResource resource,
-                                                                          String connectorCode,
-                                                                          String toolName,
-                                                                          SlidingWindow window,
-                                                                          QuotaMetric metric);
 }

@@ -10,7 +10,6 @@ import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.QuotaMetric;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
@@ -28,7 +27,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * CRUD of the canonical quota — one row per {@link QuotaScope}, window and metric. The scope is a
+ * CRUD of the canonical quota — one row per {@link QuotaScope} and window. The scope is a platform
  * provider's wallet or a resource (a model purpose or a connector tool); {@link UsageQuotaEnforcer}
  * does the checking, this class only keeps the rows. A duplicate is refused by the shape-specific
  * {@code uq_usage_quotas_key} and, for a friendlier error, by an existence check here.
@@ -63,17 +62,15 @@ public class UsageQuotaService {
     }
 
     @Transactional
-    public UsageQuota create(QuotaScope scope, SlidingWindow window, QuotaMetric metric, long limitAmount) {
-        requirePointMetric(scope, metric);
+    public UsageQuota create(QuotaScope scope, SlidingWindow window, long limitAmount) {
         if (limitAmount < 1) {
             throw new BadRequestStatusException("Quota limit must be positive");
         }
-        if (list(scope).stream().anyMatch(q -> q.getWindow() == window && q.getMetric() == metric)) {
-            throw new ConflictStatusException("Quota for this scope, window and metric already exists");
+        if (list(scope).stream().anyMatch(q -> q.getWindow() == window)) {
+            throw new ConflictStatusException("Quota for this scope and window already exists");
         }
         UsageQuota.UsageQuotaBuilder builder = UsageQuota.builder()
                 .window(window)
-                .metric(metric)
                 .limitAmount(limitAmount);
         switch (scope) {
             case ProviderScope s -> builder.providerId(s.providerId());
@@ -87,14 +84,14 @@ public class UsageQuotaService {
         }
         UsageQuota quota;
         try {
-            quota = quotaRepository.save(builder.build());
+            // Flush now: a concurrent create hits uq_usage_quotas_key at commit, after the method
+            // has returned, so the loser must get a conflict rather than a persistence error.
+            quota = quotaRepository.saveAndFlush(builder.build());
         } catch (DataIntegrityViolationException e) {
-            // The existence check races a concurrent create; the shape-specific unique key is the
-            // real guard, and the loser gets the same 409 as a sequential duplicate.
-            throw new ConflictStatusException("Quota for this scope, window and metric already exists");
+            throw new ConflictStatusException("Quota for this scope and window already exists");
         }
-        log.info("Created usage quota id={} scope={} window={} metric={} limit={}",
-                quota.getId(), scope, window, metric, limitAmount);
+        log.info("Created usage quota id={} scope={} window={} limit={}",
+                quota.getId(), scope, window, limitAmount);
         return quota;
     }
 
@@ -106,7 +103,7 @@ public class UsageQuotaService {
      * Replaces the purpose's whole quota set: rows missing from {@code specs} are deleted, present
      * ones are upserted. The admin form edits every window at once, and a row-per-window API would
      * make the client carry quota ids it does not know. A duplicate window is a client error, not a
-     * silent merge. Model limits are points-only, so a stored token row of the purpose is dropped.
+     * silent merge.
      */
     @Transactional
     public List<UsageQuota> replace(LlmScope scope, List<QuotaSpec> specs) {
@@ -122,7 +119,6 @@ public class UsageQuotaService {
 
         List<UsageQuota> existing = list(scope);
         Map<SlidingWindow, UsageQuota> byWindow = existing.stream()
-                .filter(quota -> quota.getMetric() == QuotaMetric.POINTS)
                 .collect(Collectors.toMap(UsageQuota::getWindow, Function.identity()));
 
         List<UsageQuota> toSave = new ArrayList<>();
@@ -133,7 +129,6 @@ public class UsageQuotaService {
                         .resource(UsageResource.LLM)
                         .modelPurpose(scope.purpose().name())
                         .window(spec.window())
-                        .metric(QuotaMetric.POINTS)
                         .limitAmount(spec.limitAmount())
                         .build());
             } else if (row.getLimitAmount() != spec.limitAmount()) {
@@ -142,8 +137,7 @@ public class UsageQuotaService {
             }
         }
         List<UsageQuota> toDelete = existing.stream()
-                .filter(quota -> quota.getMetric() != QuotaMetric.POINTS
-                        || !requested.contains(quota.getWindow()))
+                .filter(quota -> !requested.contains(quota.getWindow()))
                 .toList();
 
         quotaRepository.deleteAll(toDelete);
@@ -159,14 +153,6 @@ public class UsageQuotaService {
         List<UsageQuota> existing = list(scope);
         quotaRepository.deleteAll(existing);
         log.info("Deleted usage quotas scope={} removed={}", scope, existing.size());
-    }
-
-    /** Model purposes and tools are priced, so their limits are points-only; a wallet may count tokens. */
-    private static void requirePointMetric(QuotaScope scope, QuotaMetric metric) {
-        if (metric != QuotaMetric.POINTS && !(scope instanceof ProviderScope)) {
-            throw new BadRequestStatusException(
-                    "A model-purpose or tool quota is measured in points");
-        }
     }
 
     @Transactional
