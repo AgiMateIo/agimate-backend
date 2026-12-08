@@ -88,47 +88,6 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                                      @Param("to") LocalDateTime to);
 
     /**
-     * Journal tail of one model purpose across the given providers; {@code providerIds} must be
-     * non-empty — a native {@code IN (:providerIds)} renders {@code IN ()} otherwise.
-     */
-    @Query(value = """
-            SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens,
-                   COUNT(*) AS requests
-            FROM usage_log
-            WHERE user_id = :userId
-              AND model_purpose = :modelPurpose
-              AND provider_id IN (:providerIds)
-              AND resource = 'LLM'
-              AND created_at >= :from AND created_at < :to
-            """, nativeQuery = true)
-    UsageSumProjection sumByLlmPurpose(@Param("userId") UUID userId,
-                                       @Param("modelPurpose") String modelPurpose,
-                                       @Param("providerIds") Collection<UUID> providerIds,
-                                       @Param("from") LocalDateTime from,
-                                       @Param("to") LocalDateTime to);
-
-    /** Journal tail of one connector tool over {@code [from, to)}. */
-    @Query(value = """
-            SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens,
-                   COUNT(*) AS requests
-            FROM usage_log
-            WHERE user_id = :userId
-              AND resource = 'TOOL'
-              AND connector_code = :connectorCode
-              AND tool_name = :toolName
-              AND created_at >= :from AND created_at < :to
-            """, nativeQuery = true)
-    UsageSumProjection sumByTool(@Param("userId") UUID userId,
-                                 @Param("connectorCode") String connectorCode,
-                                 @Param("toolName") String toolName,
-                                 @Param("from") LocalDateTime from,
-                                 @Param("to") LocalDateTime to);
-
-    /**
      * Journal tail of several providers in one grouped query — the usage view's batch. The bounds are
      * half-open, like the single-scope tail; {@code providerIds} must be non-empty.
      */

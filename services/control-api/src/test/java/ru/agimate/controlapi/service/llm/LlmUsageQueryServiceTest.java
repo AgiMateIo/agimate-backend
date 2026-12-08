@@ -10,9 +10,7 @@ import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
-import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
-import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
@@ -225,16 +223,15 @@ class LlmUsageQueryServiceTest {
     }
 
     @Test
-    @DisplayName("LLM-строка назначения не привязана к провайдеру и в провайдерской вью не показывается")
-    void purposeQuotasAreNotProviderQuotas() {
+    @DisplayName("квота без провайдера в провайдерскую вью не попадает")
+    void quotaWithoutProviderIsNotGrouped() {
         UUID byokId = UUID.randomUUID();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
                 .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(anyList())).thenReturn(List.of(
-                UsageQuota.builder().resource(UsageResource.LLM)
-                        .modelPurpose(LlmPurpose.CHAT.name()).window(SlidingWindow.FIVE_HOURS)
+                UsageQuota.builder().window(SlidingWindow.FIVE_HOURS)
                         .limitAmount(10L).build()));
         stubTotals(List.of(byokId), Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, zero())));
 

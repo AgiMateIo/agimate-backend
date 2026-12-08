@@ -13,30 +13,23 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
-import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
-import ru.agimate.controlapi.service.usage.QuotaScope.LlmScope;
-import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
-import ru.agimate.controlapi.service.usage.QuotaScope.ToolScope;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("UsageQuotaService: CRUD канонической квоты по областям")
+@DisplayName("UsageQuotaService: CRUD квоты кошелька провайдера")
 class UsageQuotaServiceTest {
 
     private static final UUID PROVIDER_ID = UUID.randomUUID();
@@ -48,141 +41,40 @@ class UsageQuotaServiceTest {
     private UsageQuotaService service;
 
     @Nested
-    @DisplayName("форма области: providerId XOR ресурс")
-    class ScopeShape {
-
-        @Test
-        @DisplayName("providerId один — провайдерская область")
-        void providerScope() {
-            assertEquals(new ProviderScope(PROVIDER_ID),
-                    service.scopeOf(PROVIDER_ID, null, null, null, null));
-        }
-
-        @Test
-        @DisplayName("providerId вместе с resource — 400")
-        void providerWithResourceRejected() {
-            assertThrows(BadRequestStatusException.class, () -> service
-                    .scopeOf(PROVIDER_ID, UsageResource.TOOL, null, "web", "web_search"));
-        }
-
-        @Test
-        @DisplayName("ни providerId, ни resource — 400")
-        void neitherScopeRejected() {
-            assertThrows(BadRequestStatusException.class,
-                    () -> service.scopeOf(null, null, null, null, null));
-        }
-
-        @Test
-        @DisplayName("LLM без назначения — 400")
-        void llmWithoutPurposeRejected() {
-            assertThrows(BadRequestStatusException.class,
-                    () -> service.scopeOf(null, UsageResource.LLM, null, null, null));
-        }
-
-        @Test
-        @DisplayName("LLM с полями инструмента — 400")
-        void llmWithToolFieldsRejected() {
-            assertThrows(BadRequestStatusException.class, () -> service
-                    .scopeOf(null, UsageResource.LLM, LlmPurpose.CHAT, "web", "web_search"));
-        }
-
-        @Test
-        @DisplayName("TOOL без имени инструмента — 400")
-        void toolWithoutToolNameRejected() {
-            assertThrows(BadRequestStatusException.class,
-                    () -> service.scopeOf(null, UsageResource.TOOL, null, "web", null));
-        }
-
-        @Test
-        @DisplayName("TOOL с назначением — 400")
-        void toolWithPurposeRejected() {
-            assertThrows(BadRequestStatusException.class, () -> service
-                    .scopeOf(null, UsageResource.TOOL, LlmPurpose.CHAT, "web", "web_search"));
-        }
-
-        @Test
-        @DisplayName("LLM и TOOL с полными полями — соответствующие области")
-        void resourceScopes() {
-            assertEquals(new LlmScope(LlmPurpose.IMAGE),
-                    service.scopeOf(null, UsageResource.LLM, LlmPurpose.IMAGE, null, null));
-            assertEquals(new ToolScope("web", "web_search"),
-                    service.scopeOf(null, UsageResource.TOOL, null, "web", "web_search"));
-        }
-
-        @Test
-        @DisplayName("область сохранённой строки выводится из её формы")
-        void scopeOfStoredRow() {
-            assertEquals(new ProviderScope(PROVIDER_ID), service.scopeOf(
-                    UsageQuota.builder().providerId(PROVIDER_ID).window(SlidingWindow.FIVE_HOURS).build()));
-            assertEquals(new LlmScope(LlmPurpose.CHAT), service.scopeOf(UsageQuota.builder()
-                    .resource(UsageResource.LLM).modelPurpose(LlmPurpose.CHAT.name()).build()));
-            assertEquals(new ToolScope("web", "web_search"), service.scopeOf(UsageQuota.builder()
-                    .resource(UsageResource.TOOL).connectorCode("web").toolName("web_search").build()));
-        }
-    }
-
-    @Nested
     @DisplayName("создание")
     class Create {
 
         @Test
-        @DisplayName("провайдерская строка: провайдер без ресурса и назначения")
+        @DisplayName("строка несёт провайдера, окно и лимит")
         void providerRowShape() {
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of());
             when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UsageQuota created = service.create(new ProviderScope(PROVIDER_ID),
-                    SlidingWindow.FIVE_HOURS, 100);
+            UsageQuota created = service.create(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100);
 
             assertEquals(PROVIDER_ID, created.getProviderId());
-            assertNull(created.getResource());
-            assertNull(created.getModelPurpose());
             assertEquals(SlidingWindow.FIVE_HOURS, created.getWindow());
             assertEquals(100L, created.getLimitAmount());
         }
 
         @Test
-        @DisplayName("LLM-строка: ресурс и назначение, без провайдера")
-        void llmRowShape() {
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, LlmPurpose.IMAGE.name()))
-                    .thenReturn(List.of());
-            when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            UsageQuota created = service.create(new LlmScope(LlmPurpose.IMAGE),
-                    SlidingWindow.WEEK, 5000);
-
-            assertNull(created.getProviderId());
-            assertEquals(UsageResource.LLM, created.getResource());
-            assertEquals(LlmPurpose.IMAGE.name(), created.getModelPurpose());
-        }
-
-        @Test
-        @DisplayName("TOOL-строка: ресурс, коннектор и инструмент, без провайдера")
-        void toolRowShape() {
-            when(quotaRepository.findAllByResourceAndConnectorCodeAndToolName(
-                    UsageResource.TOOL, "web", "web_search")).thenReturn(List.of());
-            when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            UsageQuota created = service.create(new ToolScope("web", "web_search"),
-                    SlidingWindow.FIVE_HOURS, 3);
-
-            assertNull(created.getProviderId());
-            assertEquals(UsageResource.TOOL, created.getResource());
-            assertEquals("web", created.getConnectorCode());
-            assertEquals("web_search", created.getToolName());
-            assertEquals(SlidingWindow.FIVE_HOURS, created.getWindow());
-        }
-
-        @Test
-        @DisplayName("дубликат области и окна → 409")
+        @DisplayName("дубликат провайдера и окна → 409")
         void duplicateConflicts() {
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
                     UsageQuota.builder().providerId(PROVIDER_ID)
                             .window(SlidingWindow.FIVE_HOURS).limitAmount(10L).build()));
 
             assertThrows(ConflictStatusException.class, () -> service.create(
-                    new ProviderScope(PROVIDER_ID), SlidingWindow.FIVE_HOURS, 100));
+                    PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100));
             verify(quotaRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("неположительный лимит — 400, база не трогается")
+        void nonPositiveLimitIsRejected() {
+            assertThrows(BadRequestStatusException.class,
+                    () -> service.create(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 0));
+            verify(quotaRepository, never()).findAllByProviderId(any());
         }
 
         @Test
@@ -192,7 +84,7 @@ class UsageQuotaServiceTest {
             when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
             for (SlidingWindow window : SlidingWindow.values()) {
-                service.create(new ProviderScope(PROVIDER_ID), window, 1);
+                service.create(PROVIDER_ID, window, 1);
             }
 
             ArgumentCaptor<UsageQuota> saved = ArgumentCaptor.forClass(UsageQuota.class);
@@ -209,7 +101,7 @@ class UsageQuotaServiceTest {
                     .thenThrow(new DataIntegrityViolationException("uq_usage_quotas_key"));
 
             assertThrows(ConflictStatusException.class, () -> service.create(
-                    new ProviderScope(PROVIDER_ID), SlidingWindow.FIVE_HOURS, 100));
+                    PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100));
         }
     }
 
@@ -218,7 +110,7 @@ class UsageQuotaServiceTest {
     class Lifecycle {
 
         @Test
-        @DisplayName("провайдерский листинг возвращает строки провайдера")
+        @DisplayName("листинг возвращает строки провайдера")
         void providerListing() {
             UsageQuota fiveHours = UsageQuota.builder().id(UUID.randomUUID()).providerId(PROVIDER_ID)
                     .window(SlidingWindow.FIVE_HOURS).build();
@@ -226,18 +118,7 @@ class UsageQuotaServiceTest {
                     .window(SlidingWindow.WEEK).build();
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(fiveHours, week));
 
-            assertEquals(List.of(fiveHours, week), service.list(new ProviderScope(PROVIDER_ID)));
-        }
-
-        @Test
-        @DisplayName("листинг ресурсной области читает по форме ресурса")
-        void resourceListing() {
-            UsageQuota tool = UsageQuota.builder().resource(UsageResource.TOOL).connectorCode("web")
-                    .toolName("web_search").build();
-            when(quotaRepository.findAllByResourceAndConnectorCodeAndToolName(
-                    UsageResource.TOOL, "web", "web_search")).thenReturn(List.of(tool));
-
-            assertEquals(List.of(tool), service.list(new ToolScope("web", "web_search")));
+            assertEquals(List.of(fiveHours, week), service.list(PROVIDER_ID));
         }
 
         @Test
@@ -282,106 +163,6 @@ class UsageQuotaServiceTest {
             service.delete(quotaId);
 
             verify(quotaRepository).delete(row);
-        }
-    }
-
-    @Nested
-    @DisplayName("замена набора квот назначения")
-    class ReplacePurposeQuotas {
-
-        private final LlmScope chat = new LlmScope(LlmPurpose.CHAT);
-
-        @Test
-        @DisplayName("меняет лимит существующей строки и создаёт недостающее окно")
-        void replacesTheWholeSet() {
-            UsageQuota changed = quota(SlidingWindow.FIVE_HOURS, 10);
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
-                    .thenReturn(List.of(changed));
-            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.FIVE_HOURS, 99),
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.WEEK, 5000)));
-
-            assertEquals(99L, changed.getLimitAmount());
-            verify(quotaRepository).deleteAll(List.of());
-            @SuppressWarnings("unchecked")
-            ArgumentCaptor<List<UsageQuota>> saved = ArgumentCaptor.forClass(List.class);
-            verify(quotaRepository).saveAll(saved.capture());
-            assertEquals(2, saved.getValue().size(), "изменённая строка и новая недельная");
-            assertEquals(99L, saved.getValue().get(0).getLimitAmount());
-            UsageQuota created = saved.getValue().get(1);
-            assertEquals(UsageResource.LLM, created.getResource());
-            assertEquals("CHAT", created.getModelPurpose());
-            assertEquals(SlidingWindow.WEEK, created.getWindow());
-            assertEquals(5000L, created.getLimitAmount());
-        }
-
-        @Test
-        @DisplayName("удаляет сохранённое окно, которого нет в наборе")
-        void removesWindowMissingFromSet() {
-            UsageQuota kept = quota(SlidingWindow.FIVE_HOURS, 10);
-            UsageQuota removed = quota(SlidingWindow.WEEK, 20);
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
-                    .thenReturn(List.of(kept, removed));
-            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.FIVE_HOURS, 10)));
-
-            verify(quotaRepository).deleteAll(List.of(removed));
-        }
-
-        @Test
-        @DisplayName("дубль окна в теле — 400, база не трогается")
-        void duplicateInRequestIsRejected() {
-            assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.FIVE_HOURS, 1),
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.FIVE_HOURS, 2))));
-            verifyNoInteractions(quotaRepository);
-        }
-
-        @Test
-        @DisplayName("неположительный лимит в теле — 400")
-        void nonPositiveLimitIsRejected() {
-            assertThrows(BadRequestStatusException.class, () -> service.replace(chat, List.of(
-                    new UsageQuotaService.QuotaSpec(SlidingWindow.FIVE_HOURS, 0))));
-            verifyNoInteractions(quotaRepository);
-        }
-
-        @Test
-        @DisplayName("пустой набор удаляет все квоты назначения")
-        void emptySetRemovesEverything() {
-            UsageQuota first = quota(SlidingWindow.FIVE_HOURS, 10);
-            UsageQuota second = quota(SlidingWindow.WEEK, 5000);
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
-                    .thenReturn(List.of(first, second));
-            when(quotaRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
-
-            service.replace(chat, List.of());
-
-            verify(quotaRepository).deleteAll(List.of(first, second));
-        }
-
-        @Test
-        @DisplayName("deleteAll снимает все квоты назначения")
-        void deleteAllRemovesRows() {
-            UsageQuota first = quota(SlidingWindow.FIVE_HOURS, 10);
-            when(quotaRepository.findAllByResourceAndModelPurpose(UsageResource.LLM, "CHAT"))
-                    .thenReturn(List.of(first));
-
-            service.deleteAll(chat);
-
-            verify(quotaRepository).deleteAll(List.of(first));
-        }
-
-        private UsageQuota quota(SlidingWindow window, long limit) {
-            return UsageQuota.builder()
-                    .resource(UsageResource.LLM)
-                    .modelPurpose(LlmPurpose.CHAT.name())
-                    .window(window)
-                    .limitAmount(limit)
-                    .build();
         }
     }
 }

@@ -70,45 +70,6 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                                      @Param("to") LocalDateTime to);
 
     /**
-     * Platform spend for one model purpose across its enabled providers; {@code providerIds} must be
-     * non-empty — a native {@code IN (:providerIds)} renders {@code IN ()} otherwise.
-     */
-    @Query(value = """
-            SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(tokens), 0) AS tokens,
-                   COALESCE(SUM(requests), 0) AS requests
-            FROM usage_counters
-            WHERE user_id = :userId
-              AND model_purpose = :modelPurpose
-              AND provider_id IN (:providerIds)
-              AND resource = 'LLM'
-              AND bucket_start BETWEEN :from AND :to
-            """, nativeQuery = true)
-    UsageSumProjection sumByLlmPurpose(@Param("userId") UUID userId,
-                                       @Param("modelPurpose") String modelPurpose,
-                                       @Param("providerIds") Collection<UUID> providerIds,
-                                       @Param("from") LocalDateTime from,
-                                       @Param("to") LocalDateTime to);
-
-    /** Spend of one connector tool. */
-    @Query(value = """
-            SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(tokens), 0) AS tokens,
-                   COALESCE(SUM(requests), 0) AS requests
-            FROM usage_counters
-            WHERE user_id = :userId
-              AND resource = 'TOOL'
-              AND connector_code = :connectorCode
-              AND tool_name = :toolName
-              AND bucket_start BETWEEN :from AND :to
-            """, nativeQuery = true)
-    UsageSumProjection sumByTool(@Param("userId") UUID userId,
-                                 @Param("connectorCode") String connectorCode,
-                                 @Param("toolName") String toolName,
-                                 @Param("from") LocalDateTime from,
-                                 @Param("to") LocalDateTime to);
-
-    /**
      * Provider-scoped totals of several providers in one grouped query — the usage view's batch.
      * {@code providerIds} must be non-empty. JPQL, unlike the native single-scope sums, so the
      * projection aliases map onto {@link ProviderUsageSumProjection} regardless of the database.

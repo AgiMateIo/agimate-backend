@@ -8,14 +8,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.PricingMode;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.Points;
-import ru.agimate.controlapi.service.usage.QuotaScope;
 import ru.agimate.controlapi.service.usage.ToolPrice;
 import ru.agimate.controlapi.service.usage.ToolPricer;
 import ru.agimate.controlapi.service.usage.ToolUsageReport;
 import ru.agimate.controlapi.service.usage.UsageMeter;
-import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
+import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -44,7 +44,7 @@ class ToolUsageGateTest {
     private static final String TOOL = "web_search";
 
     @Mock
-    private UsageQuotaEnforcer quotaEnforcer;
+    private PlanQuotaEnforcer planEnforcer;
     @Mock
     private UsageMeter usageMeter;
     @Mock
@@ -54,12 +54,21 @@ class ToolUsageGateTest {
     private ToolUsageGate gate;
 
     @Test
-    @DisplayName("тул без строки в таблице цен бесплатен: квота не проверяется")
+    @DisplayName("тул без строки в таблице цен бесплатен: план не проверяется")
     void unpricedToolSkipsQuota() {
         when(toolPricer.toolPrice(CONNECTOR, TOOL)).thenReturn(new ToolPrice(Points.ZERO, PricingMode.FREE));
 
         assertEquals(Optional.empty(), gate.check(log()));
-        verifyNoInteractions(quotaEnforcer);
+        verifyNoInteractions(planEnforcer);
+    }
+
+    @Test
+    @DisplayName("тарифицированный инструмент проверяется планом")
+    void pricedToolChecksThePlan() {
+        priced();
+
+        assertEquals(Optional.empty(), gate.check(log()));
+        verify(planEnforcer).checkTool(USER_ID, CONNECTOR, TOOL);
     }
 
     @Test
@@ -67,22 +76,38 @@ class ToolUsageGateTest {
     void refusalReturnsAgentFacingMessage() {
         priced();
         doThrow(new QuotaExceededException("Дневной лимит трат на инструмент «web.web_search» исчерпан."))
-                .when(quotaEnforcer).check(any(), any());
+                .when(planEnforcer).checkTool(any(), any(), any());
 
         Optional<String> refusal = gate.check(log());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted. "
                 + "It frees up as older usage ages out."), refusal);
         assertFalse(refusal.orElseThrow().contains("исчерпан"), refusal.orElseThrow());
-        verify(quotaEnforcer).check(new QuotaScope.ToolScope(CONNECTOR, TOOL), USER_ID);
+        verify(planEnforcer).checkTool(USER_ID, CONNECTOR, TOOL);
     }
 
     @Test
-    @DisplayName("квота в порядке — пустой ответ")
-    void allowedReturnsEmpty() {
+    @DisplayName("отказ называет недельное окно")
+    void refusalNamesTheWeeklyWindow() {
         priced();
-        assertEquals(Optional.empty(), gate.check(log()));
-        verify(quotaEnforcer).check(new QuotaScope.ToolScope(CONNECTOR, TOOL), USER_ID);
+        doThrow(new QuotaExceededException("Лимит исчерпан", SlidingWindow.WEEK))
+                .when(planEnforcer).checkTool(any(), any(), any());
+
+        assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"
+                        + " in the weekly window. It frees up as older usage ages out."),
+                gate.check(log()));
+    }
+
+    @Test
+    @DisplayName("отказ называет пятичасовое окно")
+    void refusalNamesTheFiveHourWindow() {
+        priced();
+        doThrow(new QuotaExceededException("Лимит исчерпан", SlidingWindow.FIVE_HOURS))
+                .when(planEnforcer).checkTool(any(), any(), any());
+
+        assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"
+                        + " in the five-hour window. It frees up as older usage ages out."),
+                gate.check(log()));
     }
 
     @Test

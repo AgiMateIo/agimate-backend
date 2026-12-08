@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Resource limits are the plan's caps now
+         (docs/decisions/usage-plans.md); usage_quotas keeps only the provider wallet. Resource rows
+         are deleted without a migration: the free plan's TOOL ceiling is seeded by the plan seed,
+         and the administrator recreates the other caps in the plans. -->
+    <changeSet id="usage-quotas-provider-only" author="agimate">
+        <sql>
+            DELETE FROM usage_quotas WHERE provider_id IS NULL;
+
+            ALTER TABLE usage_quotas DROP CONSTRAINT chk_usage_quotas_shape;
+            ALTER TABLE usage_quotas DROP CONSTRAINT uq_usage_quotas_key;
+            ALTER TABLE usage_quotas
+                DROP COLUMN resource, DROP COLUMN model_purpose,
+                DROP COLUMN connector_code, DROP COLUMN tool_name;
+            ALTER TABLE usage_quotas ALTER COLUMN provider_id SET NOT NULL;
+            ALTER TABLE usage_quotas
+                ADD CONSTRAINT uq_usage_quotas_key UNIQUE (provider_id, window_kind);
+        </sql>
+        <!-- The shape check is not recreated: all it still said after the column drop was
+             provider_id IS NOT NULL, which NOT NULL now guarantees. -->
+    </changeSet>
+
+</databaseChangeLog>

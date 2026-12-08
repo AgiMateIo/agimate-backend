@@ -42,9 +42,9 @@ import ru.agimate.controlapi.service.runcontext.RunContextView;
 import ru.agimate.controlapi.service.runcontext.RunHistoryMessage;
 import ru.agimate.controlapi.service.runcontext.RunTool;
 import ru.agimate.controlapi.service.usage.LlmUsageReport;
-import ru.agimate.controlapi.service.usage.QuotaScope.ProviderScope;
 import ru.agimate.controlapi.service.usage.UsageMeter;
 import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
+import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 import ru.agimate.controlapi.database.enums.Disclosure;
 
 import java.util.List;
@@ -82,6 +82,7 @@ class AgentContextGrpcServiceTest {
     private final AgentRepository agentRepository = mock(AgentRepository.class);
     private final UsageMeter usageMeter = mock(UsageMeter.class);
     private final UsageQuotaEnforcer quotaEnforcer = mock(UsageQuotaEnforcer.class);
+    private final PlanQuotaEnforcer planEnforcer = mock(PlanQuotaEnforcer.class);
     private final ru.agimate.controlapi.storage.FileStorageService fileStorageService =
             mock(ru.agimate.controlapi.storage.FileStorageService.class);
     // Резолвер — настоящий, поверх тех же моков: тесты остаются контрактными, через gRPC-поверхность.
@@ -92,7 +93,8 @@ class AgentContextGrpcServiceTest {
             llmProviderRepository,
             llmProviderModelRepository,
             llmProviderService,
-            quotaEnforcer);
+            quotaEnforcer,
+            planEnforcer);
     private final AgentContextGrpcService service = new AgentContextGrpcService(
             runContextService,
             mock(ru.agimate.controlapi.service.trigger.RunActivityService.class),
@@ -259,7 +261,7 @@ class AgentContextGrpcServiceTest {
             LlmProvider platform = platformProvider();
             stubPlatformChain(platform, "gpt-5-mini");
             org.mockito.Mockito.doThrow(new QuotaExceededException("Дневной лимит исчерпан"))
-                    .when(quotaEnforcer).check(new ProviderScope(platform.getId()), userId);
+                    .when(quotaEnforcer).check(platform.getId(), userId);
 
             StatusRuntimeException error = assertThrows(StatusRuntimeException.class,
                     () -> callGetLlmCredentials(agentId));

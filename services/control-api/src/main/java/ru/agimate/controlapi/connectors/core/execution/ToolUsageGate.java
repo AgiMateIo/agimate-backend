@@ -4,12 +4,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
-import ru.agimate.controlapi.service.usage.QuotaScope;
 import ru.agimate.controlapi.service.usage.ToolPricer;
 import ru.agimate.controlapi.service.usage.ToolUsageReport;
 import ru.agimate.controlapi.service.usage.UsageMeter;
-import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
+import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
 import java.util.Optional;
 
@@ -25,30 +25,24 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ToolUsageGate {
 
-    /** Agent-facing: every tool error is English, while the enforcer's own message is written for a human. */
-    static final String REFUSAL =
-            "Tool call not allowed: the usage limit for this tool is exhausted. "
-                    + "It frees up as older usage ages out.";
-
-    private final UsageQuotaEnforcer quotaEnforcer;
+    private final PlanQuotaEnforcer planEnforcer;
     private final UsageMeter usageMeter;
     private final ToolPricer toolPricer;
 
-    /** @return the refusal text when the tool's quota is exhausted; empty — the call may run */
+    /** @return the refusal text when the tool's usage limit is exhausted; empty — the call may run */
     public Optional<String> check(ToolCallLog toolCallLog) {
         if (!priced(toolCallLog)) {
             return Optional.empty();
         }
         try {
-            quotaEnforcer.check(
-                    new QuotaScope.ToolScope(toolCallLog.getConnectorCode(), toolCallLog.getName()),
-                    toolCallLog.getUserId());
+            planEnforcer.checkTool(toolCallLog.getUserId(), toolCallLog.getConnectorCode(),
+                    toolCallLog.getName());
             return Optional.empty();
         } catch (QuotaExceededException e) {
             // The original message is human-facing Russian — the agent gets the English refusal instead.
             log.info("Tool '{}.{}' refused by quota (call {}): {}",
                     toolCallLog.getConnectorCode(), toolCallLog.getName(), toolCallLog.getId(), e.getMessage());
-            return Optional.of(REFUSAL);
+            return Optional.of(refusal(e.getWindow()));
         }
     }
 
@@ -67,6 +61,14 @@ public class ToolUsageGate {
             log.warn("Failed to charge tool call {} (connector {}) with {}",
                     toolCallLog.getId(), toolCallLog.getConnectorCode(), e.getClass().getSimpleName());
         }
+    }
+
+    /** Agent-facing: every tool error is English, while the enforcer's own message is for a human. */
+    private static String refusal(SlidingWindow window) {
+        return "Tool call not allowed: the usage limit for this tool is exhausted"
+                + (window == null ? "" : " in the "
+                        + (window == SlidingWindow.WEEK ? "weekly" : "five-hour") + " window")
+                + ". It frees up as older usage ages out.";
     }
 
     /** A row with zero points is a deliberate free call: nothing to check, nothing to charge. */

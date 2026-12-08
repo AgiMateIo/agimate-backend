@@ -6,6 +6,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -15,19 +16,17 @@ import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.SlidingWindow;
-import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.util.UUID;
 
 /**
- * Quota at a platform provider — the wallet's ceiling — or a resource quota that is not tied to a
- * provider (an LLM purpose or a connector tool). A provider row leaves every resource field empty; a
- * row is matched by {@code resource} and its purpose or tool instead of a provider. One active quota
- * per scope and window is kept by {@code uq_usage_quotas_key}, whose
- * {@code UNIQUE NULLS NOT DISTINCT} shape JPA cannot express.
+ * A ceiling on one platform provider's wallet, per sliding window. One active quota per provider and
+ * window is kept by {@code uq_usage_quotas_key}. Resource limits are the plan's caps, not a quota
+ * (see {@code docs/decisions/usage-plans.md}).
  */
 @Entity
-@Table(name = "usage_quotas")
+@Table(name = "usage_quotas", uniqueConstraints = @UniqueConstraint(
+        name = "uq_usage_quotas_key", columnNames = {"provider_id", "window_kind"}))
 @Getter
 @Setter
 @Builder
@@ -41,7 +40,7 @@ public class UsageQuota extends BaseEntity {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
-    @Column(name = "provider_id")
+    @Column(name = "provider_id", nullable = false)
     private UUID providerId;
 
     @Enumerated(EnumType.STRING)
@@ -50,21 +49,4 @@ public class UsageQuota extends BaseEntity {
 
     @Column(name = "limit_amount", nullable = false)
     private Long limitAmount;
-
-    /**
-     * A resource quota is matched by its shape: LLM rows carry a purpose, TOOL rows a connector and
-     * a tool, and both have no provider. A provider row leaves all four empty.
-     */
-    @Enumerated(EnumType.STRING)
-    @Column(name = "resource", columnDefinition = "TEXT")
-    private UsageResource resource;
-
-    @Column(name = "model_purpose", columnDefinition = "TEXT")
-    private String modelPurpose;
-
-    @Column(name = "connector_code", columnDefinition = "TEXT")
-    private String connectorCode;
-
-    @Column(name = "tool_name", columnDefinition = "TEXT")
-    private String toolName;
 }
