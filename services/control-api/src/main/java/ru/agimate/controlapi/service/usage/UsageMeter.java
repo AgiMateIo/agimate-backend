@@ -7,8 +7,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.enums.PricingMode;
 import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
-import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
+import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
 import ru.agimate.controlapi.service.LlmProviderService;
 
@@ -19,8 +20,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The single write path of usage accounting: one journal row and one bucket upsert per charge, in
- * one transaction. The journal insert is the idempotency gate — the bucket is touched only when it
+ * The single write path of usage accounting: one journal row and one balance row per window, in one
+ * transaction. The journal insert is the idempotency gate — the balances are touched only when it
  * inserted a new row, so a replayed call is never counted twice.
  */
 @Slf4j
@@ -29,7 +30,8 @@ import java.util.UUID;
 public class UsageMeter {
 
     private final UsageLogRepository logRepository;
-    private final UsageCounterRepository counterRepository;
+    private final UsageBalanceRepository balanceRepository;
+    private final UsageWindowService windowService;
     private final LlmProviderRepository providerRepository;
     private final LlmPricer llmPricer;
     private final ToolPricer toolPricer;
@@ -94,10 +96,9 @@ public class UsageMeter {
 
     /**
      * @return {@code true} when the call was already accounted — the journal row landed before, so
-     *         the bucket was left alone; {@code false} when the row and the bucket were written
+     *         no window was touched; {@code false} when the row and the balances were written
      */
     private boolean record(UsageCharge charge) {
-        LocalDateTime bucketStart = UsageBucket.startOf(charge.occurredAt());
         String purpose = charge.modelPurpose() == null ? null : charge.modelPurpose().name();
         int inserted = logRepository.insertCharge(
                 charge.callId(), charge.runId(), charge.agentId(), charge.userId(),
@@ -111,10 +112,19 @@ public class UsageMeter {
             return true;
         }
 
+        LocalDateTime now = LocalDateTime.now(clock);
+        UsageWindowService.Anchors anchors = windowService.open(charge.userId(), charge.occurredAt(), now);
         long tokens = (long) charge.inputTokens() + charge.outputTokens() + orZero(charge.cacheWriteTokens());
-        counterRepository.increment(charge.providerId(), charge.resource().name(), purpose,
-                charge.connectorCode(), charge.toolName(), charge.userId(), bucketStart,
-                charge.points().toBigDecimal(), tokens, 1, charge.payer().name());
+        // A window anchored after the charge is a later window: the charge belongs to the journal
+        // only, so "balance = journal since the anchor" stays exact.
+        for (UsageWindowKind kind : UsageWindowKind.values()) {
+            LocalDateTime anchor = kind == UsageWindowKind.FIVE_HOURS ? anchors.fiveHours() : anchors.week();
+            if (anchor != null && !charge.occurredAt().isBefore(anchor)) {
+                balanceRepository.upsert(charge.userId(), kind, charge.payer(), charge.providerId(),
+                        charge.resource(), purpose, charge.connectorCode(), charge.toolName(),
+                        charge.points().toBigDecimal(), tokens, 1, now);
+            }
+        }
         return false;
     }
 

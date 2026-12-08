@@ -11,7 +11,7 @@ import java.util.UUID;
 
 /**
  * A normalized charge: both public entry points price their report into this shape, so the journal
- * row and the bucket increment always see the same numbers.
+ * row and the balance rows always see the same numbers.
  */
 record UsageCharge(
         String callId,
