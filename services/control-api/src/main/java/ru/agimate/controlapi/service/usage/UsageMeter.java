@@ -118,8 +118,19 @@ public class UsageMeter {
         // A window anchored after the charge is a later window: the charge belongs to the journal
         // only, so "balance = journal since the anchor" stays exact.
         for (UsageWindowKind kind : UsageWindowKind.values()) {
-            LocalDateTime anchor = kind == UsageWindowKind.FIVE_HOURS ? anchors.fiveHours() : anchors.week();
-            if (anchor != null && !charge.occurredAt().isBefore(anchor)) {
+            LocalDateTime anchor = switch (kind) {
+                case FIVE_HOURS -> anchors.fiveHours();
+                case WEEK -> anchors.week();
+                // No default on purpose: a third window must fail to compile, not silently use a
+                // neighbour's anchor.
+            };
+            if (anchor == null) {
+                // Should be impossible after open(), so make the broken invariant visible at once.
+                log.warn("Usage window {} has no anchor for user {} on call {}; skipping its balance",
+                        kind, charge.userId(), charge.callId());
+                continue;
+            }
+            if (!charge.occurredAt().isBefore(anchor)) {
                 balanceRepository.upsert(charge.userId(), kind, charge.payer(), charge.providerId(),
                         charge.resource(), purpose, charge.connectorCode(), charge.toolName(),
                         charge.points().toBigDecimal(), tokens, 1, now);

@@ -185,12 +185,31 @@ class UsageMeterTest {
 
             meter.recordLlm(llmReport(null, occurredAt));
 
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, occurredAt, UsagePayer.USER);
             verify(balanceRepository, never()).upsert(eq(USER_ID),
                     eq(UsageWindowKind.FIVE_HOURS), any(), any(), any(), any(), any(), any(),
                     any(), anyLong(), anyInt(), any());
             verify(balanceRepository).upsert(USER_ID, UsageWindowKind.WEEK, UsagePayer.USER,
                     PROVIDER_ID, UsageResource.LLM, LlmPurpose.CHAT.name(), null, null,
                     new BigDecimal("1.500000"), 150L, 1, NOW);
+        }
+
+        @Test
+        @DisplayName("списание старше обоих якорей: только журнал, ни одной строки баланса")
+        void chargeOlderThanBothAnchorsWritesJournalOnly() {
+            LocalDateTime occurredAt = NOW.minusDays(10);
+            when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
+            when(windowService.open(USER_ID, occurredAt, NOW))
+                    .thenReturn(new UsageWindowService.Anchors(NOW.minusHours(1), NOW.minusDays(3)));
+            journalInsertReturns(1);
+
+            boolean duplicate = meter.recordLlm(llmReport(null, occurredAt));
+
+            assertFalse(duplicate);
+            verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
+                    null, null, occurredAt, UsagePayer.USER);
+            verifyNoInteractions(balanceRepository);
         }
 
         @Test
