@@ -13,6 +13,8 @@ import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanDefinition;
@@ -23,6 +25,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -39,24 +42,26 @@ public class UsagePlanViewService {
 
     private final UsagePlanService usagePlanService;
     private final PlanTotalsService planTotalsService;
+    private final UsageWindowService windowService;
     private final Clock clock;
 
     public UsagePlanOverviewResponse overview(UUID userId) {
         PlanDefinition definition = usagePlanService.definition(userId);
         PlanUsage totals = planTotalsService.totals(userId);
         LocalDateTime now = LocalDateTime.now(clock);
+        Map<UsageWindowKind, WindowState> states = windowService.states(userId, now);
         PlanRefResponse plan = new PlanRefResponse(definition.plan().getCode(),
                 definition.plan().getName(), definition.assigned() ? "ASSIGNED" : "FREE");
         // Iterate the enum, not the totals map: the map's order is unspecified and the API's order
         // is FIVE_HOURS, WEEK.
         List<UsageWindowResponse> windows = Arrays.stream(UsageWindowKind.values())
-                .map(window -> windowResponse(window, definition, totals, now))
+                .map(window -> windowResponse(window, definition, totals, states.get(window)))
                 .toList();
         return new UsagePlanOverviewResponse(plan, windows);
     }
 
     private static UsageWindowResponse windowResponse(UsageWindowKind window, PlanDefinition definition,
-                                                      PlanUsage totals, LocalDateTime now) {
+                                                      PlanUsage totals, WindowState state) {
         BigDecimal limit = definition.limits().of(window);
         BigDecimal used = totals.windows().get(window).points();
         List<UsageGroupResponse> groups = definition.caps().stream()
@@ -74,7 +79,9 @@ public class UsagePlanViewService {
                 .filter(row -> row.key().resource() == UsageResource.TOOL)
                 .map(row -> toolResponse(row, window, definition.caps(), limit, used))
                 .toList();
-        return new UsageWindowResponse(window, now.minus(window.duration()), limit, used,
+        LocalDateTime windowStart = state.active() ? state.openedAt() : null;
+        LocalDateTime resetAt = state.active() ? state.resetsAt() : null;
+        return new UsageWindowResponse(window, windowStart, resetAt, limit, used,
                 limit.subtract(used), percent(used, limit), groups, purposes, tools);
     }
 

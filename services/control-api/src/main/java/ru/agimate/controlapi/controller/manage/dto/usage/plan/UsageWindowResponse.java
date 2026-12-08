@@ -12,8 +12,12 @@ public record UsageWindowResponse(
         @Schema(description = "Window")
         UsageWindowKind window,
 
-        @Schema(description = "Start of the window in UTC: now minus the window duration")
+        @Schema(description = "Start of the window in UTC: the anchor charge that opened it; "
+                + "null when the window is not open")
         LocalDateTime windowStart,
+
+        @Schema(description = "Moment the window resets in UTC; null when the window is not open")
+        LocalDateTime resetAt,
 
         @Schema(description = "Limit of the window in points")
         BigDecimal limitPoints,

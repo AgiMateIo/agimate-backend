@@ -7,7 +7,6 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.projections.PlanUsageRowProjection;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
@@ -109,32 +108,6 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                                                     @Param("resource") UsageResource resource,
                                                     @Param("from") LocalDateTime from,
                                                     @Param("to") LocalDateTime to);
-
-    /**
-     * Plan spend of every slice in the two journal tails, not the whole week: each tail is shorter
-     * than one bucket and they never overlap, so {@code :start5h} is the discriminator between them.
-     * The counter query covers the buckets, so a window sum is buckets plus this tail. Quoted
-     * aliases and {@code CAST(COUNT(*) AS BIGINT)} keep the interface projection resolvable and the
-     * call type equal to {@code Long} — a mock test sees neither.
-     */
-    @Query(value = """
-            SELECT resource, model_purpose, connector_code, tool_name,
-                   COALESCE(SUM(points) FILTER (WHERE created_at >= :start5h), 0)  AS "points5h",
-                   CAST(COUNT(*) FILTER (WHERE created_at >= :start5h) AS BIGINT)  AS "calls5h",
-                   COALESCE(SUM(points) FILTER (WHERE created_at < :start5h), 0)   AS "pointsWeek",
-                   CAST(COUNT(*) FILTER (WHERE created_at < :start5h) AS BIGINT)   AS "callsWeek"
-            FROM usage_log
-            WHERE user_id = :userId
-              AND payer = 'PLATFORM'
-              AND (   (created_at >= :start5h   AND created_at < :firstFull5h)
-                   OR (created_at >= :startWeek AND created_at < :firstFullWeek))
-            GROUP BY resource, model_purpose, connector_code, tool_name
-            """, nativeQuery = true)
-    List<PlanUsageRowProjection> planTail(@Param("userId") UUID userId,
-                                          @Param("start5h") LocalDateTime start5h,
-                                          @Param("firstFull5h") LocalDateTime firstFull5h,
-                                          @Param("startWeek") LocalDateTime startWeek,
-                                          @Param("firstFullWeek") LocalDateTime firstFullWeek);
 
     /**
      * Token spend of the given runs, LLM rows only: a tool charge carries no tokens and counting it

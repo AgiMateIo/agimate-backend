@@ -11,10 +11,15 @@ import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.QuotaTexts;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -38,6 +43,8 @@ public class PlanQuotaEnforcer {
 
     private final UsagePlanService usagePlanService;
     private final PlanTotalsService planTotalsService;
+    private final UsageWindowService windowService;
+    private final Clock clock;
 
     public void checkLlm(UUID userId, LlmPurpose purpose) {
         check(userId, SliceKey.llm(purpose));
@@ -50,11 +57,13 @@ public class PlanQuotaEnforcer {
     private void check(UUID userId, SliceKey key) {
         UsagePlanService.PlanDefinition definition = usagePlanService.definition(userId);
         PlanTotalsService.PlanUsage totals = planTotalsService.totals(userId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        Map<UsageWindowKind, WindowState> states = windowService.states(userId, now);
 
         UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
         if (general != null) {
             throw refuse(userId, definition.plan(), general,
-                    generalMessage(general, definition.plan()));
+                    generalMessage(general, definition.plan(), states.get(general).resetsAt(), now));
         }
         List<UsagePlanLimit> caps = definition.caps().stream()
                 .filter(cap -> PlanCaps.covers(cap, key))
@@ -65,7 +74,8 @@ public class PlanQuotaEnforcer {
         }
         if (cap != null) {
             throw refuse(userId, definition.plan(), cap.getWindow(),
-                    capMessage(cap.getWindow(), definition.plan(), target(cap)));
+                    capMessage(cap.getWindow(), definition.plan(), target(cap),
+                            states.get(cap.getWindow()).resetsAt(), now));
         }
     }
 
@@ -116,15 +126,17 @@ public class PlanQuotaEnforcer {
         };
     }
 
-    private static String generalMessage(UsageWindowKind window, UsagePlan plan) {
+    private static String generalMessage(UsageWindowKind window, UsagePlan plan,
+                                         LocalDateTime resetsAt, LocalDateTime now) {
         return QuotaTexts.windowName(window) + " лимит плана «" + plan.getName()
-                + "» исчерпан. Лимит освобождается по мере старения трат.";
+                + "» исчерпан. " + QuotaTexts.resetMoment(resetsAt, now);
     }
 
-    private static String capMessage(UsageWindowKind window, UsagePlan plan, String target) {
+    private static String capMessage(UsageWindowKind window, UsagePlan plan, String target,
+                                     LocalDateTime resetsAt, LocalDateTime now) {
         return QuotaTexts.windowName(window) + " лимит плана «" + plan.getName() + "» " + target
-                + " исчерпан. Остальная часть плана доступна; лимит освобождается по мере старения"
-                + " трат.";
+                + " исчерпан. Остальная часть плана доступна. "
+                + QuotaTexts.resetMoment(resetsAt, now);
     }
 
     private static QuotaExceededException refuse(UUID userId, UsagePlan plan, UsageWindowKind window,

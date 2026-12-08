@@ -25,7 +25,7 @@ public class ManageUsagePlanController {
     private final UsagePlanViewService usagePlanViewService;
 
     @Operation(summary = "Own plan overview",
-            description = "Both sliding windows with the limit, the platform spend, the remaining "
+            description = "Both anchored windows with the limit, the platform spend, the remaining "
                     + "points and the breakdown by model purpose, by tool and by resource-group caps")
     @GetMapping("/")
     public SuccessResponse<UsagePlanOverviewResponse> overview(

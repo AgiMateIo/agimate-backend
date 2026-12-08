@@ -14,8 +14,10 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsageWindowRespons
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.WindowSum;
@@ -24,7 +26,6 @@ import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
 
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -44,18 +45,27 @@ class UsagePlanViewServiceTest {
     private static final UUID USER_ID = UUID.randomUUID();
     private static final UUID PLAN_ID = UUID.randomUUID();
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 8, 12, 0);
+    private static final LocalDateTime FIVE_ANCHOR = NOW.minusHours(2);
+    private static final LocalDateTime WEEK_ANCHOR = NOW.minusDays(3);
+    private static final LocalDateTime FIVE_RESET = FIVE_ANCHOR.plusHours(5);
+    private static final LocalDateTime WEEK_RESET = WEEK_ANCHOR.plusDays(7);
 
     @Mock
     private UsagePlanService usagePlanService;
     @Mock
     private PlanTotalsService planTotalsService;
+    @Mock
+    private UsageWindowService windowService;
 
     private UsagePlanViewService service;
 
     @BeforeEach
     void setUp() {
-        service = new UsagePlanViewService(usagePlanService, planTotalsService,
+        service = new UsagePlanViewService(usagePlanService, planTotalsService, windowService,
                 Clock.fixed(NOW.toInstant(UTC), UTC));
+        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_ANCHOR, FIVE_RESET, true),
+                UsageWindowKind.WEEK, new WindowState(WEEK_ANCHOR, WEEK_RESET, true)));
     }
 
     private void givenPlan(boolean assigned, String fiveHours, String week,
@@ -256,8 +266,8 @@ class UsagePlanViewServiceTest {
     }
 
     @Test
-    @DisplayName("windowStart = now минус длительность окна; порядок окон фиксирован")
-    void windowStartsFromDuration() {
+    @DisplayName("начало окна — якорь и момент сброса в ответе")
+    void windowStartIsAnchorAndResetMomentIsReturned() {
         givenPlan(false, "250", "5000", List.of());
         givenTotals(usage());
 
@@ -265,10 +275,27 @@ class UsagePlanViewServiceTest {
 
         assertEquals(List.of(UsageWindowKind.FIVE_HOURS, UsageWindowKind.WEEK),
                 overview.windows().stream().map(UsageWindowResponse::window).toList());
-        assertEquals(NOW.minus(Duration.ofHours(5)),
-                window(overview, UsageWindowKind.FIVE_HOURS).windowStart());
-        assertEquals(NOW.minus(Duration.ofDays(7)),
-                window(overview, UsageWindowKind.WEEK).windowStart());
+        UsageWindowResponse five = window(overview, UsageWindowKind.FIVE_HOURS);
+        assertEquals(FIVE_ANCHOR, five.windowStart());
+        assertEquals(FIVE_RESET, five.resetAt());
+        UsageWindowResponse week = window(overview, UsageWindowKind.WEEK);
+        assertEquals(WEEK_ANCHOR, week.windowStart());
+        assertEquals(WEEK_RESET, week.resetAt());
+    }
+
+    @Test
+    @DisplayName("истёкшее или отсутствующее окно — без начала и момента")
+    void inactiveWindowHasNoBounds() {
+        givenPlan(false, "250", "5000", List.of());
+        givenTotals(usage());
+        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_ANCHOR, FIVE_RESET, true),
+                UsageWindowKind.WEEK, new WindowState(WEEK_ANCHOR, WEEK_RESET, false)));
+
+        UsageWindowResponse week = window(service.overview(USER_ID), UsageWindowKind.WEEK);
+
+        assertNull(week.windowStart());
+        assertNull(week.resetAt());
     }
 
     @Test

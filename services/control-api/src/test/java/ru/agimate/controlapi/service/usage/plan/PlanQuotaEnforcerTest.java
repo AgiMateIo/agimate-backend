@@ -1,18 +1,20 @@
 package ru.agimate.controlapi.service.usage.plan;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.WindowSum;
@@ -20,6 +22,9 @@ import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanDefinition;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,17 +40,36 @@ import static org.mockito.Mockito.when;
 @DisplayName("PlanQuotaEnforcer: общий лимит первым, затем потолки вызова")
 class PlanQuotaEnforcerTest {
 
+    private static final ZoneOffset UTC = ZoneOffset.UTC;
     private static final UUID USER_ID = UUID.randomUUID();
     private static final String WEB = "web";
     private static final String WEB_SEARCH = "web_search";
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 8, 12, 0);
+    private static final LocalDateTime FIVE_RESET = NOW.plusHours(2);
+    private static final LocalDateTime WEEK_RESET = NOW.plusDays(3);
+    private static final String FIVE_RESET_TEXT = "Обновится в 14:00 UTC.";
+    private static final String WEEK_RESET_TEXT = "Обновится 11 декабря, 12:00 UTC.";
 
     @Mock
     private UsagePlanService usagePlanService;
     @Mock
     private PlanTotalsService planTotalsService;
+    @Mock
+    private UsageWindowService windowService;
 
-    @InjectMocks
     private PlanQuotaEnforcer enforcer;
+
+    @BeforeEach
+    void setUp() {
+        enforcer = new PlanQuotaEnforcer(usagePlanService, planTotalsService, windowService,
+                Clock.fixed(NOW.toInstant(UTC), UTC));
+        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                UsageWindowKind.FIVE_HOURS,
+                new WindowState(NOW.minusHours(3), FIVE_RESET, true),
+                UsageWindowKind.WEEK,
+                new WindowState(NOW.minusDays(4), WEEK_RESET, true)));
+    }
 
     private static UsagePlan plan(String code, String name) {
         return UsagePlan.builder().code(code).name(name).build();
@@ -90,20 +114,20 @@ class PlanQuotaEnforcerTest {
     class General {
 
         @Test
-        @DisplayName("общий лимит исчерпан в пятичасовом окне — отказ называет план и окно")
-        void fiveHourWindowRefused() {
+        @DisplayName("отказ называет момент сброса")
+        void refusesWithResetMoment() {
             given(definition(plan("free", "Free"), true, "100", "1000"), totals("100", "50"));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
 
-            assertEquals("Пятичасовой лимит плана «Free» исчерпан."
-                    + " Лимит освобождается по мере старения трат.", e.getMessage());
+            assertEquals("Пятичасовой лимит плана «Free» исчерпан. " + FIVE_RESET_TEXT,
+                    e.getMessage());
             assertEquals(UsageWindowKind.FIVE_HOURS, e.getWindow());
         }
 
         @Test
-        @DisplayName("исчерпаны оба окна — отказ называет недельное")
+        @DisplayName("исчерпаны оба окна — отказ называет недельное и его момент сброса")
         void bothWindowsRefusedNamesWeek() {
             given(definition(plan("free", "Free"), true, "100", "1000"), totals("100", "1000"));
 
@@ -111,6 +135,7 @@ class PlanQuotaEnforcerTest {
                     () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
 
             assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
+            assertTrue(e.getMessage().contains(WEEK_RESET_TEXT), e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
         }
 
@@ -138,6 +163,7 @@ class PlanQuotaEnforcerTest {
 
             assertTrue(e.getMessage().contains("лимит плана «Free» исчерпан"), e.getMessage());
             assertFalse(e.getMessage().contains("на инструмент"), e.getMessage());
+            assertTrue(e.getMessage().contains(FIVE_RESET_TEXT), e.getMessage());
         }
 
         @Test
@@ -148,8 +174,8 @@ class PlanQuotaEnforcerTest {
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
 
-            assertEquals("Пятичасовой лимит плана «Free fallback» исчерпан."
-                    + " Лимит освобождается по мере старения трат.", e.getMessage());
+            assertEquals("Пятичасовой лимит плана «Free fallback» исчерпан. " + FIVE_RESET_TEXT,
+                    e.getMessage());
         }
     }
 
@@ -168,8 +194,7 @@ class PlanQuotaEnforcerTest {
                     () -> enforcer.checkTool(USER_ID, WEB, WEB_SEARCH));
 
             assertEquals("Недельный лимит плана «Pro» на инструмент «web.web_search» исчерпан."
-                    + " Остальная часть плана доступна; лимит освобождается по мере старения трат.",
-                    e.getMessage());
+                    + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
         }
 
@@ -184,8 +209,7 @@ class PlanQuotaEnforcerTest {
                     () -> enforcer.checkTool(USER_ID, "telegram", "send"));
 
             assertEquals("Недельный лимит плана «Pro» на инструменты исчерпан."
-                    + " Остальная часть плана доступна; лимит освобождается по мере старения трат.",
-                    e.getMessage());
+                    + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
         }
 
@@ -214,8 +238,7 @@ class PlanQuotaEnforcerTest {
 
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
             assertEquals("Недельный лимит плана «Pro» на модели для чата исчерпан."
-                    + " Остальная часть плана доступна; лимит освобождается по мере старения трат.",
-                    e.getMessage());
+                    + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
         }
 
         @Test
@@ -239,16 +262,15 @@ class PlanQuotaEnforcerTest {
         @DisplayName("потолок назначения исчерпан — отказ называет назначение")
         void purposeCapRefused() {
             given(definition(plan("pro", "Pro"), true, "1000", "5000",
-                            cap(UsageResource.LLM, LlmPurpose.CHAT.name(), null, null,
+                            cap(UsageResource.LLM, LlmPurpose.IMAGE.name(), null, null,
                                     UsageWindowKind.WEEK, "15")),
-                    totals("10", "15", row(SliceKey.llm(LlmPurpose.CHAT), "10", "15")));
+                    totals("10", "15", row(SliceKey.llm(LlmPurpose.IMAGE), "10", "15")));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
-                    () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
+                    () -> enforcer.checkLlm(USER_ID, LlmPurpose.IMAGE));
 
-            assertEquals("Недельный лимит плана «Pro» на модели для чата исчерпан."
-                    + " Остальная часть плана доступна; лимит освобождается по мере старения трат.",
-                    e.getMessage());
+            assertEquals("Недельный лимит плана «Pro» на модели для изображений исчерпан."
+                    + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
         }
 
@@ -263,7 +285,23 @@ class PlanQuotaEnforcerTest {
                     () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
 
             assertTrue(e.getMessage().contains("на модели"), e.getMessage());
+            assertTrue(e.getMessage().contains(FIVE_RESET_TEXT), e.getMessage());
             assertEquals(UsageWindowKind.FIVE_HOURS, e.getWindow());
+        }
+
+        @Test
+        @DisplayName("потолок, добавленный в середине окна, видит прежние траты")
+        void capAddedMidWindowSeesEarlierSpend() {
+            given(definition(plan("pro", "Pro"), true, "1000", "5000",
+                            cap(UsageResource.LLM, LlmPurpose.CHAT.name(), null, null,
+                                    UsageWindowKind.WEEK, "15")),
+                    totals("10", "15", row(SliceKey.llm(LlmPurpose.CHAT), "10", "15")));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
+
+            assertTrue(e.getMessage().contains("на модели для чата"), e.getMessage());
+            assertTrue(e.getMessage().contains(WEEK_RESET_TEXT), e.getMessage());
         }
 
         @Test

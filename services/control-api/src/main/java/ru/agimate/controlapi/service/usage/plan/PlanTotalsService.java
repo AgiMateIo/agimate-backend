@@ -3,12 +3,12 @@ package ru.agimate.controlapi.service.usage.plan;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.agimate.controlapi.database.entities.UsageBalance;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
-import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.projections.PlanUsageRowProjection;
-import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
-import ru.agimate.controlapi.database.repositories.UsageLogRepository;
-import ru.agimate.controlapi.service.usage.WindowBounds;
+import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -20,25 +20,25 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 /**
- * Plan spend over both sliding windows: whole 3-hour buckets plus the journal tails their bounds
- * leave uncovered, the same technique as {@code UsageTotalsService}. The windows are nested, so one
- * counter query gives both sums; the tail query is always issued because seven days are a multiple
- * of three hours while five hours are not, so the two windows never align together.
+ * Plan spend over both anchored windows, read from the balance rows the meter writes. A row of a
+ * window that is not open contributes nothing: its spend is already past the reset and must not
+ * keep blocking. Rows merge on {@link SliceKey} across providers, so one provider's split cannot
+ * hide spend from a plan-wide limit.
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class PlanTotalsService {
 
-    private final UsageCounterRepository counterRepository;
-    private final UsageLogRepository logRepository;
+    private final UsageBalanceRepository balanceRepository;
+    private final UsageWindowService windowService;
     private final Clock clock;
 
     /** Spend of one slice over a window. */
     public record WindowSum(BigDecimal points, long calls) {
     }
 
-    /** One slice's spend over both windows, merged from the counter and journal rows. */
+    /** One slice's spend over both windows, merged from the balance rows. */
     public record Row(SliceKey key, BigDecimal points5h, long calls5h, BigDecimal pointsWeek,
                       long callsWeek) {
 
@@ -76,14 +76,18 @@ public class PlanTotalsService {
 
     public PlanUsage totals(UUID userId) {
         LocalDateTime now = LocalDateTime.now(clock);
-        WindowBounds fiveHours = WindowBounds.of(now, UsageWindowKind.FIVE_HOURS.duration());
-        WindowBounds week = WindowBounds.of(now, UsageWindowKind.WEEK.duration());
+        Map<UsageWindowKind, WindowState> states = windowService.states(userId, now);
 
         Map<SliceKey, Row> merged = new LinkedHashMap<>();
-        merge(merged, counterRepository.planRows(userId, week.firstFullBucket(),
-                week.currentBucket(), fiveHours.firstFullBucket()));
-        merge(merged, logRepository.planTail(userId, fiveHours.start(),
-                fiveHours.firstFullBucket(), week.start(), week.firstFullBucket()));
+        for (UsageBalance balance : balanceRepository.findByUserIdAndPayerOrderByWindow(userId,
+                UsagePayer.PLATFORM)) {
+            if (!states.get(balance.getWindow()).active()) {
+                continue;
+            }
+            SliceKey key = new SliceKey(balance.getResource(), balance.getModelPurpose(),
+                    balance.getConnectorCode(), balance.getToolName());
+            merged.merge(key, rowOf(key, balance), Row::plus);
+        }
 
         List<Row> rows = List.copyOf(merged.values());
         return new PlanUsage(Map.of(
@@ -91,14 +95,14 @@ public class PlanTotalsService {
                 UsageWindowKind.WEEK, windowSum(rows, UsageWindowKind.WEEK)), rows);
     }
 
-    private static void merge(Map<SliceKey, Row> merged, List<PlanUsageRowProjection> rows) {
-        for (PlanUsageRowProjection row : rows) {
-            SliceKey key = new SliceKey(UsageResource.valueOf(row.getResource()),
-                    row.getModelPurpose(), row.getConnectorCode(), row.getToolName());
-            Row slice = new Row(key, row.getPoints5h(), row.getCalls5h(),
-                    row.getPointsWeek(), row.getCallsWeek());
-            merged.merge(key, slice, Row::plus);
-        }
+    /** A balance row knows its own window only, so the other window's half stays zero. */
+    private static Row rowOf(SliceKey key, UsageBalance balance) {
+        return switch (balance.getWindow()) {
+            case FIVE_HOURS -> new Row(key, balance.getPoints(), balance.getRequests(),
+                    BigDecimal.ZERO, 0);
+            case WEEK -> new Row(key, BigDecimal.ZERO, 0, balance.getPoints(),
+                    balance.getRequests());
+        };
     }
 
     private static WindowSum windowSum(List<Row> rows, UsageWindowKind window) {
