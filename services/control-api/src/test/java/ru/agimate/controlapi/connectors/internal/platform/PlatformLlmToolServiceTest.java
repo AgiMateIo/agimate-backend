@@ -261,6 +261,23 @@ class PlatformLlmToolServiceTest {
     }
 
     @Test
+    @DisplayName("get_llm_usage: неактивное окно — windowStart = null, без NPE")
+    void inactiveWindowHasNullStart() {
+        UUID byokId = UUID.randomUUID();
+        LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
+                List.of(new LlmUsageSnapshot.WindowUsage(
+                        UsageWindowKind.FIVE_HOURS, null, java.math.BigDecimal.ZERO, 0L, 0L,
+                        List.of())));
+        when(llmUsageQueryService.usageForUserSnapshot(USER_ID)).thenReturn(List.of(snapshot));
+
+        Map<?, ?> result = (Map<?, ?>) handler.executeTool(ownerEnv(), "get_llm_usage", Map.of());
+
+        Map<?, ?> item = (Map<?, ?>) ((List<?>) result.get("items")).get(0);
+        Map<?, ?> day = (Map<?, ?>) ((List<?>) item.get("windows")).get(0);
+        assertNull(day.get("windowStart"));
+    }
+
+    @Test
     @DisplayName("list_agent_llms: привязки чужого агента — ConnectorException, репозиторий не читается")
     void listAgentLlmsOfForeignAgentIsRejected() {
         UUID foreignAgentId = UUID.randomUUID();

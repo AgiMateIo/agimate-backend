@@ -62,6 +62,11 @@ public class PlanQuotaEnforcer {
 
         UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
         if (general != null) {
+            // The totals may have been read before this window expired; an inactive window has zero
+            // spend and no reset moment, so it cannot be the reason for a refusal.
+            if (!states.get(general).active()) {
+                return;
+            }
             throw refuse(userId, definition.plan(), general,
                     generalMessage(general, definition.plan(), states.get(general).resetsAt(), now));
         }
@@ -73,6 +78,9 @@ public class PlanQuotaEnforcer {
             cap = exhaustedCap(caps, totals, true);
         }
         if (cap != null) {
+            if (!states.get(cap.getWindow()).active()) {
+                return;
+            }
             throw refuse(userId, definition.plan(), cap.getWindow(),
                     capMessage(cap.getWindow(), definition.plan(), target(cap),
                             states.get(cap.getWindow()).resetsAt(), now));

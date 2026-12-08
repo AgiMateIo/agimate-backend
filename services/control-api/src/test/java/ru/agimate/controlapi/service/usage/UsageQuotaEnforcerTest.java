@@ -130,6 +130,28 @@ class UsageQuotaEnforcerTest {
         }
 
         @Test
+        @DisplayName("окно истекло между чтениями — квота пропускается, а не отказывает")
+        void inactiveWindowAtRefusalIsSkipped() {
+            when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
+                    quota(UsageWindowKind.FIVE_HOURS, 100),
+                    quota(UsageWindowKind.WEEK, 10)));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS))
+                    .thenReturn(new UsageSum(new BigDecimal("100"), 0, 0));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK))
+                    .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(null, null, false),
+                    UsageWindowKind.WEEK, new WindowState(NOW.minusDays(4), WEEK_RESET, true)));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.check(PROVIDER_ID, USER_ID));
+
+            assertEquals(UsageWindowKind.WEEK, e.getWindow(),
+                    "истёкшая пятичасовая квота пропущена, отказ — по недельной");
+            assertTrue(e.getMessage().endsWith(WEEK_RESET_TEXT), e.getMessage());
+        }
+
+        @Test
         @DisplayName("отказ называет окно плана и его момент сброса")
         void refusalCarriesTheWindow() {
             givenActiveWindows();

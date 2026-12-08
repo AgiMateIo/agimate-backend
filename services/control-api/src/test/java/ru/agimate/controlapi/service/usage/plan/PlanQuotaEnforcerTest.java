@@ -167,6 +167,17 @@ class PlanQuotaEnforcerTest {
         }
 
         @Test
+        @DisplayName("окно общего лимита истекло между чтениями — отказа нет")
+        void expiredWindowDoesNotRefuse() {
+            given(definition(plan("free", "Free"), true, "100", "1000"), totals("100", "50"));
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(null, null, false),
+                    UsageWindowKind.WEEK, new WindowState(NOW.minusDays(4), WEEK_RESET, true)));
+
+            assertDoesNotThrow(() -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
+        }
+
+        @Test
         @DisplayName("план не назначен — отказ называет план из определения")
         void freePlanAppliesWithoutAssignment() {
             given(definition(plan("free", "Free fallback"), false, "100", "1000"), totals("100", "0"));
@@ -256,6 +267,19 @@ class PlanQuotaEnforcerTest {
 
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
             assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
+        }
+
+        @Test
+        @DisplayName("окно потолка истекло между чтениями — отказа нет")
+        void expiredCapWindowDoesNotRefuse() {
+            given(definition(plan("pro", "Pro"), true, "1000", "5000",
+                            cap(UsageResource.TOOL, null, WEB, WEB_SEARCH, UsageWindowKind.WEEK, "20")),
+                    totals("10", "20", row(SliceKey.tool(WEB, WEB_SEARCH), "10", "20")));
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(NOW.minusHours(3), FIVE_RESET, true),
+                    UsageWindowKind.WEEK, new WindowState(null, null, false)));
+
+            assertDoesNotThrow(() -> enforcer.checkTool(USER_ID, WEB, WEB_SEARCH));
         }
 
         @Test

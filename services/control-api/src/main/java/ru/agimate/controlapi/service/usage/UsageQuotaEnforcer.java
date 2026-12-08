@@ -42,6 +42,11 @@ public class UsageQuotaEnforcer {
             if (amount.compareTo(BigDecimal.valueOf(quota.getLimitAmount())) >= 0) {
                 LocalDateTime now = LocalDateTime.now(clock);
                 WindowState state = windowService.states(userId, now).get(quota.getWindow());
+                // The window may have expired between the totals read and this one; an inactive
+                // window has zero spend and must not refuse, and it has no reset moment to name.
+                if (!state.active()) {
+                    continue;
+                }
                 log.info("Usage quota exceeded provider={} window={} used={} limit={} user={}",
                         providerId, quota.getWindow(), amount, quota.getLimitAmount(), userId);
                 throw new QuotaExceededException(
