@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.controlapi.database.entities.UsageReset;
 import ru.agimate.controlapi.database.enums.ResetReason;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.UsageResetRepository;
@@ -50,27 +51,37 @@ public class UsageResetService {
         LocalDateTime now = LocalDateTime.now(clock);
         if (resetRepository.insert(userId, UsageWindowKind.FIVE_HOURS, ResetReason.PURCHASE,
                 externalRef, null, now) == 0) {
+            UsageReset existing = resetRepository.findByExternalRef(externalRef)
+                    .orElseThrow(() -> new ConflictStatusException(
+                            "The external reference is already recorded"));
+            if (!existing.getUserId().equals(userId)) {
+                throw new ConflictStatusException(
+                        "The external reference belongs to another user");
+            }
             return new PurchaseResult(false,
                     windowService.states(userId, now).get(UsageWindowKind.FIVE_HOURS).resetsAt());
         }
         requireExhaustedFiveHoursAndFreeWeek(userId);
-        windowService.reset(userId, UsageWindowKind.FIVE_HOURS, now);
-        return new PurchaseResult(true, now.plus(UsageWindowKind.FIVE_HOURS.duration()));
+        boolean applied = windowService.reset(userId, UsageWindowKind.FIVE_HOURS, now);
+        return new PurchaseResult(applied,
+                applied ? now.plus(UsageWindowKind.FIVE_HOURS.duration()) : null);
     }
 
     /**
      * Issues a reset from inside the platform without a precondition: support, an administrator or a
      * plan upgrade. A purchase never comes through here — it needs its idempotency key and lives in
-     * {@link #purchase}.
+     * {@link #purchase}. Returns false when the user has no anchor yet and nothing was shifted.
      */
     @Transactional
-    public void grant(UUID userId, UsageWindowKind kind, ResetReason reason, UUID actorId) {
-        if (reason == ResetReason.PURCHASE) {
-            throw new BadRequestStatusException("A purchase is never granted this way");
+    public boolean grant(UUID userId, UsageWindowKind kind, ResetReason reason, UUID actorId) {
+        if (reason != ResetReason.SUPPORT && reason != ResetReason.ADMIN
+                && reason != ResetReason.UPGRADE) {
+            throw new BadRequestStatusException(
+                    "A reset is granted only as SUPPORT, ADMIN or UPGRADE");
         }
         LocalDateTime now = LocalDateTime.now(clock);
         resetRepository.insert(userId, kind, reason, null, actorId, now);
-        windowService.reset(userId, kind, now);
+        return windowService.reset(userId, kind, now);
     }
 
     private void requireExhaustedFiveHoursAndFreeWeek(UUID userId) {

@@ -78,10 +78,14 @@ public class UsageWindowService {
         return states;
     }
 
-    /** Forces the reset of a window; a user with no anchor yet gets one at the next charge. */
+    /**
+     * Forces the reset of a window. Returns false when the user has no anchor yet: nothing was
+     * shifted and a caller must not report a future reset moment.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void reset(UUID userId, UsageWindowKind kind, LocalDateTime now) {
-        windowRepository.shift(userId, kind, now);
+    public boolean reset(UUID userId, UsageWindowKind kind, LocalDateTime now) {
+        boolean shifted = windowRepository.shift(userId, kind, now) > 0;
         balanceRepository.zero(userId, kind, now);
+        return shifted;
     }
 }

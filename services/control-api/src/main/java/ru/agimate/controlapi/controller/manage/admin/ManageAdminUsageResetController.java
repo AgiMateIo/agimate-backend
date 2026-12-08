@@ -18,6 +18,7 @@ import ru.agimate.controlapi.database.enums.ResetReason;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.usage.UsageResetService;
 import ru.agimate.controlapi.service.usage.UsageResetService.PurchaseResult;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -37,6 +38,7 @@ public class ManageAdminUsageResetController {
     public static final String PATH = ManageAdminPaths.PREFIX + "/usage-resets";
 
     private final UsageResetService usageResetService;
+    private final UsageWindowService windowService;
     private final Clock clock;
 
     @Operation(summary = "Issue a usage reset",
@@ -77,8 +79,10 @@ public class ManageAdminUsageResetController {
                     "An external reference is only valid for a purchase");
         }
         UUID actorId = UUID.fromString(principal.id());
-        usageResetService.grant(request.userId(), request.window(), request.reason(), actorId);
-        return new UsageResetResponse(true, request.window(),
-                LocalDateTime.now(clock).plus(request.window().duration()));
+        boolean applied = usageResetService.grant(request.userId(), request.window(),
+                request.reason(), actorId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        return new UsageResetResponse(applied, request.window(),
+                windowService.states(request.userId(), now).get(request.window()).resetsAt());
     }
 }

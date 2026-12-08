@@ -54,7 +54,6 @@ import ru.agimate.controlapi.controller.manage.ManageUsagePlanController;
 import ru.agimate.controlapi.controller.manage.ManageWebchatController;
 import ru.agimate.controlapi.controller.manage.ManageWebhookDeliveryLogsController;
 import ru.agimate.controlapi.controller.manage.admin.ManageAdminPaths;
-import ru.agimate.controlapi.controller.manage.admin.ManageAdminUsageResetController;
 import ru.agimate.controlapi.controller.mcp.McpController;
 import ru.agimate.controlapi.controller.catalog.PublicCatalogController;
 import ru.agimate.controlapi.controller.files.FileDownloadController;
@@ -167,7 +166,6 @@ public class SecurityConfig {
             ManageSessionController.PATH + "/**",
             ManageFilesController.PATH + "/**",
             ManageMcpOAuthController.PATH + "/**",
-            ManageAdminUsageResetController.PATH + "/**",
             // The whole admin area by prefix, not per controller: adding one there must not require
             // an edit here, or the next admin endpoint ships ungated.
             ManageAdminPaths.PREFIX + "/**"

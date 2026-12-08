@@ -15,13 +15,18 @@ import ru.agimate.controlapi.database.enums.ResetReason;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.usage.UsageResetService;
 import ru.agimate.controlapi.service.usage.UsageResetService.PurchaseResult;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
@@ -39,13 +44,15 @@ class ManageAdminUsageResetControllerTest {
 
     @Mock
     private UsageResetService usageResetService;
+    @Mock
+    private UsageWindowService windowService;
 
     private ManageAdminUsageResetController controller;
     private AgimateUserPrincipal principal;
 
     @BeforeEach
     void setUp() {
-        controller = new ManageAdminUsageResetController(usageResetService,
+        controller = new ManageAdminUsageResetController(usageResetService, windowService,
                 Clock.fixed(NOW.toInstant(UTC), UTC));
         principal = new AgimateUserPrincipal(ACTOR_ID.toString());
     }
@@ -98,16 +105,39 @@ class ManageAdminUsageResetControllerTest {
     class Grant {
 
         @Test
-        @DisplayName("выдаёт окно от имени принципала и считает момент сброса")
+        @DisplayName("выдаёт окно от имени принципала и берёт момент сброса из состояния окна")
         void delegatesGrant() {
+            LocalDateTime resetsAt = NOW.plusDays(7);
+            when(usageResetService.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.SUPPORT,
+                    ACTOR_ID)).thenReturn(true);
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(NOW, NOW.plusHours(5), true),
+                    UsageWindowKind.WEEK, new WindowState(NOW, resetsAt, true)));
+
             UsageResetResponse response = controller.reset(principal,
                     request(UsageWindowKind.WEEK, ResetReason.SUPPORT, null)).getResponse();
 
             assertTrue(response.applied());
             assertEquals(UsageWindowKind.WEEK, response.window());
-            assertEquals(NOW.plusDays(7), response.resetsAt());
+            assertEquals(resetsAt, response.resetsAt());
             verify(usageResetService).grant(USER_ID, UsageWindowKind.WEEK, ResetReason.SUPPORT,
                     ACTOR_ID);
+        }
+
+        @Test
+        @DisplayName("пользователю без якоря — applied=false и resetsAt=null")
+        void grantWithoutAnchorIsReportedTruthfully() {
+            when(usageResetService.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.ADMIN,
+                    ACTOR_ID)).thenReturn(false);
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(null, null, false),
+                    UsageWindowKind.WEEK, new WindowState(null, null, false)));
+
+            UsageResetResponse response = controller.reset(principal,
+                    request(UsageWindowKind.WEEK, ResetReason.ADMIN, null)).getResponse();
+
+            assertFalse(response.applied());
+            assertNull(response.resetsAt());
         }
 
         @Test
@@ -115,7 +145,7 @@ class ManageAdminUsageResetControllerTest {
         void externalRefIsRejected() {
             assertThrows(BadRequestStatusException.class, () -> controller.reset(principal,
                     request(UsageWindowKind.WEEK, ResetReason.SUPPORT, "pay-1")));
-            verifyNoInteractions(usageResetService);
+            verifyNoInteractions(usageResetService, windowService);
         }
 
         @Test
@@ -123,7 +153,7 @@ class ManageAdminUsageResetControllerTest {
         void upgradeIsRejected() {
             assertThrows(BadRequestStatusException.class, () -> controller.reset(principal,
                     request(UsageWindowKind.WEEK, ResetReason.UPGRADE, null)));
-            verifyNoInteractions(usageResetService);
+            verifyNoInteractions(usageResetService, windowService);
         }
     }
 }

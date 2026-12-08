@@ -21,6 +21,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -177,6 +179,15 @@ class UsageWindowServiceTest {
             verify(balanceRepository).zero(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
             verify(windowRepository, never()).shiftIfExpired(any(), any(), any(), any(), any());
             verifyNoMoreInteractions(windowRepository);
+        }
+
+        @Test
+        @DisplayName("сдвиг якоря сообщает true, отсутствие якоря — false")
+        void reportsWhetherTheAnchorMoved() {
+            when(windowRepository.shift(USER_ID, UsageWindowKind.FIVE_HOURS, NOW)).thenReturn(1);
+
+            assertTrue(service.reset(USER_ID, UsageWindowKind.FIVE_HOURS, NOW));
+            assertFalse(service.reset(USER_ID, UsageWindowKind.WEEK, NOW));
         }
     }
 }

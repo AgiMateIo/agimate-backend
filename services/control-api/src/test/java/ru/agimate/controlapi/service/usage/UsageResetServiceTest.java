@@ -9,6 +9,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.controlapi.database.entities.UsageReset;
 import ru.agimate.controlapi.database.enums.ResetReason;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.UsageResetRepository;
@@ -26,6 +27,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,6 +86,11 @@ class UsageResetServiceTest {
                 UsageWindowKind.WEEK, new WindowState(NOW.minusDays(2), NOW.plusDays(5), true));
     }
 
+    private static UsageReset recorded(UUID userId) {
+        return UsageReset.builder().userId(userId).window(UsageWindowKind.FIVE_HOURS)
+                .reason(ResetReason.PURCHASE).externalRef("pay-1").build();
+    }
+
     @Nested
     @DisplayName("покупка сброса")
     class Purchase {
@@ -93,12 +100,26 @@ class UsageResetServiceTest {
         void retryDoesNotShiftWindow() {
             when(resetRepository.insert(eq(USER_ID), eq(UsageWindowKind.FIVE_HOURS),
                     eq(ResetReason.PURCHASE), eq("pay-1"), any(), eq(NOW))).thenReturn(0);
+            when(resetRepository.findByExternalRef("pay-1")).thenReturn(Optional.of(recorded(USER_ID)));
             when(windowService.states(USER_ID, NOW)).thenReturn(runningFiveHours());
 
             UsageResetService.PurchaseResult result = service.purchase(USER_ID, "pay-1");
 
             assertFalse(result.applied());
             assertEquals(RESETS_AT, result.resetsAt());
+            verify(windowService, never()).reset(any(), any(), any());
+            verifyNoInteractions(totalsService, planService);
+        }
+
+        @Test
+        @DisplayName("external_ref другого пользователя — 409, окно не трогается")
+        void foreignExternalRefIsConflict() {
+            when(resetRepository.insert(eq(USER_ID), eq(UsageWindowKind.FIVE_HOURS),
+                    eq(ResetReason.PURCHASE), eq("pay-1"), any(), eq(NOW))).thenReturn(0);
+            when(resetRepository.findByExternalRef("pay-1"))
+                    .thenReturn(Optional.of(recorded(UUID.randomUUID())));
+
+            assertThrows(ConflictStatusException.class, () -> service.purchase(USER_ID, "pay-1"));
             verify(windowService, never()).reset(any(), any(), any());
             verifyNoInteractions(totalsService, planService);
         }
@@ -141,6 +162,7 @@ class UsageResetServiceTest {
                     eq(ResetReason.PURCHASE), eq("pay-1"), any(), eq(NOW))).thenReturn(1);
             when(planService.definition(USER_ID)).thenReturn(definition());
             when(totalsService.totals(USER_ID)).thenReturn(totals("250", "4999"));
+            when(windowService.reset(USER_ID, UsageWindowKind.FIVE_HOURS, NOW)).thenReturn(true);
 
             UsageResetService.PurchaseResult result = service.purchase(USER_ID, "pay-1");
 
@@ -157,12 +179,29 @@ class UsageResetServiceTest {
         @Test
         @DisplayName("пишет журнал и принудительно сбрасывает окно")
         void writesJournalAndResets() {
-            service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.SUPPORT, ACTOR_ID);
+            when(windowService.reset(USER_ID, UsageWindowKind.WEEK, NOW)).thenReturn(true);
 
+            boolean applied = service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.SUPPORT,
+                    ACTOR_ID);
+
+            assertTrue(applied);
             verify(resetRepository).insert(eq(USER_ID), eq(UsageWindowKind.WEEK),
                     eq(ResetReason.SUPPORT), eq(null), eq(ACTOR_ID), eq(NOW));
             verify(windowService).reset(USER_ID, UsageWindowKind.WEEK, NOW);
             verifyNoInteractions(totalsService, planService);
+        }
+
+        @Test
+        @DisplayName("пользователю без якоря окно не сдвигается — applied=false")
+        void grantWithoutAnchorReportsFalse() {
+            when(windowService.reset(USER_ID, UsageWindowKind.WEEK, NOW)).thenReturn(false);
+
+            boolean applied = service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.SUPPORT,
+                    ACTOR_ID);
+
+            assertFalse(applied);
+            verify(resetRepository).insert(eq(USER_ID), eq(UsageWindowKind.WEEK),
+                    eq(ResetReason.SUPPORT), eq(null), eq(ACTOR_ID), eq(NOW));
         }
 
         @Test
@@ -176,8 +215,10 @@ class UsageResetServiceTest {
         @Test
         @DisplayName("повышение плана приходит через grant с причиной UPGRADE")
         void upgradeIsGranted() {
-            service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.UPGRADE, ACTOR_ID);
+            boolean applied = service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.UPGRADE,
+                    ACTOR_ID);
 
+            assertFalse(applied);
             verify(resetRepository).insert(eq(USER_ID), eq(UsageWindowKind.WEEK),
                     eq(ResetReason.UPGRADE), eq(null), eq(ACTOR_ID), eq(NOW));
             verify(windowService).reset(USER_ID, UsageWindowKind.WEEK, NOW);
