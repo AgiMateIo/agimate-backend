@@ -1,0 +1,430 @@
+package ru.agimate.controlapi.service.usage.plan;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.common.rest.error.BadRequestStatusException;
+import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.common.rest.error.NotFoundStatusException;
+import ru.agimate.controlapi.database.entities.UsagePlan;
+import ru.agimate.controlapi.database.entities.UsagePlanLimit;
+import ru.agimate.controlapi.database.entities.UserUsagePlan;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
+import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
+import ru.agimate.controlapi.database.repositories.UserUsagePlanRepository;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCapSpec;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanDefinition;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanUpdate;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanView;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("UsagePlanService: валидация, CRUD и назначения")
+class UsagePlanServiceTest {
+
+    private static final ZoneOffset UTC = ZoneOffset.UTC;
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 8, 10, 0);
+    private static final UUID FREE_ID = UUID.randomUUID();
+    private static final UUID PRO_ID = UUID.randomUUID();
+    private static final UUID USER_ID = UUID.randomUUID();
+    private static final UUID OPERATOR_ID = UUID.randomUUID();
+
+    @Mock
+    private UsagePlanRepository planRepository;
+    @Mock
+    private UsagePlanLimitRepository limitRepository;
+    @Mock
+    private UserUsagePlanRepository userPlanRepository;
+
+    private UsagePlanService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new UsagePlanService(planRepository, limitRepository, userPlanRepository,
+                Clock.fixed(NOW.toInstant(UTC), UTC));
+    }
+
+    @Test
+    @DisplayName("создание сохраняет план, две строки общих лимитов и потолки")
+    void createsWholeSet() {
+        when(planRepository.save(any(UsagePlan.class))).thenAnswer(invocation -> {
+            UsagePlan saved = invocation.getArgument(0);
+            saved.setId(PRO_ID);
+            return saved;
+        });
+        when(limitRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        PlanView view = service.create(new PlanCreate("pro", "Pro", limits("250", "5000"),
+                List.of(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("1500"),
+                        UsageResource.TOOL, null, "web", "web_search"))));
+
+        assertEquals(PRO_ID, view.plan().getId());
+        assertEquals("pro", view.plan().getCode());
+        assertEquals("Pro", view.plan().getName());
+        assertFalse(view.plan().isSystem());
+        assertEquals(limits("250", "5000"), view.limits());
+        assertEquals(0L, view.assignments());
+        assertEquals(1, view.caps().size());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<UsagePlanLimit>> rows = ArgumentCaptor.forClass(List.class);
+        verify(limitRepository).saveAll(rows.capture());
+        assertEquals(3, rows.getValue().size());
+        assertEquals(List.of(SlidingWindow.FIVE_HOURS, SlidingWindow.WEEK),
+                rows.getValue().subList(0, 2).stream().map(UsagePlanLimit::getWindow).toList());
+        rows.getValue().subList(0, 2).forEach(row -> {
+            assertEquals(PRO_ID, row.getPlanId());
+            assertNull(row.getResource());
+        });
+        UsagePlanLimit cap = rows.getValue().get(2);
+        assertEquals(SlidingWindow.WEEK, cap.getWindow());
+        assertEquals(UsageResource.TOOL, cap.getResource());
+        assertEquals("web", cap.getConnectorCode());
+        assertEquals("web_search", cap.getToolName());
+    }
+
+    private static PlanLimits limits(String fiveHours, String week) {
+        return new PlanLimits(new BigDecimal(fiveHours), new BigDecimal(week));
+    }
+
+    private static UsagePlan plan(UUID id, String code, String name, boolean system) {
+        return UsagePlan.builder().id(id).code(code).name(name).isSystem(system).build();
+    }
+
+    private static UsagePlanLimit windowLimit(UUID planId, SlidingWindow window, String points) {
+        return UsagePlanLimit.builder()
+                .planId(planId).window(window).limitPoints(new BigDecimal(points)).build();
+    }
+
+    private static UsagePlanLimit cap(UUID planId, SlidingWindow window, String points,
+                                      UsageResource resource, String modelPurpose,
+                                      String connectorCode, String toolName) {
+        return UsagePlanLimit.builder()
+                .planId(planId).window(window).limitPoints(new BigDecimal(points))
+                .resource(resource).modelPurpose(modelPurpose)
+                .connectorCode(connectorCode).toolName(toolName).build();
+    }
+
+    @Nested
+    @DisplayName("Валидация плана")
+    class Validation {
+
+        @Test
+        @DisplayName("план без одного окна — 400")
+        void missingWindowRejected() {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro",
+                            new PlanLimits(new BigDecimal("5"), null), List.of())));
+
+            assertEquals("Both window limits are required", error.getMessage());
+            verifyNoInteractions(planRepository, limitRepository, userPlanRepository);
+        }
+
+        @Test
+        @DisplayName("потолок больше лимита своего окна — 400")
+        void capAboveWindowLimitRejected() {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
+                            List.of(new PlanCapSpec(SlidingWindow.FIVE_HOURS, new BigDecimal("6"),
+                                    UsageResource.TOOL, null, null, null)))));
+
+            assertEquals("Cap exceeds the limit of its window", error.getMessage());
+        }
+
+        @Test
+        @DisplayName("два потолка на один разрез и окно — 400")
+        void duplicateCapRejected() {
+            PlanCapSpec toolCap = new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, null, null, null);
+
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of(toolCap, toolCap))));
+        }
+
+        @Test
+        @DisplayName("нулевой или отрицательный лимит — 400")
+        void nonPositiveLimitRejected() {
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new PlanCreate("pro", "Pro", limits("0", "100"), List.of())));
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new PlanCreate("pro", "Pro", limits("5", "-1"), List.of())));
+        }
+
+        @Test
+        @DisplayName("код плана не по шаблону — 400")
+        void malformedCodeRejected() {
+            assertThrows(BadRequestStatusException.class, () -> service.create(
+                    new PlanCreate("Pro", "Pro", limits("5", "100"), List.of())));
+        }
+
+        @Test
+        @DisplayName("код уже занят — 409")
+        void takenCodeConflicts() {
+            when(planRepository.existsByCode("pro")).thenReturn(true);
+
+            assertThrows(ConflictStatusException.class, () -> service.create(
+                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of())));
+        }
+    }
+
+    @Nested
+    @DisplayName("Удаление и назначение")
+    class Lifecycle {
+
+        @Test
+        @DisplayName("системный план удалить нельзя — 400")
+        void systemPlanCannotBeDeleted() {
+            when(planRepository.findById(FREE_ID)).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.delete(FREE_ID));
+
+            assertEquals("A system plan cannot be deleted", error.getMessage());
+            verify(planRepository, never()).delete(any());
+            verifyNoInteractions(userPlanRepository);
+        }
+
+        @Test
+        @DisplayName("план с назначениями удалить нельзя — 409")
+        void assignedPlanCannotBeDeleted() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(2L);
+
+            ConflictStatusException error = assertThrows(ConflictStatusException.class,
+                    () -> service.delete(PRO_ID));
+
+            assertEquals("The plan is assigned to users", error.getMessage());
+            verify(planRepository, never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("план без назначений удаляется")
+        void unassignedPlanIsDeleted() {
+            UsagePlan pro = plan(PRO_ID, "pro", "Pro", false);
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(pro));
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(0L);
+
+            service.delete(PRO_ID);
+
+            verify(planRepository).delete(pro);
+        }
+
+        @Test
+        @DisplayName("изменение заменяет лимиты и потолки целиком, код не меняется")
+        void updateReplacesTheWholeSet() {
+            UsagePlan pro = plan(PRO_ID, "pro", "Pro", false);
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(pro));
+            when(planRepository.save(pro)).thenReturn(pro);
+            when(limitRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(3L);
+
+            PlanView view = service.update(PRO_ID, new PlanUpdate("Pro Plus", limits("250", "5000"),
+                    List.of(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("1500"),
+                            UsageResource.TOOL, null, null, null))));
+
+            InOrder order = inOrder(limitRepository);
+            order.verify(limitRepository).deleteAllByPlanId(PRO_ID);
+            order.verify(limitRepository).saveAll(any());
+            assertEquals("Pro Plus", pro.getName());
+            assertEquals("pro", pro.getCode());
+            assertFalse(pro.isSystem());
+            assertEquals(3L, view.assignments());
+            assertEquals(1, view.caps().size());
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<List<UsagePlanLimit>> rows = ArgumentCaptor.forClass(List.class);
+            verify(limitRepository).saveAll(rows.capture());
+            assertEquals(3, rows.getValue().size());
+        }
+
+        @Test
+        @DisplayName("назначение заменяет прежнее, а не заводит второе")
+        void assignmentReplacesThePreviousRow() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            UserUsagePlan existing = UserUsagePlan.builder()
+                    .userId(USER_ID).planId(FREE_ID).assignedAt(NOW.minusDays(1)).build();
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(existing));
+
+            service.assign(USER_ID, PRO_ID, OPERATOR_ID);
+
+            ArgumentCaptor<UserUsagePlan> saved = ArgumentCaptor.forClass(UserUsagePlan.class);
+            verify(userPlanRepository, times(1)).save(saved.capture());
+            assertSame(existing, saved.getValue());
+            assertEquals(PRO_ID, existing.getPlanId());
+            assertEquals(OPERATOR_ID, existing.getAssignedBy());
+            assertEquals(NOW, existing.getAssignedAt());
+            verify(userPlanRepository, never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("назначение без прежней строки вставляет её с текущим временем")
+        void assignmentInsertsMissingRow() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+
+            service.assign(USER_ID, PRO_ID, OPERATOR_ID);
+
+            ArgumentCaptor<UserUsagePlan> saved = ArgumentCaptor.forClass(UserUsagePlan.class);
+            verify(userPlanRepository).save(saved.capture());
+            assertEquals(USER_ID, saved.getValue().getUserId());
+            assertEquals(PRO_ID, saved.getValue().getPlanId());
+            assertEquals(OPERATOR_ID, saved.getValue().getAssignedBy());
+            assertEquals(NOW, saved.getValue().getAssignedAt());
+        }
+
+        @Test
+        @DisplayName("назначение несуществующего плана — 404")
+        void assignmentOfMissingPlanFails() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.empty());
+
+            assertThrows(NotFoundStatusException.class,
+                    () -> service.assign(USER_ID, PRO_ID, OPERATOR_ID));
+            verifyNoInteractions(userPlanRepository);
+        }
+
+        @Test
+        @DisplayName("снятие назначения уводит пользователя на free")
+        void unassignFallsBackToFree() {
+            UserUsagePlan existing = UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(1)).build();
+            when(userPlanRepository.findByUserId(USER_ID))
+                    .thenReturn(Optional.of(existing), Optional.empty());
+            when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+            when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
+                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100")));
+
+            service.unassign(USER_ID);
+
+            verify(userPlanRepository).delete(existing);
+            PlanDefinition definition = service.definition(USER_ID);
+            assertFalse(definition.assigned());
+            assertEquals("free", definition.plan().getCode());
+        }
+
+        @Test
+        @DisplayName("список читает лимиты всех планов одним запросом")
+        void listReadsAllLimitsInOneQuery() {
+            when(planRepository.findAll()).thenReturn(List.of(
+                    plan(FREE_ID, "free", "Free", true), plan(PRO_ID, "pro", "Pro", false)));
+            when(limitRepository.findAllByPlanIdIn(any())).thenReturn(List.of(
+                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100"),
+                    cap(FREE_ID, SlidingWindow.WEEK, "40", UsageResource.TOOL, null, null, null),
+                    windowLimit(PRO_ID, SlidingWindow.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, SlidingWindow.WEEK, "5000")));
+            when(userPlanRepository.countByPlanId(FREE_ID)).thenReturn(0L);
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(7L);
+
+            List<PlanView> views = service.list();
+
+            assertEquals(2, views.size());
+            assertEquals(limits("5", "100"), views.get(0).limits());
+            assertEquals(1, views.get(0).caps().size());
+            assertEquals(0L, views.get(0).assignments());
+            assertEquals(limits("250", "5000"), views.get(1).limits());
+            assertTrue(views.get(1).caps().isEmpty());
+            assertEquals(7L, views.get(1).assignments());
+
+            @SuppressWarnings("unchecked")
+            ArgumentCaptor<Collection<UUID>> planIds = ArgumentCaptor.forClass(Collection.class);
+            verify(limitRepository, times(1)).findAllByPlanIdIn(planIds.capture());
+            assertEquals(Set.of(FREE_ID, PRO_ID), Set.copyOf(planIds.getValue()));
+        }
+    }
+
+    @Nested
+    @DisplayName("Выбор плана пользователя")
+    class Selection {
+
+        @Test
+        @DisplayName("явное назначение побеждает free")
+        void assignmentWinsOverFree() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(
+                    UserUsagePlan.builder().userId(USER_ID).planId(PRO_ID).build()));
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(limitRepository.findAllByPlanId(PRO_ID)).thenReturn(List.of(
+                    windowLimit(PRO_ID, SlidingWindow.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, SlidingWindow.WEEK, "5000"),
+                    cap(PRO_ID, SlidingWindow.WEEK, "1500", UsageResource.TOOL, null, null, null)));
+
+            PlanDefinition definition = service.definition(USER_ID);
+
+            assertTrue(definition.assigned());
+            assertEquals("pro", definition.plan().getCode());
+            assertEquals(limits("250", "5000"), definition.limits());
+            assertEquals(1, definition.caps().size());
+            verify(planRepository, never()).findByCode(any());
+        }
+
+        @Test
+        @DisplayName("без строки назначения — free, assigned == false")
+        void noAssignmentMeansFree() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+            when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
+                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100")));
+
+            PlanDefinition definition = service.definition(USER_ID);
+
+            assertFalse(definition.assigned());
+            assertEquals("free", definition.plan().getCode());
+            assertEquals(limits("5", "100"), definition.limits());
+            assertTrue(definition.caps().isEmpty());
+        }
+
+        @Test
+        @DisplayName("free отсутствует — IllegalStateException, а не безлимит")
+        void missingFreeFails() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free")).thenReturn(Optional.empty());
+
+            assertThrows(IllegalStateException.class, () -> service.definition(USER_ID));
+        }
+
+        @Test
+        @DisplayName("у плана не хватает общего лимита окна — IllegalStateException")
+        void missingWindowLimitFails() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+            when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
+                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5")));
+
+            assertThrows(IllegalStateException.class, () -> service.definition(USER_ID));
+        }
+    }
+}

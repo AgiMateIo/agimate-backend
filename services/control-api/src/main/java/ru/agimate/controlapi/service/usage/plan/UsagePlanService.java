@@ -1,0 +1,247 @@
+package ru.agimate.controlapi.service.usage.plan;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.agimate.common.rest.error.BadRequestStatusException;
+import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.common.rest.error.NotFoundStatusException;
+import ru.agimate.controlapi.database.entities.UsagePlan;
+import ru.agimate.controlapi.database.entities.UsagePlanLimit;
+import ru.agimate.controlapi.database.entities.UserUsagePlan;
+import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
+import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
+import ru.agimate.controlapi.database.repositories.UserUsagePlanRepository;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * CRUD of the tariff plans and the user assignments. A plan is edited as a whole set — both window
+ * limits and the caps of its slices — so the admin never carries limit ids. A user without an
+ * assignment is on the system {@code free} plan, and a missing plan or limit is a broken invariant,
+ * not an unlimited plan.
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class UsagePlanService {
+
+    private static final String FREE_CODE = "free";
+    private static final Pattern CODE_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9_-]{1,31}$");
+
+    private final UsagePlanRepository planRepository;
+    private final UsagePlanLimitRepository limitRepository;
+    private final UserUsagePlanRepository userPlanRepository;
+    private final Clock clock;
+
+    /** The two independent window limits of a plan; neither is derived from the other. */
+    public record PlanLimits(BigDecimal fiveHours, BigDecimal week) {
+
+        public BigDecimal of(SlidingWindow window) {
+            return switch (window) {
+                case FIVE_HOURS -> fiveHours;
+                case WEEK -> week;
+            };
+        }
+    }
+
+    /** One desired cap row: a slice is matched by its shape, and its window is its own. */
+    public record PlanCapSpec(SlidingWindow window, BigDecimal limitPoints, UsageResource resource,
+                              String modelPurpose, String connectorCode, String toolName) {
+    }
+
+    public record PlanCreate(String code, String name, PlanLimits limits, List<PlanCapSpec> caps) {
+    }
+
+    public record PlanUpdate(String name, PlanLimits limits, List<PlanCapSpec> caps) {
+    }
+
+    public record PlanDefinition(UsagePlan plan, boolean assigned, PlanLimits limits,
+                                 List<UsagePlanLimit> caps) {
+    }
+
+    public record PlanView(UsagePlan plan, PlanLimits limits, List<UsagePlanLimit> caps,
+                           long assignments) {
+    }
+
+    /** The plan a user is on: the explicit assignment, otherwise the system {@code free}. */
+    public PlanDefinition definition(UUID userId) {
+        Optional<UserUsagePlan> assignment = userPlanRepository.findByUserId(userId);
+        UsagePlan plan = assignment
+                .map(row -> planRepository.findById(row.getPlanId())
+                        .orElseThrow(() -> new IllegalStateException("The assigned plan is missing")))
+                .orElseGet(() -> planRepository.findByCode(FREE_CODE)
+                        .orElseThrow(() -> new IllegalStateException("The free plan is missing")));
+        List<UsagePlanLimit> rows = limitRepository.findAllByPlanId(plan.getId());
+        return new PlanDefinition(plan, assignment.isPresent(), limitsOf(rows), capsOf(rows));
+    }
+
+    public UsagePlan plan(UUID planId) {
+        return planRepository.findById(planId)
+                .orElseThrow(() -> new NotFoundStatusException("Plan not found"));
+    }
+
+    public List<PlanView> list() {
+        List<UsagePlan> plans = planRepository.findAll();
+        if (plans.isEmpty()) {
+            return List.of();
+        }
+        Map<UUID, List<UsagePlanLimit>> rowsByPlan = limitRepository
+                .findAllByPlanIdIn(plans.stream().map(UsagePlan::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(UsagePlanLimit::getPlanId));
+        return plans.stream()
+                .map(plan -> {
+                    List<UsagePlanLimit> rows = rowsByPlan.getOrDefault(plan.getId(), List.of());
+                    return new PlanView(plan, limitsOf(rows), capsOf(rows),
+                            userPlanRepository.countByPlanId(plan.getId()));
+                })
+                .toList();
+    }
+
+    @Transactional
+    public PlanView create(PlanCreate spec) {
+        validate(spec.limits(), spec.caps());
+        if (planRepository.existsByCode(spec.code())) {
+            throw new ConflictStatusException("A plan with this code already exists");
+        }
+        if (spec.code() == null || !CODE_PATTERN.matcher(spec.code()).matches()) {
+            throw new BadRequestStatusException("A plan code must match ^[a-z0-9][a-z0-9_-]{1,31}$");
+        }
+        UsagePlan plan = planRepository.save(UsagePlan.builder()
+                .code(spec.code())
+                .name(spec.name())
+                .build());
+        List<UsagePlanLimit> caps = capRows(plan.getId(), spec.caps());
+        List<UsagePlanLimit> rows = new ArrayList<>(limitsRows(plan.getId(), spec.limits()));
+        rows.addAll(caps);
+        limitRepository.saveAll(rows);
+        return new PlanView(plan, spec.limits(), caps, 0);
+    }
+
+    @Transactional
+    public PlanView update(UUID planId, PlanUpdate spec) {
+        UsagePlan plan = plan(planId);
+        validate(spec.limits(), spec.caps());
+        // The bulk delete runs now; a derived one would flush after the replacement inserts and
+        // collide with uq_usage_plan_limits_key.
+        limitRepository.deleteAllByPlanId(planId);
+        List<UsagePlanLimit> caps = capRows(planId, spec.caps());
+        List<UsagePlanLimit> rows = new ArrayList<>(limitsRows(planId, spec.limits()));
+        rows.addAll(caps);
+        limitRepository.saveAll(rows);
+        plan.setName(spec.name());
+        planRepository.save(plan);
+        return new PlanView(plan, spec.limits(), caps, userPlanRepository.countByPlanId(planId));
+    }
+
+    @Transactional
+    public void delete(UUID planId) {
+        UsagePlan plan = plan(planId);
+        if (plan.isSystem()) {
+            throw new BadRequestStatusException("A system plan cannot be deleted");
+        }
+        if (userPlanRepository.countByPlanId(planId) > 0) {
+            throw new ConflictStatusException("The plan is assigned to users");
+        }
+        planRepository.delete(plan);
+    }
+
+    @Transactional
+    public void assign(UUID userId, UUID planId, UUID assignedBy) {
+        plan(planId);
+        UserUsagePlan assignment = userPlanRepository.findByUserId(userId)
+                .orElseGet(() -> UserUsagePlan.builder().userId(userId).build());
+        assignment.setPlanId(planId);
+        assignment.setAssignedBy(assignedBy);
+        assignment.setAssignedAt(LocalDateTime.now(clock));
+        userPlanRepository.save(assignment);
+    }
+
+    @Transactional
+    public void unassign(UUID userId) {
+        userPlanRepository.findByUserId(userId).ifPresent(userPlanRepository::delete);
+    }
+
+    private void validate(PlanLimits limits, List<PlanCapSpec> caps) {
+        if (limits.fiveHours() == null || limits.week() == null) {
+            throw new BadRequestStatusException("Both window limits are required");
+        }
+        if (limits.fiveHours().signum() <= 0 || limits.week().signum() <= 0) {
+            throw new BadRequestStatusException("Plan limits must be positive");
+        }
+        Set<CapKey> seen = new HashSet<>();
+        for (PlanCapSpec cap : caps) {
+            if (cap.limitPoints() == null || cap.limitPoints().signum() <= 0) {
+                throw new BadRequestStatusException("Cap limits must be positive");
+            }
+            if (!seen.add(new CapKey(cap.window(), cap.resource(), cap.modelPurpose(),
+                    cap.connectorCode(), cap.toolName()))) {
+                throw new BadRequestStatusException("Duplicate cap for the same slice and window");
+            }
+            if (cap.limitPoints().compareTo(limits.of(cap.window())) > 0) {
+                throw new BadRequestStatusException("Cap exceeds the limit of its window");
+            }
+        }
+    }
+
+    private static PlanLimits limitsOf(List<UsagePlanLimit> rows) {
+        List<UsagePlanLimit> general = rows.stream()
+                .filter(row -> row.getResource() == null)
+                .toList();
+        return new PlanLimits(limitPoints(general, SlidingWindow.FIVE_HOURS),
+                limitPoints(general, SlidingWindow.WEEK));
+    }
+
+    private static BigDecimal limitPoints(List<UsagePlanLimit> rows, SlidingWindow window) {
+        return rows.stream()
+                .filter(row -> row.getWindow() == window)
+                .map(UsagePlanLimit::getLimitPoints)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        "The plan has no " + window + " window limit"));
+    }
+
+    private static List<UsagePlanLimit> capsOf(List<UsagePlanLimit> rows) {
+        return rows.stream().filter(row -> row.getResource() != null).toList();
+    }
+
+    private static List<UsagePlanLimit> limitsRows(UUID planId, PlanLimits limits) {
+        return List.of(
+                UsagePlanLimit.builder().planId(planId)
+                        .window(SlidingWindow.FIVE_HOURS).limitPoints(limits.fiveHours()).build(),
+                UsagePlanLimit.builder().planId(planId)
+                        .window(SlidingWindow.WEEK).limitPoints(limits.week()).build());
+    }
+
+    private static List<UsagePlanLimit> capRows(UUID planId, List<PlanCapSpec> caps) {
+        return caps.stream()
+                .map(cap -> UsagePlanLimit.builder()
+                        .planId(planId)
+                        .window(cap.window())
+                        .limitPoints(cap.limitPoints())
+                        .resource(cap.resource())
+                        .modelPurpose(cap.modelPurpose())
+                        .connectorCode(cap.connectorCode())
+                        .toolName(cap.toolName())
+                        .build())
+                .toList();
+    }
+
+    private record CapKey(SlidingWindow window, UsageResource resource, String modelPurpose,
+                          String connectorCode, String toolName) {
+    }
+}
