@@ -108,12 +108,4 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     List<ToolCallLog> findUnchargedToolCalls(@Param("from") LocalDateTime from,
                                              @Param("toolPrefix") String toolPrefix,
                                              @Param("limit") int limit);
-
-    /**
-     * Journal rows of a time span, half-open, for the counter drift check: the reporter buckets them
-     * in Java, so the drift comparison uses the meter's own bucketing instead of a second SQL
-     * definition of it.
-     */
-    List<UsageLog> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(LocalDateTime from,
-                                                                       LocalDateTime to);
 }

@@ -121,8 +121,6 @@ app:
     output-points-per-mtok: 4000
     cache-read-points-per-mtok: 100
     cache-write-points-per-mtok: 1000
-    # Сколько дней хранить счётчики потребления.
-    counter-retention-days: 90
   views:
     csp:
       # Внешние домены вью (MCP Apps, _meta.ui.csp): сервер объявляет, установка решает. Только

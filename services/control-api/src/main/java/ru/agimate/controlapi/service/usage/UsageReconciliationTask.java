@@ -10,9 +10,9 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
- * Hourly upkeep of usage accounting: recover charges the meter never got to write, report counters
- * that drifted from the journal, then drop counters past retention. Each phase has its own
- * try/catch — an idle database must not also stop the sweep.
+ * Hourly upkeep of usage accounting: recover charges the meter never got to write, then report
+ * balances that drifted from the journal. Each phase has its own try/catch — an idle database must
+ * not also stop the sweep.
  */
 @Slf4j
 @Component
@@ -23,9 +23,7 @@ public class UsageReconciliationTask {
     static final int RECOVERY_LIMIT = 500;
 
     private final ToolChargeRecoveryService recoveryService;
-    private final CounterDriftReporter driftReporter;
-    private final UsageCleanupService cleanupService;
-    private final UsageProperties properties;
+    private final UsageDriftReporter driftReporter;
     private final Clock clock;
 
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 300_000)
@@ -46,19 +44,10 @@ public class UsageReconciliationTask {
         try {
             int mismatches = driftReporter.report(from, now);
             if (mismatches > 0) {
-                log.warn("{} usage counter bucket(s) drifted from the journal", mismatches);
+                log.warn("{} usage balance row(s) drifted from the journal", mismatches);
             }
         } catch (Exception e) {
-            log.warn("Usage counter drift report failed: {}", e.getClass().getSimpleName());
-        }
-
-        try {
-            int purged = cleanupService.purge(now.minusDays(properties.getCounterRetentionDays()));
-            if (purged > 0) {
-                log.info("Purged {} expired usage counter bucket(s)", purged);
-            }
-        } catch (Exception e) {
-            log.warn("Usage counter purge failed: {}", e.getClass().getSimpleName());
+            log.warn("Usage balance drift report failed: {}", e.getClass().getSimpleName());
         }
     }
 }
