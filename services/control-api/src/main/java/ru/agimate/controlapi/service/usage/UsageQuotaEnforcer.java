@@ -5,8 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 
@@ -46,43 +44,18 @@ public class UsageQuotaEnforcer {
 
     /** Russian user-facing text: the run's ERROR message shows it verbatim. */
     private static String message(UsageQuota quota) {
-        return windowName(quota.getWindow()) + " лимит трат" + target(quota)
+        return QuotaTexts.windowName(quota.getWindow()) + " лимит трат" + target(quota)
                 + " исчерпан. Лимит освобождается по мере старения трат.";
-    }
-
-    private static String windowName(SlidingWindow window) {
-        return switch (window) {
-            case FIVE_HOURS -> "Пятичасовой";
-            case WEEK -> "Недельный";
-        };
     }
 
     private static String target(UsageQuota quota) {
         if (quota.getResource() == UsageResource.LLM) {
-            return " на модели для " + purposeName(quota.getModelPurpose());
+            return " на модели для " + QuotaTexts.purposeName(quota.getModelPurpose());
         }
         if (quota.getResource() == UsageResource.TOOL) {
-            return " на инструмент «" + quota.getConnectorCode() + "." + quota.getToolName() + "»";
+            return " на инструмент «"
+                    + QuotaTexts.toolName(quota.getConnectorCode(), quota.getToolName()) + "»";
         }
         return " на провайдера";
-    }
-
-    private static String purposeName(String purpose) {
-        if (purpose == null) {
-            return "всех назначений";
-        }
-        LlmPurpose known = LlmPurpose.byNameOrNull(purpose);
-        if (known == null) {
-            // The text is only displayed: an unknown stored purpose shows as-is, never crashes.
-            return purpose;
-        }
-        return switch (known) {
-            case CHAT -> "чата";
-            case IMAGE -> "изображений";
-            case VISION -> "распознавания изображений";
-            case AUDIO_IN -> "распознавания речи";
-            case AUDIO_OUT -> "синтеза речи";
-            case ROUTINE -> "служебных задач";
-        };
     }
 }

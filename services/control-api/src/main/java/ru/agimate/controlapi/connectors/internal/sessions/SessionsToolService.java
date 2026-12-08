@@ -14,6 +14,7 @@ import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
+import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.session.compaction.SessionCompactionService;
 
 import java.util.ArrayList;
@@ -95,10 +96,18 @@ public class SessionsToolService {
         if (sessionId == null) {
             throw new ConnectorException("sessions.compact needs a session");
         }
+        return compact(sessionId);
+    }
+
+    Map<String, Object> compact(UUID sessionId) {
         try {
             Set<SessionCompactionService.Work> done = compactionService.maintain(sessionId);
             log.info("session {} upkeep done: {}", sessionId, done);
             return Map.of("done", done.stream().map(Enum::name).toList());
+        } catch (QuotaExceededException e) {
+            // An exhausted plan is an expected state, not a failure: the next finished run retries.
+            log.info("Session compaction skipped for {}: {}", sessionId, e.getMessage());
+            return Map.of("done", List.of());
         } catch (Exception e) {
             log.warn("session {} upkeep failed: {}", sessionId, e.getMessage(), e);
             return Map.of("done", List.of(), "error", String.valueOf(e.getMessage()));
