@@ -21,6 +21,7 @@ import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanAssignmentService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
@@ -53,12 +54,14 @@ class ManageAdminUsagePlansControllerTest {
 
     @Mock
     private UsagePlanService usagePlanService;
+    @Mock
+    private UsagePlanAssignmentService planAssignmentService;
 
     private ManageAdminUsagePlansController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new ManageAdminUsagePlansController(usagePlanService);
+        controller = new ManageAdminUsagePlansController(usagePlanService, planAssignmentService);
     }
 
     private static UsagePlan plan() {
@@ -180,7 +183,7 @@ class ManageAdminUsagePlansControllerTest {
 
             controller.assign(USER_ID, principal, new AssignUsagePlanRequest(PLAN_ID));
 
-            verify(usagePlanService).assign(USER_ID, PLAN_ID, UUID.fromString(principal.id()));
+            verify(planAssignmentService).assign(USER_ID, PLAN_ID, UUID.fromString(principal.id()));
         }
 
         @Test

@@ -1,0 +1,88 @@
+package ru.agimate.controlapi.service.usage;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.agimate.common.rest.error.BadRequestStatusException;
+import ru.agimate.common.rest.error.ConflictStatusException;
+import ru.agimate.controlapi.database.enums.ResetReason;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.database.repositories.UsageResetRepository;
+import ru.agimate.controlapi.service.usage.plan.PlanTotalsService;
+import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.WindowSum;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * The reset operation behind a purchase, support, an administrator and a plan upgrade. Every reset
+ * writes {@code usage_resets} first: the row is the idempotency gate, so a repeated billing call
+ * inserts nothing and never shifts the window a second time.
+ */
+@Service
+@RequiredArgsConstructor
+public class UsageResetService {
+
+    private final UsageResetRepository resetRepository;
+    private final UsageWindowService windowService;
+    private final PlanTotalsService totalsService;
+    private final UsagePlanService planService;
+    private final Clock clock;
+
+    /** {@code applied} is false when the external reference was already recorded. */
+    public record PurchaseResult(boolean applied, LocalDateTime resetsAt) {
+    }
+
+    /**
+     * Sells a five-hour reset. It is granted only when the five-hour limit is exhausted and the
+     * weekly one is not: otherwise the purchase would open nothing. A failed precondition throws,
+     * which rolls the journal row back so a later retry can still succeed.
+     */
+    @Transactional
+    public PurchaseResult purchase(UUID userId, String externalRef) {
+        if (externalRef == null || externalRef.isBlank()) {
+            throw new BadRequestStatusException("A purchase requires a billing external reference");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (resetRepository.insert(userId, UsageWindowKind.FIVE_HOURS, ResetReason.PURCHASE,
+                externalRef, null, now) == 0) {
+            return new PurchaseResult(false,
+                    windowService.states(userId, now).get(UsageWindowKind.FIVE_HOURS).resetsAt());
+        }
+        requireExhaustedFiveHoursAndFreeWeek(userId);
+        windowService.reset(userId, UsageWindowKind.FIVE_HOURS, now);
+        return new PurchaseResult(true, now.plus(UsageWindowKind.FIVE_HOURS.duration()));
+    }
+
+    /**
+     * Issues a reset from inside the platform without a precondition: support, an administrator or a
+     * plan upgrade. A purchase never comes through here — it needs its idempotency key and lives in
+     * {@link #purchase}.
+     */
+    @Transactional
+    public void grant(UUID userId, UsageWindowKind kind, ResetReason reason, UUID actorId) {
+        if (reason == ResetReason.PURCHASE) {
+            throw new BadRequestStatusException("A purchase is never granted this way");
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        resetRepository.insert(userId, kind, reason, null, actorId, now);
+        windowService.reset(userId, kind, now);
+    }
+
+    private void requireExhaustedFiveHoursAndFreeWeek(UUID userId) {
+        PlanLimits limits = planService.definition(userId).limits();
+        Map<UsageWindowKind, WindowSum> windows = totalsService.totals(userId).windows();
+        if (windows.get(UsageWindowKind.FIVE_HOURS).points()
+                .compareTo(limits.fiveHours()) < 0) {
+            throw new ConflictStatusException("The five-hour limit is not exhausted yet");
+        }
+        if (windows.get(UsageWindowKind.WEEK).points().compareTo(limits.week()) >= 0) {
+            throw new ConflictStatusException(
+                    "The weekly limit is exhausted: a five-hour reset opens nothing");
+        }
+    }
+}

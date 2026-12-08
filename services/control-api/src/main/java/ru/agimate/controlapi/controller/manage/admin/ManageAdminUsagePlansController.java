@@ -21,6 +21,7 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.CreateUsagePlanReq
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.PlanCapRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UpdateUsagePlanRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanResponse;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanAssignmentService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCapSpec;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
@@ -45,6 +46,7 @@ public class ManageAdminUsagePlansController {
     public static final String PATH = ManageAdminPaths.PREFIX + "/usage-plans";
 
     private final UsagePlanService usagePlanService;
+    private final UsagePlanAssignmentService planAssignmentService;
 
     @Operation(summary = "List plans",
             description = "Every plan with both window limits, its caps and the number of explicit "
@@ -97,7 +99,7 @@ public class ManageAdminUsagePlansController {
             @AuthenticationPrincipal AgimateUserPrincipal principal,
             @Valid @RequestBody AssignUsagePlanRequest request
     ) {
-        usagePlanService.assign(userId, request.planId(), UUID.fromString(principal.id()));
+        planAssignmentService.assign(userId, request.planId(), UUID.fromString(principal.id()));
         return SuccessResponse.empty();
     }
 
