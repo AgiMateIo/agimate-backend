@@ -15,7 +15,8 @@ public final class QuotaTexts {
 
     private static final DateTimeFormatter DAY_AND_MONTH =
             DateTimeFormatter.ofPattern("d MMMM", Locale.of("ru"));
-    private static final DateTimeFormatter HOUR_AND_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter HOUR_AND_MINUTE =
+            DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
 
     private QuotaTexts() {
     }
@@ -52,8 +53,9 @@ public final class QuotaTexts {
     }
 
     /**
-     * The moment the quota window frees up, in UTC: {@code Обновится в 13:40 UTC.} on the same day,
-     * {@code Обновится 9 декабря, 13:40 UTC.} otherwise. The client localises the time.
+     * The moment the quota window frees up, rendered in UTC and shown as-is: {@code Обновится в
+     * 13:40 UTC.} on the same day, {@code Обновится 9 декабря, 13:40 UTC.} otherwise. A local-time
+     * refusal would need a structured field, which is a separate decision.
      */
     public static String resetMoment(LocalDateTime resetsAt, LocalDateTime now) {
         String time = resetsAt.format(HOUR_AND_MINUTE);
