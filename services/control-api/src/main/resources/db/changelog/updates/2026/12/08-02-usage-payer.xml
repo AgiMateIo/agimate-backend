@@ -5,31 +5,18 @@
         xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
          http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
 
-    <!-- The plan's spend is SUM(points) WHERE payer = 'PLATFORM', so every usage row names who paid.
+    <!-- The plan's spend is SUM(points) WHERE payer = 'PLATFORM', so every journal row names who paid.
          - Rows written before this release get USER: the history is deliberately outside the plan,
            which counts from zero and is not backfilled.
-         - The constant default lets PostgreSQL add the column without rewriting either table.
+         - The constant default lets PostgreSQL add the column without rewriting the table.
          - DROP DEFAULT then makes every write name its payer: a forgotten parameter fails the
            insert instead of silently dropping the charge out of the plan.
-         - The partial indexes are the plan totals' access path: they read one user's PLATFORM rows
-           by time, and the INCLUDE columns let the sums answer from the index without touching the
-           table. -->
-    <changeSet id="usage-payer-and-plan-indexes" author="agimate">
+         - No partial PLATFORM index is created here: plan totals read usage_balances from this wave
+           on, not a time range of the journal (docs/decisions/usage-windows.md). -->
+    <changeSet id="usage-payer" author="agimate">
         <sql>
             ALTER TABLE usage_log ADD COLUMN payer TEXT NOT NULL DEFAULT 'USER';
             ALTER TABLE usage_log ALTER COLUMN payer DROP DEFAULT;
-            ALTER TABLE usage_counters ADD COLUMN payer TEXT NOT NULL DEFAULT 'USER';
-            ALTER TABLE usage_counters ALTER COLUMN payer DROP DEFAULT;
-
-            CREATE INDEX idx_usage_counters_user_id_bucket_start_platform
-                ON usage_counters (user_id, bucket_start)
-                INCLUDE (points, requests, resource, model_purpose, connector_code, tool_name)
-                WHERE payer = 'PLATFORM';
-
-            CREATE INDEX idx_usage_log_user_id_created_at_platform
-                ON usage_log (user_id, created_at)
-                INCLUDE (points, resource, model_purpose, connector_code, tool_name)
-                WHERE payer = 'PLATFORM';
         </sql>
     </changeSet>
 

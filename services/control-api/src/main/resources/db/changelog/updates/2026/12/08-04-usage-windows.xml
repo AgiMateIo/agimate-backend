@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- docs/decisions/usage-windows.md: the window start becomes a stored fact and the counter
+         becomes one row per slice with no time in its key. The 3-hour buckets disappear in the same
+         file. On a clean database 12/05-01 still creates them and this file drops them — a
+         changeSet is only ever appended to, never rewritten. -->
+
+    <!-- One anchor per user and window. The anchor lives here rather than in the balance rows
+         because a reset must zero every slice of the window at once; otherwise the plan-wide limit
+         and the slice caps would measure different intervals and "cap <= limit" would stop holding.
+         No foreign key on the user: accounting outlives account deletion, as in the counters. -->
+    <changeSet id="create-usage-windows" author="agimate">
+        <sql>
+            CREATE TABLE usage_windows (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                user_id UUID NOT NULL,
+                opened_at TIMESTAMP NOT NULL,
+                window_kind TEXT NOT NULL,
+                CONSTRAINT uq_usage_windows_key UNIQUE (user_id, window_kind)
+            );
+        </sql>
+    </changeSet>
+
+    <!-- Current spend of one slice inside one window: the counter without bucket_start, plus the
+         window and the payer. A row is written per slice, not per cap: the cap is configuration and
+         the state must not depend on it, so a cap added mid-window sees the spend already made.
+         No aggregate rows — consumers sum the slices themselves; there are dozens of them, not
+         thousands, so the sum does not grow with the number of calls. -->
+    <changeSet id="create-usage-balances" author="agimate">
+        <sql>
+            CREATE TABLE usage_balances (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                user_id UUID NOT NULL,
+                provider_id UUID,
+                points NUMERIC(20, 6) NOT NULL DEFAULT 0,
+                tokens BIGINT NOT NULL DEFAULT 0,
+                requests INTEGER NOT NULL DEFAULT 0,
+                window_kind TEXT NOT NULL,
+                payer TEXT NOT NULL,
+                resource TEXT NOT NULL,
+                model_purpose TEXT,
+                connector_code TEXT,
+                tool_name TEXT
+            );
+        </sql>
+
+        <!-- The same shape invariant as chk_usage_counters_shape: a TOOL row can never carry a
+             provider or a purpose, an LLM row never a tool. NULL in the other columns means "any",
+             which is unambiguous only because the two shapes never mix. -->
+        <sql>
+            ALTER TABLE usage_balances
+                ADD CONSTRAINT chk_usage_balances_shape CHECK (
+                    (resource = 'LLM' AND model_purpose IS NOT NULL AND provider_id IS NOT NULL
+                        AND connector_code IS NULL AND tool_name IS NULL)
+                    OR
+                    (resource = 'TOOL' AND connector_code IS NOT NULL AND tool_name IS NOT NULL
+                        AND model_purpose IS NULL AND provider_id IS NULL)
+                );
+        </sql>
+
+        <!-- JPA cannot express UNIQUE NULLS NOT DISTINCT in @Table, so the upsert arbiter lives only
+             here — UsageBalanceRepository targets it by name in ON CONFLICT ON CONSTRAINT. NULLS
+             NOT DISTINCT is what lets a slice component be NULL for "any". -->
+        <sql>
+            ALTER TABLE usage_balances
+                ADD CONSTRAINT uq_usage_balances_key UNIQUE NULLS NOT DISTINCT
+                    (user_id, window_kind, payer, provider_id, resource,
+                     model_purpose, connector_code, tool_name);
+
+            CREATE INDEX idx_usage_balances_updated_at ON usage_balances (updated_at);
+        </sql>
+    </changeSet>
+
+    <!-- Journal of resets issued outside the meter: purchase, support, plan upgrade, administrator.
+         The external_ref is the idempotency gate of the billing call — a repeated request inserts
+         nothing and must not shift the window again. NULL means "no external event", and those rows
+         never conflict because the unique constraint keeps NULLs distinct. -->
+    <changeSet id="create-usage-resets" author="agimate">
+        <sql>
+            CREATE TABLE usage_resets (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                user_id UUID NOT NULL,
+                actor_id UUID,
+                window_kind TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                external_ref TEXT,
+                CONSTRAINT uq_usage_resets_external_ref UNIQUE (external_ref)
+            );
+        </sql>
+    </changeSet>
+
+    <!-- The buckets go with the balances: one source of truth for what a window has spent. The
+         journal keeps its history; only the tail indexes go, because nothing reads a window tail
+         any more. idx_usage_log_created_at and the breakdown indexes stay — the drift scan and the
+         history screen read them. -->
+    <changeSet id="drop-usage-counters-and-journal-tail-indexes" author="agimate">
+        <sql>
+            DROP TABLE usage_counters;
+
+            DROP INDEX idx_usage_log_llm_boundary;
+            DROP INDEX idx_usage_log_provider_boundary;
+            DROP INDEX idx_usage_log_tool_boundary;
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
