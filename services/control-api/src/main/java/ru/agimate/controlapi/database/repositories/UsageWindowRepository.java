@@ -9,7 +9,6 @@ import ru.agimate.controlapi.database.entities.UsageWindow;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.time.LocalDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -95,7 +94,4 @@ public interface UsageWindowRepository extends JpaRepository<UsageWindow, UUID> 
                                          @Param("window") UsageWindowKind window);
 
     List<UsageWindow> findByUserId(UUID userId);
-
-    /** Raw anchors of several users in one read for the drift check. */
-    List<UsageWindow> findByUserIdIn(Collection<UUID> userIds);
 }

@@ -84,10 +84,6 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
     List<RunUsageProjection> sumByRunIds(@Param("runIds") Collection<UUID> runIds,
                                          @Param("resource") UsageResource resource);
 
-    /** Journal of several users from the earliest window anchor, read once for the drift check. */
-    List<UsageLog> findByUserIdInAndCreatedAtGreaterThanEqual(Collection<UUID> userIds,
-                                                              LocalDateTime createdAt);
-
     Optional<UsageLog> findByCallId(String callId);
 
     /** Per-turn spend: a turn carries the id of the LLM call that produced it. */

@@ -47,7 +47,7 @@ class UsageReconciliationTaskTest {
             task.reconcile();
 
             verify(recoveryService).recover(NOW.minusHours(24), UsageReconciliationTask.RECOVERY_LIMIT);
-            verify(driftReporter).report(NOW.minusHours(24), NOW);
+            verify(driftReporter).report(NOW.minusHours(24));
         }
     }
 
@@ -63,13 +63,13 @@ class UsageReconciliationTaskTest {
 
             task.reconcile();
 
-            verify(driftReporter).report(any(), any());
+            verify(driftReporter).report(any());
         }
 
         @Test
         @DisplayName("сбой сверки не выходит из задачи")
         void driftFailureIsContained() {
-            when(driftReporter.report(any(), any())).thenThrow(new IllegalStateException("db down"));
+            when(driftReporter.report(any())).thenThrow(new IllegalStateException("db down"));
 
             task.reconcile();
 

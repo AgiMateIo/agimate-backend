@@ -42,7 +42,7 @@ public class UsageReconciliationTask {
         }
 
         try {
-            int mismatches = driftReporter.report(from, now);
+            int mismatches = driftReporter.report(from);
             if (mismatches > 0) {
                 log.warn("{} usage balance row(s) drifted from the journal", mismatches);
             }
