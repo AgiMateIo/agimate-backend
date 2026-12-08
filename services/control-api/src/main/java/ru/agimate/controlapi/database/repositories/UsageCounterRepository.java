@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageCounter;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.projections.PlanUsageRowProjection;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
@@ -129,6 +130,30 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                                                     @Param("resource") UsageResource resource,
                                                     @Param("from") LocalDateTime from,
                                                     @Param("to") LocalDateTime to);
+
+    /**
+     * Plan spend of every slice over the week window's whole buckets, with the five-hour window
+     * offered as a {@code FILTER}: the windows are nested, so one query gives both sums. The aliases
+     * are quoted because PostgreSQL folds unquoted ones to lower case and the interface projection
+     * would then find no property and silently return {@code null} — neither the compiler nor a
+     * mock test catches that.
+     */
+    @Query(value = """
+            SELECT resource, model_purpose, connector_code, tool_name,
+                   COALESCE(SUM(points)   FILTER (WHERE bucket_start >= :firstFull5h), 0) AS "points5h",
+                   COALESCE(SUM(requests) FILTER (WHERE bucket_start >= :firstFull5h), 0) AS "calls5h",
+                   COALESCE(SUM(points), 0)   AS "pointsWeek",
+                   COALESCE(SUM(requests), 0) AS "callsWeek"
+            FROM usage_counters
+            WHERE user_id = :userId
+              AND payer = 'PLATFORM'
+              AND bucket_start BETWEEN :fromWeek AND :currentBucket
+            GROUP BY resource, model_purpose, connector_code, tool_name
+            """, nativeQuery = true)
+    List<PlanUsageRowProjection> planRows(@Param("userId") UUID userId,
+                                          @Param("fromWeek") LocalDateTime fromWeek,
+                                          @Param("currentBucket") LocalDateTime currentBucket,
+                                          @Param("firstFull5h") LocalDateTime firstFull5h);
 
     /** Counter buckets of one span — the counter side of the drift check. */
     List<UsageCounter> findByBucketStartGreaterThanEqualAndBucketStartLessThan(
