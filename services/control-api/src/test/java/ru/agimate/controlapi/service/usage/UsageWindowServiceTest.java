@@ -90,6 +90,15 @@ class UsageWindowServiceTest {
             verify(windowRepository, never()).insertIfMissing(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
             verify(windowRepository, never()).insertIfMissing(USER_ID, UsageWindowKind.WEEK, NOW);
         }
+
+        @Test
+        @DisplayName("будущий occurredAt прижимается к now")
+        void futureChargeIsClampedToNow() {
+            service.open(USER_ID, NOW.plusMinutes(5), NOW);
+
+            verify(windowRepository).insertIfMissing(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
+            verify(windowRepository).insertIfMissing(USER_ID, UsageWindowKind.WEEK, NOW);
+        }
     }
 
     @Nested
@@ -108,6 +117,18 @@ class UsageWindowServiceTest {
                 assertEquals(new WindowState(null, null, false), states.get(kind));
             }
             verify(windowRepository).findByUserId(USER_ID);
+        }
+
+        @Test
+        @DisplayName("истёкшее, но существующее окно неактивно и без момента сброса")
+        void expiredWindowIsInactive() {
+            when(windowRepository.findByUserId(USER_ID)).thenReturn(List.of(
+                    window(UsageWindowKind.FIVE_HOURS, NOW.minusHours(6))));
+
+            Map<UsageWindowKind, WindowState> states = service.states(USER_ID, NOW);
+
+            assertEquals(new WindowState(null, null, false), states.get(UsageWindowKind.FIVE_HOURS));
+            assertEquals(new WindowState(null, null, false), states.get(UsageWindowKind.WEEK));
         }
 
         @Test
