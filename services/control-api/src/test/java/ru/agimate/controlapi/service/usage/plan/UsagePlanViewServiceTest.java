@@ -216,6 +216,23 @@ class UsagePlanViewServiceTest {
     }
 
     @Test
+    @DisplayName("строка TOOL без имени инструмента попадает в tools с null-именами и своими очками")
+    void toolWithoutNameFallsIntoOther() {
+        givenPlan(true, "250", "5000", List.of());
+        givenTotals(usage(tool(null, null, "7", 2, "7", 2)));
+
+        UsageWindowResponse five = window(service.overview(USER_ID), SlidingWindow.FIVE_HOURS);
+
+        assertEquals(1, five.tools().size());
+        UsageToolResponse tool = five.tools().get(0);
+        assertNull(tool.connectorCode());
+        assertNull(tool.toolName());
+        assertEquals(new BigDecimal("7"), tool.points());
+        assertEquals(2, tool.calls());
+        assertEquals(new BigDecimal("100.00"), tool.percentOfSpend());
+    }
+
+    @Test
     @DisplayName("groups несёт потолок TOOL с суммой всех инструментов; потолок инструмента в groups не попадает")
     void groupCapSumsEveryToolAndToolCapStaysOut() {
         givenPlan(true, "5000", "5000", List.of(

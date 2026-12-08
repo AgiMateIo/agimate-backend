@@ -72,7 +72,6 @@ public class UsagePlanViewService {
                 .toList();
         List<UsageToolResponse> tools = rows.stream()
                 .filter(row -> row.key().resource() == UsageResource.TOOL)
-                .filter(row -> row.key().toolName() != null)
                 .map(row -> toolResponse(row, window, definition.caps(), limit, used))
                 .toList();
         return new UsageWindowResponse(window, now.minus(window.duration()), limit, used,
