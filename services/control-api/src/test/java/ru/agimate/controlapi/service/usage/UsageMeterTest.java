@@ -21,7 +21,9 @@ import ru.agimate.controlapi.service.SystemSkillBootstrap;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -210,6 +212,44 @@ class UsageMeterTest {
             verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
                     null, null, occurredAt, UsagePayer.USER);
             verifyNoInteractions(balanceRepository);
+        }
+
+        @Test
+        @DisplayName("списание, сдвинувшее окно, попадает в новое окно")
+        void resetOpeningChargeLandsInTheNewWindow() {
+            LocalDateTime occurredAt = NOW.minusMinutes(5);
+            when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
+            when(windowService.open(USER_ID, occurredAt, NOW))
+                    .thenReturn(new UsageWindowService.Anchors(occurredAt, occurredAt));
+            journalInsertReturns(1);
+
+            meter.recordLlm(llmReport(null, occurredAt));
+
+            verifyLlmBalances(150L, new BigDecimal("1.500000"), UsagePayer.USER);
+        }
+
+        @Test
+        @DisplayName("отчёт без occurredAt получает один now — журнал и якорь совпадают")
+        void reportWithoutOccurredAtUsesOneNow() {
+            when(llmPricer.llmPrice(PROVIDER_ID, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
+            journalInsertReturns(1);
+            UsageMeter ticking = new UsageMeter(logRepository, balanceRepository, windowService,
+                    providerRepository, llmPricer, toolPricer, moneyToPoints, properties,
+                    new TickingClock(NOW));
+
+            ticking.recordLlm(llmReport(null, null));
+
+            ArgumentCaptor<LocalDateTime> journalAt = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(logRepository).insertCharge(anyString(), any(), any(), any(), any(), any(),
+                    anyInt(), anyInt(), any(), any(), anyString(), any(), any(), any(), any(),
+                    any(), any(), any(), any(), journalAt.capture(), any());
+            ArgumentCaptor<LocalDateTime> openedAt = ArgumentCaptor.forClass(LocalDateTime.class);
+            ArgumentCaptor<LocalDateTime> writeAt = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(windowService).open(eq(USER_ID), openedAt.capture(), writeAt.capture());
+
+            assertEquals(NOW, journalAt.getValue());
+            assertEquals(journalAt.getValue(), openedAt.getValue());
+            assertEquals(openedAt.getValue(), writeAt.getValue());
         }
 
         @Test
@@ -581,5 +621,31 @@ class UsageMeterTest {
 
     private static <T> T eqNullable(T value) {
         return value == null ? isNull() : eq(value);
+    }
+
+    /** Advances one second per read, so a second clock read cannot hide behind a fixed instant. */
+    private static final class TickingClock extends Clock {
+
+        private final LocalDateTime start;
+        private int reads;
+
+        private TickingClock(LocalDateTime start) {
+            this.start = start;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return start.plusSeconds(reads++).toInstant(UTC);
+        }
     }
 }

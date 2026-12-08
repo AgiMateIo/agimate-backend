@@ -44,7 +44,8 @@ public class UsageMeter {
      */
     @Transactional
     public boolean recordLlm(LlmUsageReport report) {
-        LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : LocalDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : now;
         // Derived here rather than passed in: no caller has to decide who pays, and none can forget.
         UsagePayer payer = providerRepository.findById(report.providerId())
                 .map(p -> LlmProviderService.isPlatform(p) ? UsagePayer.PLATFORM : UsagePayer.USER)
@@ -72,7 +73,7 @@ public class UsageMeter {
                 null, null, null,
                 report.inputTokens(), report.outputTokens(),
                 report.cacheReadTokens(), report.cacheWriteTokens(),
-                points, mode, costRub, rubPerUsd, occurredAt, payer));
+                points, mode, costRub, rubPerUsd, occurredAt, payer), now);
     }
 
     /**
@@ -85,20 +86,21 @@ public class UsageMeter {
         if (!price.billable()) {
             return false;
         }
-        LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : LocalDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : now;
         return record(new UsageCharge(
                 UsageCallIds.tool(report.toolCallId()), report.runId(), report.agentId(), report.userId(),
                 UsageResource.TOOL, null, null, null,
                 report.connectorCode(), report.toolName(), connectionId(report.connectionId()),
                 0, 0, null, null,
-                price.points(), price.mode(), null, null, occurredAt, UsagePayer.PLATFORM));
+                price.points(), price.mode(), null, null, occurredAt, UsagePayer.PLATFORM), now);
     }
 
     /**
      * @return {@code true} when the call was already accounted — the journal row landed before, so
      *         no window was touched; {@code false} when the row and the balances were written
      */
-    private boolean record(UsageCharge charge) {
+    private boolean record(UsageCharge charge, LocalDateTime now) {
         String purpose = charge.modelPurpose() == null ? null : charge.modelPurpose().name();
         int inserted = logRepository.insertCharge(
                 charge.callId(), charge.runId(), charge.agentId(), charge.userId(),
@@ -112,7 +114,6 @@ public class UsageMeter {
             return true;
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
         UsageWindowService.Anchors anchors = windowService.open(charge.userId(), charge.occurredAt(), now);
         long tokens = (long) charge.inputTokens() + charge.outputTokens() + orZero(charge.cacheWriteTokens());
         // A window anchored after the charge is a later window: the charge belongs to the journal

@@ -57,7 +57,8 @@ public class UsageWindowService {
         LocalDateTime openedAt = occurredAt.isBefore(now) ? occurredAt : now;
         for (UsageWindowKind kind : UsageWindowKind.values()) {
             windowRepository.insertIfMissing(userId, kind, openedAt);
-            if (windowRepository.shiftIfExpired(userId, kind, now, now.minus(kind.duration())) == 1) {
+            if (windowRepository.shiftIfExpired(userId, kind, openedAt, now,
+                    now.minus(kind.duration())) == 1) {
                 balanceRepository.zero(userId, kind, now);
             }
         }

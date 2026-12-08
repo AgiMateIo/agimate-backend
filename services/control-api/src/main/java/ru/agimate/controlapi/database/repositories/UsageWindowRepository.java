@@ -43,23 +43,39 @@ public interface UsageWindowRepository extends JpaRepository<UsageWindow, UUID> 
                         @Param("openedAt") LocalDateTime openedAt);
 
     /**
-     * Moves the anchor of an expired window. The row is the serialization point: two charges at the
-     * expiry block on it, the second sees the moved anchor and does not zero the first one's spend.
+     * Moves the anchor of an expired window to the charge's own instant, but never earlier than the
+     * end of the old window: a charge that opened a window must fall inside it, and a charge that
+     * happened before the reset must stay outside the new one. The row is the serialization point:
+     * two charges at the expiry block on it, the second sees the moved anchor and does not zero the
+     * first one's spend.
      *
      * @return 1 — the window had expired and is now open, 0 — it is still running
      */
+    default int shiftIfExpired(UUID userId, UsageWindowKind window, LocalDateTime openedAt,
+                               LocalDateTime now, LocalDateTime expiresBefore) {
+        return shiftIfExpired(userId, window.name(), openedAt, now, expiresBefore,
+                window.duration().toSeconds());
+    }
+
+    /**
+     * The native overload takes the enum name and the duration: a bare enum parameter has no column
+     * to infer its type from in native SQL and Hibernate binds its ordinal.
+     */
     @Modifying
-    @Query("""
-            UPDATE UsageWindow w
-               SET w.openedAt = :now, w.updatedAt = :now
-             WHERE w.userId = :userId
-               AND w.window = :window
-               AND w.openedAt <= :expiresBefore
-            """)
+    @Query(value = """
+            UPDATE usage_windows
+               SET opened_at = GREATEST(:openedAt, opened_at + make_interval(secs => :seconds)),
+                   updated_at = :now
+             WHERE user_id = :userId
+               AND window_kind = :window
+               AND opened_at <= :expiresBefore
+            """, nativeQuery = true)
     int shiftIfExpired(@Param("userId") UUID userId,
-                       @Param("window") UsageWindowKind window,
+                       @Param("window") String window,
+                       @Param("openedAt") LocalDateTime openedAt,
                        @Param("now") LocalDateTime now,
-                       @Param("expiresBefore") LocalDateTime expiresBefore);
+                       @Param("expiresBefore") LocalDateTime expiresBefore,
+                       @Param("seconds") long seconds);
 
     /** Forced shift of a reset (purchase, support, plan upgrade); the condition is dropped on purpose. */
     @Modifying

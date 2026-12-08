@@ -56,8 +56,8 @@ class UsageWindowServiceTest {
         @Test
         @DisplayName("истёкшее окно сдвигается и обнуляет баланс")
         void expiredWindowShiftsAndZeroes() {
-            when(windowRepository.shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, NOW, NOW.minusHours(5)))
-                    .thenReturn(1);
+            when(windowRepository.shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, OCCURRED_AT, NOW,
+                    NOW.minusHours(5))).thenReturn(1);
             when(windowRepository.findOpenedAt(USER_ID, UsageWindowKind.FIVE_HOURS))
                     .thenReturn(Optional.of(NOW));
             when(windowRepository.findOpenedAt(USER_ID, UsageWindowKind.WEEK))
@@ -75,9 +75,22 @@ class UsageWindowServiceTest {
         void runningWindowIsLeftAlone() {
             service.open(USER_ID, OCCURRED_AT, NOW);
 
-            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, NOW, NOW.minusHours(5));
-            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.WEEK, NOW, NOW.minusDays(7));
+            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, OCCURRED_AT, NOW,
+                    NOW.minusHours(5));
+            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.WEEK, OCCURRED_AT, NOW,
+                    NOW.minusDays(7));
             verifyNoInteractions(balanceRepository);
+        }
+
+        @Test
+        @DisplayName("сдвиг ставит якорь моментом списания, а не моментом записи")
+        void shiftAnchorsAtTheChargeInstant() {
+            service.open(USER_ID, OCCURRED_AT, NOW);
+
+            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, OCCURRED_AT, NOW,
+                    NOW.minusHours(5));
+            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.WEEK, OCCURRED_AT, NOW,
+                    NOW.minusDays(7));
         }
 
         @Test
@@ -98,6 +111,8 @@ class UsageWindowServiceTest {
 
             verify(windowRepository).insertIfMissing(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
             verify(windowRepository).insertIfMissing(USER_ID, UsageWindowKind.WEEK, NOW);
+            verify(windowRepository).shiftIfExpired(USER_ID, UsageWindowKind.FIVE_HOURS, NOW, NOW,
+                    NOW.minusHours(5));
         }
     }
 
@@ -160,7 +175,7 @@ class UsageWindowServiceTest {
 
             verify(windowRepository).shift(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
             verify(balanceRepository).zero(USER_ID, UsageWindowKind.FIVE_HOURS, NOW);
-            verify(windowRepository, never()).shiftIfExpired(any(), any(), any(), any());
+            verify(windowRepository, never()).shiftIfExpired(any(), any(), any(), any(), any());
             verifyNoMoreInteractions(windowRepository);
         }
     }
