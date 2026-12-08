@@ -65,8 +65,9 @@ implemented: 2026-12-08
 Платформенные LLM — это строки учёта, за которые платит оператор. BYOK — строки, которые
 оплачивает пользователь своим ключом. Плательщика однозначно задаёт провайдер: платформенная
 цепочка берёт только провайдеры системного пользователя (`PlatformLlmService` не даёт привязать
-другие), BYOK-цепочка — только провайдеры самого пользователя (`AgentLlmService.requireOwned`), а
-владелец провайдера после создания не меняется. Вычислять признак при чтении всё же нельзя:
+другие), BYOK-цепочка — только провайдеры самого пользователя
+(`LlmProviderService.requireOwned`), а владелец провайдера после создания не меняется. Вычислять
+признак при чтении всё же нельзя:
 провайдера можно удалить, и исторические строки потеряют признак. Поэтому `UsageMeter` **выводит
 плательщика в момент списания и пишет его в строку учёта**.
 
@@ -95,7 +96,7 @@ implemented: 2026-12-08
 | `code` | `TEXT` | уникальный код: `free`, `start`, `pro`; после создания не меняется |
 | `name` | `TEXT` | отображаемое имя |
 | `is_system` | `BOOLEAN` | системный план (`free`): удалять нельзя |
-| `created_at`, `updated_at` | `TIMESTAMPTZ` | как у остальных сущностей |
+| `created_at`, `updated_at` | `TIMESTAMP` | как у остальных сущностей |
 
 ### `usage_plan_limits`
 
@@ -131,7 +132,7 @@ resource, model_purpose, connector_code, tool_name)`: один потолок н
 |---|---|---|
 | `user_id` | `UUID` | первичный ключ; пользователь живёт в `user-api`, внешнего ключа нет |
 | `plan_id` | `UUID` | `REFERENCES usage_plans(id)` |
-| `assigned_at` | `TIMESTAMPTZ` | когда назначен |
+| `assigned_at` | `TIMESTAMP` | когда назначен |
 | `assigned_by` | `UUID` | кто из операторов назначил |
 
 Одна активная строка на пользователя. Пользователи без строки — на `free`; массового бэкфилла
@@ -296,11 +297,10 @@ GROUP BY resource, model_purpose, connector_code, tool_name;
 - **LLM.** `LlmCredentialsResolver.resolveFor` — после загрузки агента, до квоты провайдера, только
   при `agent.getLlmSource() == PLATFORM`. BYOK-агент план не проверяет: его вызовы в план не
   входят.
-- **Инструмент.** `ToolUsageGate.check` — до квоты провайдера, для любого агента, только для
-  тарифицированного вызова. Бесплатный инструмент не проверяется: он не тратит очки. Отказ
-  `PlanQuotaEnforcer` здесь уже превращается в текст агенту, поэтому исчерпанный потолок поиска
-  не роняет ран: агент получает «лимит `web_search` на 5 часов исчерпан» и продолжает с тем, что
-  нашёл.
+- **Инструмент.** `ToolUsageGate.check` — для любого агента, только для тарифицированного вызова.
+  Бесплатный инструмент не проверяется: он не тратит очки. Отказ `PlanQuotaEnforcer` здесь уже
+  превращается в текст агенту, поэтому исчерпанный потолок поиска не роняет ран: агент получает
+  «лимит `web_search` на 5 часов исчерпан» и продолжает с тем, что нашёл.
 - **Медиа.** Идёт через тот же `resolveFor`; платформенный медиапровайдер проверяется, BYOK — нет.
 - **`ROUTINE`.** Идёт через тот же `resolveFor` и проверяется. Чат исчерпанный план не ломает
   уже сейчас: компакцию запускает джоба `SessionsToolService.compact()`, а она ловит любое
@@ -329,70 +329,21 @@ GROUP BY resource, model_purpose, connector_code, tool_name;
 `GET /manage/usage-plan/` — для текущего пользователя. Путь добавляется в
 `SecurityConfig.JWT_CHAIN_PATHS`; админский префикс уже закрыт.
 
-```json
-{
-  "plan": {"code": "pro", "name": "Pro", "source": "ASSIGNED"},
-  "windows": [
-    {
-      "window": "FIVE_HOURS",
-      "windowStart": "2026-12-06T09:00:00",
-      "limitPoints": 250.000000,
-      "usedPoints": 90.000000,
-      "remainingPoints": 160.000000,
-      "percentOfLimit": 36.00,
-      "groups": [
-        {"resource": "TOOL", "points": 10.000000, "capPoints": 60.000000,
-         "percentOfLimit": 4.00, "percentOfCap": 16.67}
-      ],
-      "purposes": [
-        {"purpose": "CHAT", "points": 59.000000, "percentOfLimit": 23.60,
-         "percentOfSpend": 65.56, "calls": 214, "capPoints": null, "percentOfCap": null},
-        {"purpose": "IMAGE", "points": 21.000000, "percentOfLimit": 8.40,
-         "percentOfSpend": 23.33, "calls": 18, "capPoints": 100.000000,
-         "percentOfCap": 21.00}
-      ],
-      "tools": [
-        {"connectorCode": "web", "toolName": "web_search", "points": 10.000000,
-         "percentOfLimit": 4.00, "percentOfSpend": 11.11, "calls": 10,
-         "capPoints": 30.000000, "percentOfCap": 33.33}
-      ]
-    },
-    {
-      "window": "WEEK",
-      "windowStart": "2026-11-29T10:00:00",
-      "limitPoints": 5000.000000,
-      "usedPoints": 3150.000000,
-      "remainingPoints": 1850.000000,
-      "percentOfLimit": 63.00,
-      "groups": [
-        {"resource": "TOOL", "points": 500.000000, "capPoints": 1500.000000,
-         "percentOfLimit": 10.00, "percentOfCap": 33.33}
-      ],
-      "purposes": [
-        {"purpose": "CHAT", "points": 1900.000000, "percentOfLimit": 38.00,
-         "percentOfSpend": 60.32, "calls": 8200, "capPoints": null, "percentOfCap": null},
-        {"purpose": "IMAGE", "points": 750.000000, "percentOfLimit": 15.00,
-         "percentOfSpend": 23.81, "calls": 430, "capPoints": 2000.000000,
-         "percentOfCap": 37.50}
-      ],
-      "tools": [
-        {"connectorCode": "web", "toolName": "web_search", "points": 500.000000,
-         "percentOfLimit": 10.00, "percentOfSpend": 15.87, "calls": 500,
-         "capPoints": 800.000000, "percentOfCap": 62.50}
-      ]
-    }
-  ]
-}
-```
+Ответ — `plan` и `windows`. `plan` — код, имя и `source`: `ASSIGNED` при явном назначении,
+`FREE` при системном плане; полезно поддержке. `windows` — ровно два окна в порядке `FIVE_HOURS`,
+`WEEK`. В каждом окне: `windowStart` (`now - duration` в UTC), `limitPoints`, `usedPoints`,
+`remainingPoints` (разность; отрицательная, если мягкая квота пропустила вызов сверх лимита),
+`percentOfLimit` (доля лимита окна) и три массива — `groups`, `purposes`, `tools`.
 
-`plan.source` — `ASSIGNED` или `FREE`; полезно поддержке. `windowStart` — `now - duration` в UTC.
-`purpose` может быть `null` для исторических строк — UI показывает «Прочее». Возвращаются только
-ненулевые строки; пустые массивы легальны.
-
-`groups` — потолки, которые относятся к ресурсу целиком (`LLM` или `TOOL`); `points` там — сумма
-строк этого ресурса, поэтому потолок виден рядом с расходом. У строк назначений и инструментов
-`capPoints` и `percentOfCap` заполнены, только если у разреза есть свой потолок. `percentOfCap =
-points / capPoints * 100`; при отсутствии потолка — `null`, а не 0.
+`groups` — потолки, которые относятся к ресурсу целиком (`LLM` или `TOOL`): `points` — сумма строк
+этого ресурса, `capPoints` — сам потолок, рядом `percentOfLimit` и `percentOfCap`. Групповой
+потолок виден рядом с расходом, даже если расход нулевой. `purposes` — LLM-строки по назначениям,
+`tools` — TOOL-строки по инструментам; строка несёт `points`, `percentOfLimit`, `percentOfSpend`,
+`calls` и — только если у разреза есть свой потолок — `capPoints` и `percentOfCap`. Без потолка эти
+два поля `null`, а не 0; `percentOfSpend = points / usedPoints * 100` считается от всех трат окна,
+поэтому сумма по назначениям и инструментам равна 100%. `purpose` может быть `null` для
+исторических строк — UI показывает «Прочее». Возвращаются только строки с ненулевым расходом;
+пустые массивы легальны.
 
 ### Админский обзор
 
@@ -411,10 +362,10 @@ points / capPoints * 100`; при отсутствии потолка — `null`
 | `PUT /manage/admin/usage-plans/assignments/{userId}` | назначить план из тела `{ "planId": "..." }` |
 | `DELETE /manage/admin/usage-plans/assignments/{userId}` | снять назначение; пользователь возвращается на `free` |
 
-Лимиты и потолки редактируются **набором целиком** — по образцу нынешнего
-`UsageQuotaService.replace`: тело несёт оба окна и список потолков, отсутствующие потолки
-удаляются. Построчный API заставил бы клиента держать идентификаторы строк, которых он не знает.
-Пустой список потолков — законное состояние «только общий лимит».
+Лимиты и потолки редактируются **набором целиком** — `UsagePlanService.update` заменяет строки
+плана: тело несёт оба окна и список потолков, отсутствующие потолки удаляются. Построчный
+API заставил бы клиента держать идентификаторы строк, которых он не знает. Пустой список потолков —
+законное состояние «только общий лимит».
 
 Список планов считает только **явные** назначения. Сколько пользователей на `free` неявно,
 control-api не знает: пользователи живут в `user-api`. Если админке нужна точная цифра, её даёт
