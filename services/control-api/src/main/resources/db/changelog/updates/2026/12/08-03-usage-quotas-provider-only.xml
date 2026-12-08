@@ -7,7 +7,7 @@
 
     <!-- Resource limits are the plan's caps now
          (docs/decisions/usage-plans.md); usage_quotas keeps only the provider wallet. Resource rows
-         are deleted without a migration: the free plan's TOOL ceiling is seeded by the plan seed,
+         are deleted without a data transfer: the free plan's TOOL ceiling is seeded by the plan seed,
          and the administrator recreates the other caps in the plans. -->
     <changeSet id="usage-quotas-provider-only" author="agimate">
         <sql>

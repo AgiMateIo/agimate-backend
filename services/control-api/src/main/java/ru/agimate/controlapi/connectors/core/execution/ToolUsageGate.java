@@ -14,11 +14,11 @@ import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 import java.util.Optional;
 
 /**
- * The one place a priced tool call meets its quota: a check before the call and a charge after it.
- * The price is the row in {@code tool_tariffs} — the single source; a tool without one is free, so
- * neither the quota nor the meter is touched. Straddling the call instead of reserving means N calls
- * in flight may overrun the limit by N calls' worth — the documented guarantee of a soft quota; an
- * atomic reserve belongs to balance-based billing.
+ * The one place a priced tool call meets its plan limit: a check before the call and a charge after
+ * it. The price is the row in {@code tool_tariffs} — the single source; a tool without one is free,
+ * so neither the plan check nor the meter is touched. Straddling the call instead of reserving means
+ * N calls in flight may overrun the limit by N calls' worth — the documented guarantee of a soft
+ * quota; an atomic reserve belongs to balance-based billing.
  */
 @Slf4j
 @Component

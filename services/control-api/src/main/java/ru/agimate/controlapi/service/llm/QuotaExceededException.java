@@ -22,7 +22,7 @@ public class QuotaExceededException extends RuntimeException {
 
     /**
      * The plan window the user must outlast: the farther one when both are exhausted. {@code null}
-     * when the refusal is not bound to a plan window, as with a provider quota.
+     * when several provider wallets were refused together and no single window is to blame.
      */
     public SlidingWindow getWindow() {
         return window;

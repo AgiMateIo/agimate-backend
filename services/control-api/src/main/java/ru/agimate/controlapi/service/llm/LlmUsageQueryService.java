@@ -83,12 +83,10 @@ public class LlmUsageQueryService {
         return totals;
     }
 
-    /** Quotas are templates without a subject: the provider's rows bound every subject. */
+    /** Each provider's quota rows, grouped by provider id. */
     private Map<UUID, List<UsageQuota>> providerQuotas(List<Subject> subjects) {
         List<UUID> providerIds = subjects.stream().map(s -> s.provider().getId()).distinct().toList();
         return quotaRepository.findAllByProviderIdIn(providerIds).stream()
-                // groupingBy throws on a null key; a resource row is never a provider's quota.
-                .filter(quota -> quota.getProviderId() != null)
                 .collect(Collectors.groupingBy(UsageQuota::getProviderId));
     }
 
@@ -125,7 +123,7 @@ public class LlmUsageQueryService {
         return windows;
     }
 
-    /** The usage the quota compares against: resource and provider quotas are measured in points. */
+    /** The usage the quota compares against: a provider quota is measured in points. */
     private static BigDecimal remaining(UsageQuota quota, UsageSum sum) {
         return BigDecimal.valueOf(quota.getLimitAmount()).subtract(sum.points()).max(BigDecimal.ZERO);
     }

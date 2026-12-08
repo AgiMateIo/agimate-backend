@@ -31,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -220,23 +219,5 @@ class LlmUsageQueryServiceTest {
         assertEquals(30L, fiveHours.tokens());
         assertEquals(3L, fiveHours.requests());
         assertEquals(0, fiveHours.quotas().get(0).remaining().compareTo(new BigDecimal("7")));
-    }
-
-    @Test
-    @DisplayName("квота без провайдера в провайдерскую вью не попадает")
-    void quotaWithoutProviderIsNotGrouped() {
-        UUID byokId = UUID.randomUUID();
-        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
-                .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
-        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
-                SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
-        when(quotaRepository.findAllByProviderIdIn(anyList())).thenReturn(List.of(
-                UsageQuota.builder().window(SlidingWindow.FIVE_HOURS)
-                        .limitAmount(10L).build()));
-        stubTotals(List.of(byokId), Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, zero())));
-
-        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
-
-        assertTrue(result.get(0).windows().stream().allMatch(w -> w.quotas().isEmpty()));
     }
 }
