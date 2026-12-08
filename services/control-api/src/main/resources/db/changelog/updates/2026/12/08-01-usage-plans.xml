@@ -22,7 +22,7 @@
 
             CREATE TABLE usage_plan_limits (
                 id UUID PRIMARY KEY DEFAULT uuidv7(),
-                plan_id UUID NOT NULL REFERENCES usage_plans (id) ON DELETE CASCADE,
+                plan_id UUID NOT NULL,
                 window_kind TEXT NOT NULL,
                 limit_points NUMERIC(20, 6) NOT NULL,
                 resource TEXT,
@@ -31,15 +31,19 @@
                 tool_name TEXT,
                 created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT fk_usage_plan_limits_plan FOREIGN KEY (plan_id)
+                    REFERENCES usage_plans (id) ON DELETE CASCADE,
                 CONSTRAINT uq_usage_plan_limits_key UNIQUE NULLS NOT DISTINCT
                     (plan_id, window_kind, resource, model_purpose, connector_code, tool_name)
             );
 
             CREATE TABLE user_usage_plans (
                 user_id UUID PRIMARY KEY,
-                plan_id UUID NOT NULL REFERENCES usage_plans (id),
+                plan_id UUID NOT NULL,
                 assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                assigned_by UUID
+                assigned_by UUID,
+                CONSTRAINT fk_user_usage_plans_plan FOREIGN KEY (plan_id)
+                    REFERENCES usage_plans (id)
             );
 
             CREATE INDEX idx_user_usage_plans_plan_id ON user_usage_plans (plan_id);

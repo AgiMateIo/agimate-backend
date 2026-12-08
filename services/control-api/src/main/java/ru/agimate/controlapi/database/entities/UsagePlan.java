@@ -42,7 +42,7 @@ public class UsagePlan extends BaseEntity {
     @Column(name = "name", nullable = false, columnDefinition = "TEXT")
     private String name;
 
-    @Column(name = "is_system")
+    @Column(name = "is_system", nullable = false)
     @Builder.Default
     private boolean isSystem = false;
 }
