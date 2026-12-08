@@ -14,7 +14,7 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
@@ -46,7 +46,7 @@ public class UsagePlanLimit extends BaseEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "window_kind", nullable = false, columnDefinition = "TEXT")
-    private SlidingWindow window;
+    private UsageWindowKind window;
 
     @Column(name = "limit_points", nullable = false, precision = 20, scale = 6)
     private BigDecimal limitPoints;

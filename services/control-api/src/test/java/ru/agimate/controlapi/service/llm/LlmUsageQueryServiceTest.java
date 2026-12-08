@@ -10,7 +10,7 @@ import ru.agimate.controlapi.controller.manage.dto.llm.LlmUsageResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.UsageQuota;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
@@ -62,9 +62,9 @@ class LlmUsageQueryServiceTest {
     }
 
     /** One provider's totals by window with the given non-zero window. */
-    private static Map<SlidingWindow, UsageSum> totalsOf(SlidingWindow window, UsageSum sum) {
-        Map<SlidingWindow, UsageSum> byWindow = new EnumMap<>(SlidingWindow.class);
-        for (SlidingWindow w : SlidingWindow.values()) {
+    private static Map<UsageWindowKind, UsageSum> totalsOf(UsageWindowKind window, UsageSum sum) {
+        Map<UsageWindowKind, UsageSum> byWindow = new EnumMap<>(UsageWindowKind.class);
+        for (UsageWindowKind w : UsageWindowKind.values()) {
             byWindow.put(w, zero());
         }
         byWindow.put(window, sum);
@@ -75,8 +75,8 @@ class LlmUsageQueryServiceTest {
      * Stubs the batched reads: one call per window, carrying every subject's provider id. Any other
      * shape of the call (per-subject, or a different id list) stays unstubbed and fails the test.
      */
-    private void stubTotals(List<UUID> providerIds, Map<UUID, Map<SlidingWindow, UsageSum>> byProvider) {
-        for (SlidingWindow window : SlidingWindow.values()) {
+    private void stubTotals(List<UUID> providerIds, Map<UUID, Map<UsageWindowKind, UsageSum>> byProvider) {
+        for (UsageWindowKind window : UsageWindowKind.values()) {
             Map<UUID, UsageSum> byWindow = new HashMap<>();
             for (UUID id : providerIds) {
                 byWindow.put(id, byProvider.get(id).get(window));
@@ -90,7 +90,7 @@ class LlmUsageQueryServiceTest {
                 .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true).build();
     }
 
-    private static LlmUsageResponse.WindowUsage window(LlmUsageResponse usage, SlidingWindow kind) {
+    private static LlmUsageResponse.WindowUsage window(LlmUsageResponse usage, UsageWindowKind kind) {
         return usage.windows().stream().filter(w -> w.window() == kind).findFirst().orElseThrow();
     }
 
@@ -106,12 +106,12 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(platform));
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
                 UsageQuota.builder().providerId(byokId)
-                        .window(SlidingWindow.FIVE_HOURS).limitAmount(100L).build(),
+                        .window(UsageWindowKind.FIVE_HOURS).limitAmount(100L).build(),
                 UsageQuota.builder().providerId(platformId)
-                        .window(SlidingWindow.WEEK).limitAmount(500L).build()));
+                        .window(UsageWindowKind.WEEK).limitAmount(500L).build()));
         stubTotals(List.of(byokId, platformId), Map.of(
-                byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(new BigDecimal("2.5"), 300, 7)),
-                platformId, totalsOf(SlidingWindow.WEEK, new UsageSum(new BigDecimal("4"), 400, 2))));
+                byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(new BigDecimal("2.5"), 300, 7)),
+                platformId, totalsOf(UsageWindowKind.WEEK, new UsageSum(new BigDecimal("4"), 400, 2))));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -120,7 +120,7 @@ class LlmUsageQueryServiceTest {
         LlmUsageResponse byokUsage = result.get(0);
         assertEquals(byokId, byokUsage.llmProviderId());
         assertEquals(AgentLlmResponse.Source.USER, byokUsage.source());
-        LlmUsageResponse.WindowUsage fiveHours = window(byokUsage, SlidingWindow.FIVE_HOURS);
+        LlmUsageResponse.WindowUsage fiveHours = window(byokUsage, UsageWindowKind.FIVE_HOURS);
         assertEquals(LocalDateTime.of(2026, 12, 5, 5, 30), fiveHours.windowStart(),
                 "начало окна — WindowBounds от текущего момента");
         assertEquals(0, fiveHours.points().compareTo(new BigDecimal("2.5")), fiveHours.points().toString());
@@ -130,14 +130,14 @@ class LlmUsageQueryServiceTest {
         assertEquals(100L, fiveHours.quotas().get(0).limitAmount());
         assertEquals(0, fiveHours.quotas().get(0).remaining().compareTo(new BigDecimal("97.5")));
 
-        LlmUsageResponse.WindowUsage week = window(byokUsage, SlidingWindow.WEEK);
+        LlmUsageResponse.WindowUsage week = window(byokUsage, UsageWindowKind.WEEK);
         assertEquals(LocalDateTime.of(2026, 11, 28, 10, 30), week.windowStart());
         assertTrue(week.quotas().isEmpty(), "недельной квоты у BYOK нет");
 
         LlmUsageResponse platformUsage = result.get(1);
         assertNull(platformUsage.llmProviderId(), "платформенный провайдер не адресуем");
         assertEquals(AgentLlmResponse.Source.PLATFORM, platformUsage.source());
-        LlmUsageResponse.WindowUsage platformWeek = window(platformUsage, SlidingWindow.WEEK);
+        LlmUsageResponse.WindowUsage platformWeek = window(platformUsage, UsageWindowKind.WEEK);
         assertEquals(0, platformWeek.points().compareTo(new BigDecimal("4")));
         assertEquals(400L, platformWeek.tokens());
         assertEquals(2L, platformWeek.requests());
@@ -147,7 +147,7 @@ class LlmUsageQueryServiceTest {
 
     @Test
     @DisplayName("вью отдаёт оба скользящих окна и считает каждое через UsageTotalsService")
-    void everySlidingWindowIsRead() {
+    void everyWindowKindIsRead() {
         UUID byokId = UUID.randomUUID();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
                 .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
@@ -155,13 +155,13 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(byokId),
-                Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(BigDecimal.ONE, 10, 1))));
+                Map.of(byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(BigDecimal.ONE, 10, 1))));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
-        assertEquals(List.of(SlidingWindow.FIVE_HOURS, SlidingWindow.WEEK),
+        assertEquals(List.of(UsageWindowKind.FIVE_HOURS, UsageWindowKind.WEEK),
                 result.get(0).windows().stream().map(LlmUsageResponse.WindowUsage::window).toList());
-        for (SlidingWindow window : SlidingWindow.values()) {
+        for (UsageWindowKind window : UsageWindowKind.values()) {
             verify(totalsService).totalsByProvider(USER_ID, List.of(byokId), window);
         }
         verifyNoMoreInteractions(totalsService);
@@ -180,8 +180,8 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of(first, second, disabled));
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(first.getId(), second.getId()), Map.of(
-                first.getId(), totalsOf(SlidingWindow.FIVE_HOURS, zero()),
-                second.getId(), totalsOf(SlidingWindow.FIVE_HOURS, zero())));
+                first.getId(), totalsOf(UsageWindowKind.FIVE_HOURS, zero()),
+                second.getId(), totalsOf(UsageWindowKind.FIVE_HOURS, zero())));
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -191,7 +191,7 @@ class LlmUsageQueryServiceTest {
                 "платформенный провайдер не адресуем");
         assertEquals(List.of(AgentLlmResponse.Source.PLATFORM, AgentLlmResponse.Source.PLATFORM),
                 result.stream().map(LlmUsageResponse::source).toList());
-        verify(totalsService, times(SlidingWindow.values().length)).totalsByProvider(
+        verify(totalsService, times(UsageWindowKind.values().length)).totalsByProvider(
                 eq(USER_ID), eq(List.of(first.getId(), second.getId())), any());
         verifyNoMoreInteractions(totalsService);
     }
@@ -206,15 +206,15 @@ class LlmUsageQueryServiceTest {
                 SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of(
                 UsageQuota.builder().providerId(byokId)
-                        .window(SlidingWindow.FIVE_HOURS).limitAmount(10L).build()));
+                        .window(UsageWindowKind.FIVE_HOURS).limitAmount(10L).build()));
         stubTotals(List.of(byokId),
-                Map.of(byokId, totalsOf(SlidingWindow.FIVE_HOURS, new UsageSum(new BigDecimal("3"), 30, 3))));
+                Map.of(byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(new BigDecimal("3"), 30, 3))));
 
         var snapshot = service().usageForUserSnapshot(USER_ID);
 
         assertEquals(1, snapshot.size());
         var fiveHours = snapshot.get(0).windows().stream()
-                .filter(w -> w.window() == SlidingWindow.FIVE_HOURS).findFirst().orElseThrow();
+                .filter(w -> w.window() == UsageWindowKind.FIVE_HOURS).findFirst().orElseThrow();
         assertEquals(0, fiveHours.points().compareTo(new BigDecimal("3")));
         assertEquals(30L, fiveHours.tokens());
         assertEquals(3L, fiveHours.requests());

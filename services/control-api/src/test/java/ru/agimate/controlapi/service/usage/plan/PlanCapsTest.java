@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
@@ -22,7 +22,7 @@ class PlanCapsTest {
     private static UsagePlanLimit cap(UsageResource resource, String modelPurpose,
                                       String connectorCode, String toolName) {
         return UsagePlanLimit.builder()
-                .window(SlidingWindow.FIVE_HOURS)
+                .window(UsageWindowKind.FIVE_HOURS)
                 .limitPoints(BigDecimal.ONE)
                 .resource(resource)
                 .modelPurpose(modelPurpose)

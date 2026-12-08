@@ -19,7 +19,7 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.UpdateUsagePlanReq
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanResponse;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
@@ -67,7 +67,7 @@ class ManageAdminUsagePlansControllerTest {
 
     private static UsagePlanLimit cap() {
         return UsagePlanLimit.builder().planId(PLAN_ID)
-                .window(SlidingWindow.FIVE_HOURS).limitPoints(new BigDecimal("100"))
+                .window(UsageWindowKind.FIVE_HOURS).limitPoints(new BigDecimal("100"))
                 .resource(UsageResource.LLM).modelPurpose("CHAT").build();
     }
 
@@ -81,7 +81,7 @@ class ManageAdminUsagePlansControllerTest {
     }
 
     private static PlanCapRequest capRequest() {
-        return new PlanCapRequest(SlidingWindow.FIVE_HOURS, new BigDecimal("100"),
+        return new PlanCapRequest(UsageWindowKind.FIVE_HOURS, new BigDecimal("100"),
                 UsageResource.LLM, "CHAT", null, null);
     }
 
@@ -100,7 +100,7 @@ class ManageAdminUsagePlansControllerTest {
         assertEquals(new BigDecimal("1000"), plan.limits().fiveHours());
         assertEquals(new BigDecimal("5000"), plan.limits().week());
         assertEquals(1, plan.caps().size());
-        assertEquals(SlidingWindow.FIVE_HOURS, plan.caps().get(0).window());
+        assertEquals(UsageWindowKind.FIVE_HOURS, plan.caps().get(0).window());
         assertEquals(new BigDecimal("100"), plan.caps().get(0).limitPoints());
         assertEquals(UsageResource.LLM, plan.caps().get(0).resource());
         assertEquals("CHAT", plan.caps().get(0).modelPurpose());
@@ -124,7 +124,7 @@ class ManageAdminUsagePlansControllerTest {
         assertEquals(new BigDecimal("1000"), spec.limits().fiveHours());
         assertEquals(new BigDecimal("5000"), spec.limits().week());
         assertEquals(1, spec.caps().size());
-        assertEquals(SlidingWindow.FIVE_HOURS, spec.caps().get(0).window());
+        assertEquals(UsageWindowKind.FIVE_HOURS, spec.caps().get(0).window());
         assertEquals(new BigDecimal("100"), spec.caps().get(0).limitPoints());
         assertEquals(UsageResource.LLM, spec.caps().get(0).resource());
         assertEquals("CHAT", spec.caps().get(0).modelPurpose());

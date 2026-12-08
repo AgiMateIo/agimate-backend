@@ -1,14 +1,14 @@
 package ru.agimate.controlapi.controller.manage.dto.llm;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-@Schema(description = "LLM usage and remaining quota for one provider (sliding windows ending now, UTC)")
+@Schema(description = "LLM usage and remaining quota for one provider (windows ending now, UTC)")
 public record LlmUsageResponse(
         @Schema(description = "Provider ID; null for the platform provider (not addressable)")
         UUID llmProviderId,
@@ -20,13 +20,13 @@ public record LlmUsageResponse(
                 + "PLATFORM — platform provider, usage of the current user")
         AgentLlmResponse.Source source,
 
-        @Schema(description = "The two sliding windows, each ending now")
+        @Schema(description = "The two windows, each ending now")
         List<WindowUsage> windows
 ) {
-    @Schema(description = "Usage within one sliding window")
+    @Schema(description = "Usage within one window")
     public record WindowUsage(
             @Schema(description = "Window kind")
-            SlidingWindow window,
+            UsageWindowKind window,
 
             @Schema(description = "Window start (UTC)")
             LocalDateTime windowStart,

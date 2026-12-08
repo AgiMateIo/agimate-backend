@@ -3,7 +3,7 @@ package ru.agimate.controlapi.controller.manage.dto.usage;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.util.UUID;
 
@@ -18,8 +18,8 @@ public record CreateUsageQuotaRequest(
         UUID providerId,
 
         @NotNull
-        @Schema(description = "Sliding window ending now (UTC)")
-        SlidingWindow window,
+        @Schema(description = "Window ending now (UTC)")
+        UsageWindowKind window,
 
         @NotNull
         @Min(1)

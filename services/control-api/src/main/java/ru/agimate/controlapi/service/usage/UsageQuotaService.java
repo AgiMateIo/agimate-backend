@@ -9,7 +9,7 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 
 import java.util.List;
@@ -39,7 +39,7 @@ public class UsageQuotaService {
     }
 
     @Transactional
-    public UsageQuota create(UUID providerId, SlidingWindow window, long limitAmount) {
+    public UsageQuota create(UUID providerId, UsageWindowKind window, long limitAmount) {
         if (limitAmount < 1) {
             throw new BadRequestStatusException("Quota limit must be positive");
         }

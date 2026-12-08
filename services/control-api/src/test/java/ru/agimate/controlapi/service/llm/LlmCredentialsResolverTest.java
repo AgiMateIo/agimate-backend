@@ -19,7 +19,7 @@ import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
@@ -484,13 +484,13 @@ class LlmCredentialsResolverTest {
         @DisplayName("исчерпанный план — отказ всему вызову, к следующему провайдеру не переходит")
         void exhaustedPlanFailsTheWholeCall() {
             platformAgent();
-            doThrow(new QuotaExceededException("Лимит плана исчерпан", SlidingWindow.WEEK))
+            doThrow(new QuotaExceededException("Лимит плана исчерпан", UsageWindowKind.WEEK))
                     .when(planEnforcer).checkLlm(userId, LlmPurpose.CHAT);
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
 
-            assertEquals(SlidingWindow.WEEK, e.getWindow());
+            assertEquals(UsageWindowKind.WEEK, e.getWindow());
             verify(quotaEnforcer, never()).check(any(), any());
             verifyNoInteractions(platformLlmRepository);
             verify(llmProviderService, never()).decryptApiKey(any());

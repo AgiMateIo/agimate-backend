@@ -10,7 +10,7 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.entities.UserUsagePlan;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
@@ -51,7 +51,7 @@ public class UsagePlanService {
     /** The two independent window limits of a plan; neither is derived from the other. */
     public record PlanLimits(BigDecimal fiveHours, BigDecimal week) {
 
-        public BigDecimal of(SlidingWindow window) {
+        public BigDecimal of(UsageWindowKind window) {
             return switch (window) {
                 case FIVE_HOURS -> fiveHours;
                 case WEEK -> week;
@@ -60,7 +60,7 @@ public class UsagePlanService {
     }
 
     /** One desired cap row: a slice is matched by its shape, and its window is its own. */
-    public record PlanCapSpec(SlidingWindow window, BigDecimal limitPoints, UsageResource resource,
+    public record PlanCapSpec(UsageWindowKind window, BigDecimal limitPoints, UsageResource resource,
                               String modelPurpose, String connectorCode, String toolName) {
     }
 
@@ -237,11 +237,11 @@ public class UsagePlanService {
         List<UsagePlanLimit> general = rows.stream()
                 .filter(row -> row.getResource() == null)
                 .toList();
-        return new PlanLimits(limitPoints(general, SlidingWindow.FIVE_HOURS),
-                limitPoints(general, SlidingWindow.WEEK));
+        return new PlanLimits(limitPoints(general, UsageWindowKind.FIVE_HOURS),
+                limitPoints(general, UsageWindowKind.WEEK));
     }
 
-    private static BigDecimal limitPoints(List<UsagePlanLimit> rows, SlidingWindow window) {
+    private static BigDecimal limitPoints(List<UsagePlanLimit> rows, UsageWindowKind window) {
         return rows.stream()
                 .filter(row -> row.getWindow() == window)
                 .map(UsagePlanLimit::getLimitPoints)
@@ -257,9 +257,9 @@ public class UsagePlanService {
     private static List<UsagePlanLimit> limitsRows(UUID planId, PlanLimits limits) {
         return List.of(
                 UsagePlanLimit.builder().planId(planId)
-                        .window(SlidingWindow.FIVE_HOURS).limitPoints(limits.fiveHours()).build(),
+                        .window(UsageWindowKind.FIVE_HOURS).limitPoints(limits.fiveHours()).build(),
                 UsagePlanLimit.builder().planId(planId)
-                        .window(SlidingWindow.WEEK).limitPoints(limits.week()).build());
+                        .window(UsageWindowKind.WEEK).limitPoints(limits.week()).build());
     }
 
     private static List<UsagePlanLimit> capRows(UUID planId, List<PlanCapSpec> caps) {
@@ -276,7 +276,7 @@ public class UsagePlanService {
                 .toList();
     }
 
-    private record CapKey(SlidingWindow window, UsageResource resource, String modelPurpose,
+    private record CapKey(UsageWindowKind window, UsageResource resource, String modelPurpose,
                           String connectorCode, String toolName) {
     }
 }

@@ -2,7 +2,7 @@ package ru.agimate.controlapi.controller.manage.dto.usage;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.util.UUID;
 
@@ -14,8 +14,8 @@ public record UsageQuotaResponse(
         @Schema(description = "Platform provider ID")
         UUID providerId,
 
-        @Schema(description = "Sliding window ending now (UTC)")
-        SlidingWindow window,
+        @Schema(description = "Window ending now (UTC)")
+        UsageWindowKind window,
 
         @Schema(description = "Limit per window in points")
         long limitAmount

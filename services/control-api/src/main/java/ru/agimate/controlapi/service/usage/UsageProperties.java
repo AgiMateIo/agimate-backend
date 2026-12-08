@@ -5,7 +5,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.math.BigDecimal;
 
@@ -26,7 +26,7 @@ public class UsageProperties {
      * 3-hour granularity and the moment the purge runs.
      */
     static final int MIN_COUNTER_RETENTION_DAYS =
-            (int) SlidingWindow.WEEK.duration().toDays() + 1;
+            (int) UsageWindowKind.WEEK.duration().toDays() + 1;
 
     /** Roubles per US dollar: converts a provider-reported amount in roubles into points. */
     private BigDecimal rubPerUsd = BigDecimal.valueOf(100);

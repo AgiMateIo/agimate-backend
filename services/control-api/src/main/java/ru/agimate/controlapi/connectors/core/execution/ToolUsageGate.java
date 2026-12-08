@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.ToolPricer;
 import ru.agimate.controlapi.service.usage.ToolUsageReport;
@@ -64,10 +64,10 @@ public class ToolUsageGate {
     }
 
     /** Agent-facing: every tool error is English, while the enforcer's own message is for a human. */
-    private static String refusal(SlidingWindow window) {
+    private static String refusal(UsageWindowKind window) {
         return "Tool call not allowed: the usage limit for this tool is exhausted"
                 + (window == null ? "" : " in the "
-                        + (window == SlidingWindow.WEEK ? "weekly" : "five-hour") + " window")
+                        + (window == UsageWindowKind.WEEK ? "weekly" : "five-hour") + " window")
                 + ". It frees up as older usage ages out.";
     }
 

@@ -1,6 +1,6 @@
 package ru.agimate.controlapi.service.dto.llm;
 
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -29,7 +29,7 @@ public record LlmUsageSnapshot(
 
     /** Usage within one sliding window. */
     public record WindowUsage(
-            SlidingWindow window,
+            UsageWindowKind window,
             LocalDateTime windowStart,
             BigDecimal points,
             long tokens,

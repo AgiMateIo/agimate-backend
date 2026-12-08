@@ -4,7 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
 
-@Schema(description = "A user's plan and its spend over both sliding windows")
+@Schema(description = "A user's plan and its spend over both windows")
 public record UsagePlanOverviewResponse(
         @Schema(description = "The plan behind the limits")
         PlanRefResponse plan,

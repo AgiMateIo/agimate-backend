@@ -3,7 +3,7 @@ package ru.agimate.controlapi.service.usage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
@@ -45,7 +45,7 @@ public class UsageTotalsService {
         }
     }
 
-    public UsageSum totals(UUID providerId, UUID userId, SlidingWindow window) {
+    public UsageSum totals(UUID providerId, UUID userId, UsageWindowKind window) {
         WindowBounds bounds = WindowBounds.of(LocalDateTime.now(clock), window.duration());
         UsageSum buckets = sum(counterRepository.sumByProvider(
                 userId, providerId, bounds.firstFullBucket(), bounds.currentBucket()));
@@ -66,7 +66,7 @@ public class UsageTotalsService {
      * provider with no rows is present with {@link UsageSum#ZERO}.
      */
     public Map<UUID, UsageSum> totalsByProvider(UUID userId, Collection<UUID> providerIds,
-                                                SlidingWindow window) {
+                                                UsageWindowKind window) {
         if (providerIds.isEmpty()) {
             return Map.of();
         }

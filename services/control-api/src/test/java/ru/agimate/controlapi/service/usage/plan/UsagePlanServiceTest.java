@@ -16,7 +16,7 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.entities.UserUsagePlan;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
@@ -90,7 +90,7 @@ class UsagePlanServiceTest {
         when(limitRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         PlanView view = service.create(new PlanCreate("pro", "Pro", limits("250", "5000"),
-                List.of(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("1500"),
+                List.of(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("1500"),
                         UsageResource.TOOL, null, "web", "web_search"))));
 
         assertEquals(PRO_ID, view.plan().getId());
@@ -105,14 +105,14 @@ class UsagePlanServiceTest {
         ArgumentCaptor<List<UsagePlanLimit>> rows = ArgumentCaptor.forClass(List.class);
         verify(limitRepository).saveAll(rows.capture());
         assertEquals(3, rows.getValue().size());
-        assertEquals(List.of(SlidingWindow.FIVE_HOURS, SlidingWindow.WEEK),
+        assertEquals(List.of(UsageWindowKind.FIVE_HOURS, UsageWindowKind.WEEK),
                 rows.getValue().subList(0, 2).stream().map(UsagePlanLimit::getWindow).toList());
         rows.getValue().subList(0, 2).forEach(row -> {
             assertEquals(PRO_ID, row.getPlanId());
             assertNull(row.getResource());
         });
         UsagePlanLimit cap = rows.getValue().get(2);
-        assertEquals(SlidingWindow.WEEK, cap.getWindow());
+        assertEquals(UsageWindowKind.WEEK, cap.getWindow());
         assertEquals(UsageResource.TOOL, cap.getResource());
         assertEquals("web", cap.getConnectorCode());
         assertEquals("web_search", cap.getToolName());
@@ -126,12 +126,12 @@ class UsagePlanServiceTest {
         return UsagePlan.builder().id(id).code(code).name(name).isSystem(system).build();
     }
 
-    private static UsagePlanLimit windowLimit(UUID planId, SlidingWindow window, String points) {
+    private static UsagePlanLimit windowLimit(UUID planId, UsageWindowKind window, String points) {
         return UsagePlanLimit.builder()
                 .planId(planId).window(window).limitPoints(new BigDecimal(points)).build();
     }
 
-    private static UsagePlanLimit cap(UUID planId, SlidingWindow window, String points,
+    private static UsagePlanLimit cap(UUID planId, UsageWindowKind window, String points,
                                       UsageResource resource, String modelPurpose,
                                       String connectorCode, String toolName) {
         return UsagePlanLimit.builder()
@@ -160,7 +160,7 @@ class UsagePlanServiceTest {
         void capAboveWindowLimitRejected() {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
                     () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
-                            List.of(new PlanCapSpec(SlidingWindow.FIVE_HOURS, new BigDecimal("6"),
+                            List.of(new PlanCapSpec(UsageWindowKind.FIVE_HOURS, new BigDecimal("6"),
                                     UsageResource.TOOL, null, null, null)))));
 
             assertEquals("Cap exceeds the limit of its window", error.getMessage());
@@ -169,7 +169,7 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("два потолка на один разрез и окно — 400")
         void duplicateCapRejected() {
-            PlanCapSpec toolCap = new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            PlanCapSpec toolCap = new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, null, null, null);
 
             assertThrows(BadRequestStatusException.class, () -> service.create(
@@ -222,17 +222,17 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("потолок без ресурса — 400")
         void capWithoutResourceRejected() {
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"), null,
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"), null,
                     null, null, null), "A cap resource is required");
         }
 
         @Test
         @DisplayName("LLM-потолок с коннектором или инструментом — 400")
         void llmCapWithToolSliceRejected() {
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.LLM, "CHAT", "web", null),
                     "An LLM cap cannot name a connector or a tool");
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.LLM, "CHAT", null, "web_search"),
                     "An LLM cap cannot name a connector or a tool");
         }
@@ -240,7 +240,7 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("TOOL-потолок с назначением модели — 400")
         void toolCapWithModelPurposeRejected() {
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, "CHAT", null, null),
                     "A tool cap cannot name a model purpose");
         }
@@ -248,10 +248,10 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("TOOL-потолок только с коннектором или только с инструментом — 400")
         void toolCapWithHalfSliceRejected() {
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, null, "web", null),
                     "A tool cap must name both a connector and a tool, or neither");
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, null, null, "web_search"),
                     "A tool cap must name both a connector and a tool, or neither");
         }
@@ -259,12 +259,12 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("пустое имя разреза — 400")
         void blankCapNamesRejected() {
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.LLM, " ", null, null), "Cap names must not be blank");
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, null, "", "web_search"),
                     "Cap names must not be blank");
-            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+            assertRejected(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                     UsageResource.TOOL, null, "web", "  "),
                     "Cap names must not be blank");
         }
@@ -280,9 +280,9 @@ class UsagePlanServiceTest {
             when(limitRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
             PlanView view = service.create(new PlanCreate("pro", "Pro", limits("50", "100"),
-                    List.of(new PlanCapSpec(SlidingWindow.FIVE_HOURS, new BigDecimal("10"),
+                    List.of(new PlanCapSpec(UsageWindowKind.FIVE_HOURS, new BigDecimal("10"),
                                     UsageResource.LLM, "CHAT", null, null),
-                            new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                            new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
                                     UsageResource.LLM, "CHAT", null, null))));
 
             assertEquals(2, view.caps().size());
@@ -358,7 +358,7 @@ class UsagePlanServiceTest {
             when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(3L);
 
             PlanView view = service.update(PRO_ID, new PlanUpdate("Pro Plus", limits("250", "5000"),
-                    List.of(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("1500"),
+                    List.of(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("1500"),
                             UsageResource.TOOL, null, null, null))));
 
             InOrder order = inOrder(limitRepository);
@@ -430,8 +430,8 @@ class UsagePlanServiceTest {
                     .thenReturn(Optional.of(existing), Optional.empty());
             when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
             when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
-                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
-                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100")));
+                    windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, UsageWindowKind.WEEK, "100")));
 
             service.unassign(USER_ID);
 
@@ -447,11 +447,11 @@ class UsagePlanServiceTest {
             when(planRepository.findAll(Sort.by("code"))).thenReturn(List.of(
                     plan(FREE_ID, "free", "Free", true), plan(PRO_ID, "pro", "Pro", false)));
             when(limitRepository.findAllByPlanIdIn(any())).thenReturn(List.of(
-                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
-                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100"),
-                    cap(FREE_ID, SlidingWindow.WEEK, "40", UsageResource.TOOL, null, null, null),
-                    windowLimit(PRO_ID, SlidingWindow.FIVE_HOURS, "250"),
-                    windowLimit(PRO_ID, SlidingWindow.WEEK, "5000")));
+                    windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, UsageWindowKind.WEEK, "100"),
+                    cap(FREE_ID, UsageWindowKind.WEEK, "40", UsageResource.TOOL, null, null, null),
+                    windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, UsageWindowKind.WEEK, "5000")));
             when(userPlanRepository.countByPlanId(FREE_ID)).thenReturn(0L);
             when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(7L);
 
@@ -483,9 +483,9 @@ class UsagePlanServiceTest {
                     UserUsagePlan.builder().userId(USER_ID).planId(PRO_ID).build()));
             when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
             when(limitRepository.findAllByPlanId(PRO_ID)).thenReturn(List.of(
-                    windowLimit(PRO_ID, SlidingWindow.FIVE_HOURS, "250"),
-                    windowLimit(PRO_ID, SlidingWindow.WEEK, "5000"),
-                    cap(PRO_ID, SlidingWindow.WEEK, "1500", UsageResource.TOOL, null, null, null)));
+                    windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, UsageWindowKind.WEEK, "5000"),
+                    cap(PRO_ID, UsageWindowKind.WEEK, "1500", UsageResource.TOOL, null, null, null)));
 
             PlanDefinition definition = service.definition(USER_ID);
 
@@ -502,8 +502,8 @@ class UsagePlanServiceTest {
             when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
             when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
             when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
-                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),
-                    windowLimit(FREE_ID, SlidingWindow.WEEK, "100")));
+                    windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, UsageWindowKind.WEEK, "100")));
 
             PlanDefinition definition = service.definition(USER_ID);
 
@@ -528,7 +528,7 @@ class UsagePlanServiceTest {
             when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
             when(planRepository.findByCode("free")).thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
             when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
-                    windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5")));
+                    windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5")));
 
             assertThrows(IllegalStateException.class, () -> service.definition(USER_ID));
         }

@@ -13,7 +13,7 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 
 import java.util.List;
@@ -50,10 +50,10 @@ class UsageQuotaServiceTest {
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of());
             when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            UsageQuota created = service.create(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100);
+            UsageQuota created = service.create(PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100);
 
             assertEquals(PROVIDER_ID, created.getProviderId());
-            assertEquals(SlidingWindow.FIVE_HOURS, created.getWindow());
+            assertEquals(UsageWindowKind.FIVE_HOURS, created.getWindow());
             assertEquals(100L, created.getLimitAmount());
         }
 
@@ -62,10 +62,10 @@ class UsageQuotaServiceTest {
         void duplicateConflicts() {
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(
                     UsageQuota.builder().providerId(PROVIDER_ID)
-                            .window(SlidingWindow.FIVE_HOURS).limitAmount(10L).build()));
+                            .window(UsageWindowKind.FIVE_HOURS).limitAmount(10L).build()));
 
             assertThrows(ConflictStatusException.class, () -> service.create(
-                    PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100));
+                    PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100));
             verify(quotaRepository, never()).saveAndFlush(any());
         }
 
@@ -73,7 +73,7 @@ class UsageQuotaServiceTest {
         @DisplayName("неположительный лимит — 400, база не трогается")
         void nonPositiveLimitIsRejected() {
             assertThrows(BadRequestStatusException.class,
-                    () -> service.create(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 0));
+                    () -> service.create(PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 0));
             verify(quotaRepository, never()).findAllByProviderId(any());
         }
 
@@ -83,13 +83,13 @@ class UsageQuotaServiceTest {
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of());
             when(quotaRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            for (SlidingWindow window : SlidingWindow.values()) {
+            for (UsageWindowKind window : UsageWindowKind.values()) {
                 service.create(PROVIDER_ID, window, 1);
             }
 
             ArgumentCaptor<UsageQuota> saved = ArgumentCaptor.forClass(UsageQuota.class);
-            verify(quotaRepository, times(SlidingWindow.values().length)).saveAndFlush(saved.capture());
-            assertEquals(List.of(SlidingWindow.values()), saved.getAllValues().stream()
+            verify(quotaRepository, times(UsageWindowKind.values().length)).saveAndFlush(saved.capture());
+            assertEquals(List.of(UsageWindowKind.values()), saved.getAllValues().stream()
                     .map(UsageQuota::getWindow).toList());
         }
 
@@ -101,7 +101,7 @@ class UsageQuotaServiceTest {
                     .thenThrow(new DataIntegrityViolationException("uq_usage_quotas_key"));
 
             assertThrows(ConflictStatusException.class, () -> service.create(
-                    PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100));
+                    PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100));
         }
     }
 
@@ -113,9 +113,9 @@ class UsageQuotaServiceTest {
         @DisplayName("листинг возвращает строки провайдера")
         void providerListing() {
             UsageQuota fiveHours = UsageQuota.builder().id(UUID.randomUUID()).providerId(PROVIDER_ID)
-                    .window(SlidingWindow.FIVE_HOURS).build();
+                    .window(UsageWindowKind.FIVE_HOURS).build();
             UsageQuota week = UsageQuota.builder().id(UUID.randomUUID()).providerId(PROVIDER_ID)
-                    .window(SlidingWindow.WEEK).build();
+                    .window(UsageWindowKind.WEEK).build();
             when(quotaRepository.findAllByProviderId(PROVIDER_ID)).thenReturn(List.of(fiveHours, week));
 
             assertEquals(List.of(fiveHours, week), service.list(PROVIDER_ID));
@@ -135,7 +135,7 @@ class UsageQuotaServiceTest {
         void updateLimit() {
             UUID quotaId = UUID.randomUUID();
             UsageQuota row = UsageQuota.builder().id(quotaId).providerId(PROVIDER_ID)
-                    .window(SlidingWindow.FIVE_HOURS).limitAmount(10L).build();
+                    .window(UsageWindowKind.FIVE_HOURS).limitAmount(10L).build();
             when(quotaRepository.findById(quotaId)).thenReturn(Optional.of(row));
             when(quotaRepository.save(row)).thenReturn(row);
 

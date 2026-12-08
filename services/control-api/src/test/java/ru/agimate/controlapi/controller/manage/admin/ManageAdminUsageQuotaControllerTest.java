@@ -13,7 +13,7 @@ import ru.agimate.controlapi.controller.manage.dto.usage.UpdateUsageQuotaRequest
 import ru.agimate.controlapi.controller.manage.dto.usage.UsageQuotaResponse;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.usage.UsageQuotaService;
@@ -60,7 +60,7 @@ class ManageAdminUsageQuotaControllerTest {
 
     private static UsageQuota providerQuota() {
         return UsageQuota.builder().id(QUOTA_ID).providerId(PROVIDER_ID)
-                .window(SlidingWindow.FIVE_HOURS)
+                .window(UsageWindowKind.FIVE_HOURS)
                 .limitAmount(100L).build();
     }
 
@@ -100,9 +100,9 @@ class ManageAdminUsageQuotaControllerTest {
         @DisplayName("создаёт квоту платформенного провайдера")
         void createsProviderQuota() {
             CreateUsageQuotaRequest request =
-                    new CreateUsageQuotaRequest(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100L);
+                    new CreateUsageQuotaRequest(PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100L);
             when(llmProviderService.requirePlatform(PROVIDER_ID)).thenReturn(platformProvider());
-            when(usageQuotaService.create(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100L))
+            when(usageQuotaService.create(PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100L))
                     .thenReturn(providerQuota());
 
             UsageQuotaResponse created = controller.create(request).getResponse();
@@ -114,7 +114,7 @@ class ManageAdminUsageQuotaControllerTest {
         @DisplayName("создание у не платформенного провайдера — 404, строка не пишется")
         void createNonPlatformIsNotFound() {
             CreateUsageQuotaRequest request =
-                    new CreateUsageQuotaRequest(PROVIDER_ID, SlidingWindow.FIVE_HOURS, 100L);
+                    new CreateUsageQuotaRequest(PROVIDER_ID, UsageWindowKind.FIVE_HOURS, 100L);
             when(llmProviderService.requirePlatform(PROVIDER_ID))
                     .thenThrow(new NotFoundStatusException("Platform LLM provider not found"));
 

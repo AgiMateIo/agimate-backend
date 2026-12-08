@@ -1,16 +1,16 @@
 package ru.agimate.controlapi.controller.manage.dto.usage.plan;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-@Schema(description = "One sliding window: its limit, spend and the breakdown of the spend")
+@Schema(description = "One window: its limit, spend and the breakdown of the spend")
 public record UsageWindowResponse(
-        @Schema(description = "Sliding window")
-        SlidingWindow window,
+        @Schema(description = "Window")
+        UsageWindowKind window,
 
         @Schema(description = "Start of the window in UTC: now minus the window duration")
         LocalDateTime windowStart,

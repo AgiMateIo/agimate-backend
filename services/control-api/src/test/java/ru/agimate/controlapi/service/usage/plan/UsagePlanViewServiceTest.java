@@ -14,7 +14,7 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsageWindowRespons
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
@@ -74,7 +74,7 @@ class UsagePlanViewServiceTest {
         when(planTotalsService.totals(USER_ID)).thenReturn(usage);
     }
 
-    private static UsagePlanLimit cap(SlidingWindow window, String points, UsageResource resource,
+    private static UsagePlanLimit cap(UsageWindowKind window, String points, UsageResource resource,
                                       String modelPurpose, String connectorCode, String toolName) {
         return UsagePlanLimit.builder()
                 .planId(PLAN_ID)
@@ -102,11 +102,11 @@ class UsagePlanViewServiceTest {
     private static PlanUsage usage(Row... rows) {
         List<Row> list = List.of(rows);
         return new PlanUsage(Map.of(
-                SlidingWindow.FIVE_HOURS, sum(list, SlidingWindow.FIVE_HOURS),
-                SlidingWindow.WEEK, sum(list, SlidingWindow.WEEK)), list);
+                UsageWindowKind.FIVE_HOURS, sum(list, UsageWindowKind.FIVE_HOURS),
+                UsageWindowKind.WEEK, sum(list, UsageWindowKind.WEEK)), list);
     }
 
-    private static WindowSum sum(List<Row> rows, SlidingWindow window) {
+    private static WindowSum sum(List<Row> rows, UsageWindowKind window) {
         BigDecimal points = BigDecimal.ZERO;
         long calls = 0;
         for (Row row : rows) {
@@ -117,7 +117,7 @@ class UsagePlanViewServiceTest {
     }
 
     private static UsageWindowResponse window(UsagePlanOverviewResponse overview,
-                                              SlidingWindow window) {
+                                              UsageWindowKind window) {
         return overview.windows().stream()
                 .filter(row -> row.window() == window)
                 .findFirst()
@@ -141,14 +141,14 @@ class UsagePlanViewServiceTest {
     @Test
     @DisplayName("проценты считаются от лимита, от потребления и от потолка")
     void percentagesUseLimitSpendAndCap() {
-        givenPlan(true, "250", "5000", List.of(cap(SlidingWindow.FIVE_HOURS, "100",
+        givenPlan(true, "250", "5000", List.of(cap(UsageWindowKind.FIVE_HOURS, "100",
                 UsageResource.LLM, "CHAT", null, null)));
         givenTotals(usage(
                 llm("CHAT", "59", 214, "59", 214),
                 tool("web", "web_search", "31", 10, "31", 10)));
 
         UsagePurposeResponse chat = purpose(window(service.overview(USER_ID),
-                SlidingWindow.FIVE_HOURS), LlmPurpose.CHAT);
+                UsageWindowKind.FIVE_HOURS), LlmPurpose.CHAT);
 
         assertEquals(new BigDecimal("59"), chat.points());
         assertEquals(214, chat.calls());
@@ -165,7 +165,7 @@ class UsagePlanViewServiceTest {
         givenTotals(usage(llm("CHAT", "59", 214, "59", 214)));
 
         UsagePurposeResponse chat = purpose(window(service.overview(USER_ID),
-                SlidingWindow.FIVE_HOURS), LlmPurpose.CHAT);
+                UsageWindowKind.FIVE_HOURS), LlmPurpose.CHAT);
 
         assertNull(chat.capPoints());
         assertNull(chat.percentOfCap());
@@ -174,11 +174,11 @@ class UsagePlanViewServiceTest {
     @Test
     @DisplayName("usedPoints = 0 — оба процента 0, деления на ноль нет")
     void zeroSpendGivesZeroPercentages() {
-        givenPlan(true, "250", "5000", List.of(cap(SlidingWindow.FIVE_HOURS, "60",
+        givenPlan(true, "250", "5000", List.of(cap(UsageWindowKind.FIVE_HOURS, "60",
                 UsageResource.TOOL, null, null, null)));
         givenTotals(usage());
 
-        UsageWindowResponse five = window(service.overview(USER_ID), SlidingWindow.FIVE_HOURS);
+        UsageWindowResponse five = window(service.overview(USER_ID), UsageWindowKind.FIVE_HOURS);
 
         assertEquals(0, five.usedPoints().signum());
         assertEquals(new BigDecimal("0.00"), five.percentOfLimit());
@@ -197,7 +197,7 @@ class UsagePlanViewServiceTest {
         givenPlan(true, "200", "5000", List.of());
         givenTotals(usage(llm("CHAT", "250", 500, "250", 500)));
 
-        UsageWindowResponse five = window(service.overview(USER_ID), SlidingWindow.FIVE_HOURS);
+        UsageWindowResponse five = window(service.overview(USER_ID), UsageWindowKind.FIVE_HOURS);
 
         assertEquals(new BigDecimal("-50"), five.remainingPoints());
         assertEquals(new BigDecimal("125.00"), five.percentOfLimit());
@@ -209,7 +209,7 @@ class UsagePlanViewServiceTest {
         givenPlan(true, "250", "5000", List.of());
         givenTotals(usage(llm(null, "10", 3, "10", 3)));
 
-        UsageWindowResponse five = window(service.overview(USER_ID), SlidingWindow.FIVE_HOURS);
+        UsageWindowResponse five = window(service.overview(USER_ID), UsageWindowKind.FIVE_HOURS);
 
         assertEquals(1, five.purposes().size());
         assertNull(five.purposes().get(0).purpose());
@@ -221,7 +221,7 @@ class UsagePlanViewServiceTest {
         givenPlan(true, "250", "5000", List.of());
         givenTotals(usage(tool(null, null, "7", 2, "7", 2)));
 
-        UsageWindowResponse five = window(service.overview(USER_ID), SlidingWindow.FIVE_HOURS);
+        UsageWindowResponse five = window(service.overview(USER_ID), UsageWindowKind.FIVE_HOURS);
 
         assertEquals(1, five.tools().size());
         UsageToolResponse tool = five.tools().get(0);
@@ -236,13 +236,13 @@ class UsagePlanViewServiceTest {
     @DisplayName("groups несёт потолок TOOL с суммой всех инструментов; потолок инструмента в groups не попадает")
     void groupCapSumsEveryToolAndToolCapStaysOut() {
         givenPlan(true, "5000", "5000", List.of(
-                cap(SlidingWindow.WEEK, "1500", UsageResource.TOOL, null, null, null),
-                cap(SlidingWindow.WEEK, "800", UsageResource.TOOL, null, "web", "web_search")));
+                cap(UsageWindowKind.WEEK, "1500", UsageResource.TOOL, null, null, null),
+                cap(UsageWindowKind.WEEK, "800", UsageResource.TOOL, null, "web", "web_search")));
         givenTotals(usage(
                 tool("web", "web_search", "500", 500, "500", 500),
                 tool("other", "other_tool", "100", 10, "100", 10)));
 
-        UsageWindowResponse week = window(service.overview(USER_ID), SlidingWindow.WEEK);
+        UsageWindowResponse week = window(service.overview(USER_ID), UsageWindowKind.WEEK);
 
         assertEquals(1, week.groups().size());
         UsageGroupResponse group = week.groups().get(0);
@@ -263,12 +263,12 @@ class UsagePlanViewServiceTest {
 
         UsagePlanOverviewResponse overview = service.overview(USER_ID);
 
-        assertEquals(List.of(SlidingWindow.FIVE_HOURS, SlidingWindow.WEEK),
+        assertEquals(List.of(UsageWindowKind.FIVE_HOURS, UsageWindowKind.WEEK),
                 overview.windows().stream().map(UsageWindowResponse::window).toList());
         assertEquals(NOW.minus(Duration.ofHours(5)),
-                window(overview, SlidingWindow.FIVE_HOURS).windowStart());
+                window(overview, UsageWindowKind.FIVE_HOURS).windowStart());
         assertEquals(NOW.minus(Duration.ofDays(7)),
-                window(overview, SlidingWindow.WEEK).windowStart());
+                window(overview, UsageWindowKind.WEEK).windowStart());
     }
 
     @Test

@@ -7,7 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.QuotaTexts;
@@ -51,7 +51,7 @@ public class PlanQuotaEnforcer {
         UsagePlanService.PlanDefinition definition = usagePlanService.definition(userId);
         PlanTotalsService.PlanUsage totals = planTotalsService.totals(userId);
 
-        SlidingWindow general = exhaustedGeneral(definition.limits(), totals);
+        UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
         if (general != null) {
             throw refuse(userId, definition.plan(), general,
                     generalMessage(general, definition.plan()));
@@ -69,10 +69,10 @@ public class PlanQuotaEnforcer {
         }
     }
 
-    private static SlidingWindow exhaustedGeneral(UsagePlanService.PlanLimits limits,
+    private static UsageWindowKind exhaustedGeneral(UsagePlanService.PlanLimits limits,
                                                   PlanTotalsService.PlanUsage totals) {
-        List<SlidingWindow> exhausted = new ArrayList<>();
-        for (SlidingWindow window : SlidingWindow.values()) {
+        List<UsageWindowKind> exhausted = new ArrayList<>();
+        for (UsageWindowKind window : UsageWindowKind.values()) {
             BigDecimal used = totals.windows().get(window).points();
             if (used.compareTo(limits.of(window)) >= 0) {
                 exhausted.add(window);
@@ -91,16 +91,16 @@ public class PlanQuotaEnforcer {
             }
             BigDecimal used = totals.points(cap.getWindow(), key -> PlanCaps.covers(cap, key));
             if (used.compareTo(cap.getLimitPoints()) >= 0
-                    && (farthest == null || cap.getWindow() == SlidingWindow.WEEK)) {
+                    && (farthest == null || cap.getWindow() == UsageWindowKind.WEEK)) {
                 farthest = cap;
             }
         }
         return farthest;
     }
 
-    private static SlidingWindow farther(List<SlidingWindow> windows) {
-        if (windows.contains(SlidingWindow.WEEK)) {
-            return SlidingWindow.WEEK;
+    private static UsageWindowKind farther(List<UsageWindowKind> windows) {
+        if (windows.contains(UsageWindowKind.WEEK)) {
+            return UsageWindowKind.WEEK;
         }
         return windows.isEmpty() ? null : windows.get(0);
     }
@@ -116,18 +116,18 @@ public class PlanQuotaEnforcer {
         };
     }
 
-    private static String generalMessage(SlidingWindow window, UsagePlan plan) {
+    private static String generalMessage(UsageWindowKind window, UsagePlan plan) {
         return QuotaTexts.windowName(window) + " лимит плана «" + plan.getName()
                 + "» исчерпан. Лимит освобождается по мере старения трат.";
     }
 
-    private static String capMessage(SlidingWindow window, UsagePlan plan, String target) {
+    private static String capMessage(UsageWindowKind window, UsagePlan plan, String target) {
         return QuotaTexts.windowName(window) + " лимит плана «" + plan.getName() + "» " + target
                 + " исчерпан. Остальная часть плана доступна; лимит освобождается по мере старения"
                 + " трат.";
     }
 
-    private static QuotaExceededException refuse(UUID userId, UsagePlan plan, SlidingWindow window,
+    private static QuotaExceededException refuse(UUID userId, UsagePlan plan, UsageWindowKind window,
                                                  String message) {
         log.info("Plan quota exceeded plan={} window={} user={}", plan.getCode(), window, userId);
         return new QuotaExceededException(message, window);

@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
@@ -108,7 +108,7 @@ class UsageTotalsServiceTest {
                     .thenReturn(sum("1.5", 40, 4));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, SlidingWindow.FIVE_HOURS);
+                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("4.0")), totals.points().toString());
             assertEquals(140, totals.tokens());
@@ -127,7 +127,7 @@ class UsageTotalsServiceTest {
                     .thenReturn(sum("2.5", 100, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK);
+                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("2.5")), totals.points().toString());
             assertEquals(100, totals.tokens());
@@ -147,7 +147,7 @@ class UsageTotalsServiceTest {
                     .thenReturn(sum("1", 50, 0));
 
             UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK);
+                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("11")), totals.points().toString());
             assertEquals(1050, totals.tokens());
@@ -177,7 +177,7 @@ class UsageTotalsServiceTest {
                     providerSum(PROVIDER_ID, "1.5", 40, 4)));
 
             Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.FIVE_HOURS);
+                    .totalsByProvider(USER_ID, ids, UsageWindowKind.FIVE_HOURS);
 
             assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("4.0")),
                     totals.get(PROVIDER_ID).points().toString());
@@ -202,7 +202,7 @@ class UsageTotalsServiceTest {
                     firstFullBucket, currentBucket)).thenReturn(List.of());
 
             Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.WEEK);
+                    .totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).points().signum());
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).tokens());
@@ -214,7 +214,7 @@ class UsageTotalsServiceTest {
         @DisplayName("пустой список провайдеров — пустая карта без единого запроса")
         void emptyIdsNeedNoQuery() {
             Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(LocalDateTime.of(2026, 12, 5, 10, 30))
-                    .totalsByProvider(USER_ID, List.of(), SlidingWindow.WEEK);
+                    .totalsByProvider(USER_ID, List.of(), UsageWindowKind.WEEK);
 
             assertEquals(Map.of(), totals);
             verifyNoInteractions(counterRepository, logRepository);
@@ -232,7 +232,7 @@ class UsageTotalsServiceTest {
                     providerSum(PROVIDER_ID, "2", 20, 2)));
 
             Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, SlidingWindow.WEEK);
+                    .totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("2")));
             verifyNoInteractions(logRepository);

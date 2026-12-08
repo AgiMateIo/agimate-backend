@@ -11,7 +11,7 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsageToolResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsageWindowResponse;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
@@ -49,13 +49,13 @@ public class UsagePlanViewService {
                 definition.plan().getName(), definition.assigned() ? "ASSIGNED" : "FREE");
         // Iterate the enum, not the totals map: the map's order is unspecified and the API's order
         // is FIVE_HOURS, WEEK.
-        List<UsageWindowResponse> windows = Arrays.stream(SlidingWindow.values())
+        List<UsageWindowResponse> windows = Arrays.stream(UsageWindowKind.values())
                 .map(window -> windowResponse(window, definition, totals, now))
                 .toList();
         return new UsagePlanOverviewResponse(plan, windows);
     }
 
-    private static UsageWindowResponse windowResponse(SlidingWindow window, PlanDefinition definition,
+    private static UsageWindowResponse windowResponse(UsageWindowKind window, PlanDefinition definition,
                                                       PlanUsage totals, LocalDateTime now) {
         BigDecimal limit = definition.limits().of(window);
         BigDecimal used = totals.windows().get(window).points();
@@ -78,14 +78,14 @@ public class UsagePlanViewService {
                 limit.subtract(used), percent(used, limit), groups, purposes, tools);
     }
 
-    private static UsageGroupResponse groupResponse(UsagePlanLimit cap, SlidingWindow window,
+    private static UsageGroupResponse groupResponse(UsagePlanLimit cap, UsageWindowKind window,
                                                     PlanUsage totals, BigDecimal limit) {
         BigDecimal points = totals.points(window, key -> PlanCaps.covers(cap, key));
         return new UsageGroupResponse(cap.getResource(), points, cap.getLimitPoints(),
                 percent(points, limit), percent(points, cap.getLimitPoints()));
     }
 
-    private static UsagePurposeResponse purposeResponse(Row row, SlidingWindow window,
+    private static UsagePurposeResponse purposeResponse(Row row, UsageWindowKind window,
                                                         List<UsagePlanLimit> caps, BigDecimal limit,
                                                         BigDecimal used) {
         BigDecimal points = row.points(window);
@@ -96,7 +96,7 @@ public class UsagePlanViewService {
                 capPoints, cap == null ? null : percent(points, capPoints));
     }
 
-    private static UsageToolResponse toolResponse(Row row, SlidingWindow window,
+    private static UsageToolResponse toolResponse(Row row, UsageWindowKind window,
                                                   List<UsagePlanLimit> caps, BigDecimal limit,
                                                   BigDecimal used) {
         BigDecimal points = row.points(window);
@@ -108,7 +108,7 @@ public class UsagePlanViewService {
     }
 
     /** The row's own cap: a non-group cap of its window that covers its slice, or {@code null}. */
-    private static UsagePlanLimit ownCap(List<UsagePlanLimit> caps, SlidingWindow window,
+    private static UsagePlanLimit ownCap(List<UsagePlanLimit> caps, UsageWindowKind window,
                                          SliceKey key) {
         return caps.stream()
                 .filter(cap -> cap.getWindow() == window && !PlanCaps.isGroup(cap)

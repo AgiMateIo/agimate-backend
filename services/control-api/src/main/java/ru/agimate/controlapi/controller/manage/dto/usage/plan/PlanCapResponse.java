@@ -2,15 +2,15 @@ package ru.agimate.controlapi.controller.manage.dto.usage.plan;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
 
 @Schema(description = "A cap on a model purpose or a connector tool")
 public record PlanCapResponse(
-        @Schema(description = "Sliding window of the cap")
-        SlidingWindow window,
+        @Schema(description = "Window of the cap")
+        UsageWindowKind window,
 
         @Schema(description = "Cap per window in points")
         BigDecimal limitPoints,

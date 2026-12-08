@@ -8,7 +8,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.PricingMode;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.Points;
 import ru.agimate.controlapi.service.usage.ToolPrice;
@@ -90,7 +90,7 @@ class ToolUsageGateTest {
     @DisplayName("отказ называет недельное окно")
     void refusalNamesTheWeeklyWindow() {
         priced();
-        doThrow(new QuotaExceededException("Лимит исчерпан", SlidingWindow.WEEK))
+        doThrow(new QuotaExceededException("Лимит исчерпан", UsageWindowKind.WEEK))
                 .when(planEnforcer).checkTool(any(), any(), any());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"
@@ -102,7 +102,7 @@ class ToolUsageGateTest {
     @DisplayName("отказ называет пятичасовое окно")
     void refusalNamesTheFiveHourWindow() {
         priced();
-        doThrow(new QuotaExceededException("Лимит исчерпан", SlidingWindow.FIVE_HOURS))
+        doThrow(new QuotaExceededException("Лимит исчерпан", UsageWindowKind.FIVE_HOURS))
                 .when(planEnforcer).checkTool(any(), any(), any());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"

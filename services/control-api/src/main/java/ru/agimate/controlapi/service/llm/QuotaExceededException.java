@@ -1,6 +1,6 @@
 package ru.agimate.controlapi.service.llm;
 
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 /**
  * A quota is exhausted: the plan's window limit, a cap on one of its slices, or a platform
@@ -10,13 +10,13 @@ import ru.agimate.controlapi.database.enums.SlidingWindow;
  */
 public class QuotaExceededException extends RuntimeException {
 
-    private final SlidingWindow window;
+    private final UsageWindowKind window;
 
     public QuotaExceededException(String message) {
         this(message, null);
     }
 
-    public QuotaExceededException(String message, SlidingWindow window) {
+    public QuotaExceededException(String message, UsageWindowKind window) {
         super(message);
         this.window = window;
     }
@@ -25,7 +25,7 @@ public class QuotaExceededException extends RuntimeException {
      * The plan window the user must outlast: the farther one when both are exhausted. {@code null}
      * when several provider wallets were refused together and no single window is to blame.
      */
-    public SlidingWindow getWindow() {
+    public UsageWindowKind getWindow() {
         return window;
     }
 }

@@ -8,7 +8,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.entities.UsageQuota;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.UsageTotalsService.UsageSum;
 
@@ -39,7 +39,7 @@ class UsageQuotaEnforcerTest {
     @InjectMocks
     private UsageQuotaEnforcer enforcer;
 
-    private static UsageQuota quota(SlidingWindow window, long limit) {
+    private static UsageQuota quota(UsageWindowKind window, long limit) {
         return UsageQuota.builder()
                 .id(UUID.randomUUID())
                 .providerId(PROVIDER_ID)
@@ -65,8 +65,8 @@ class UsageQuotaEnforcerTest {
         @DisplayName("сравнивает очки, а не токены")
         void pointsMetricReadsPoints() {
             when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
-                    quota(SlidingWindow.FIVE_HOURS, 100)));
-            when(totalsService.totals(PROVIDER_ID, USER_ID, SlidingWindow.FIVE_HOURS))
+                    quota(UsageWindowKind.FIVE_HOURS, 100)));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("50"), 1_000_000, 0));
 
             assertDoesNotThrow(() -> enforcer.check(PROVIDER_ID, USER_ID));
@@ -76,8 +76,8 @@ class UsageQuotaEnforcerTest {
         @DisplayName("под лимитом проходит, предел — это включительно: used >= limit")
         void limitIsInclusive() {
             when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
-                    quota(SlidingWindow.WEEK, 10)));
-            when(totalsService.totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK))
+                    quota(UsageWindowKind.WEEK, 10)));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK))
                     .thenReturn(new UsageSum(new BigDecimal("9.999999"), 0, 0));
 
             assertDoesNotThrow(() -> enforcer.check(PROVIDER_ID, USER_ID));
@@ -87,8 +87,8 @@ class UsageQuotaEnforcerTest {
         @DisplayName("очки на пределе → отказ с русским текстом про старение трат")
         void pointsLimitExceeded() {
             when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
-                    quota(SlidingWindow.FIVE_HOURS, 100)));
-            when(totalsService.totals(PROVIDER_ID, USER_ID, SlidingWindow.FIVE_HOURS))
+                    quota(UsageWindowKind.FIVE_HOURS, 100)));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS))
                     .thenReturn(new UsageSum(new BigDecimal("100"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -103,14 +103,14 @@ class UsageQuotaEnforcerTest {
         @DisplayName("отказ называет окно плана так, чтобы агент мог его выждать")
         void refusalCarriesTheWindow() {
             when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
-                    quota(SlidingWindow.WEEK, 10)));
-            when(totalsService.totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK))
+                    quota(UsageWindowKind.WEEK, 10)));
+            when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK))
                     .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
             QuotaExceededException e = assertThrows(QuotaExceededException.class,
                     () -> enforcer.check(PROVIDER_ID, USER_ID));
 
-            assertEquals(SlidingWindow.WEEK, e.getWindow());
+            assertEquals(UsageWindowKind.WEEK, e.getWindow());
             assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
         }
     }
@@ -119,8 +119,8 @@ class UsageQuotaEnforcerTest {
     @DisplayName("отказ называет окно и цель")
     void messageNamesTheQuota() {
         when(usageQuotaService.list(PROVIDER_ID)).thenReturn(List.of(
-                quota(SlidingWindow.WEEK, 10)));
-        when(totalsService.totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK))
+                quota(UsageWindowKind.WEEK, 10)));
+        when(totalsService.totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK))
                 .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
 
         QuotaExceededException e = assertThrows(QuotaExceededException.class,
@@ -128,6 +128,6 @@ class UsageQuotaEnforcerTest {
 
         assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
         assertTrue(e.getMessage().contains("трат"), e.getMessage());
-        verify(totalsService).totals(PROVIDER_ID, USER_ID, SlidingWindow.WEEK);
+        verify(totalsService).totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
     }
 }

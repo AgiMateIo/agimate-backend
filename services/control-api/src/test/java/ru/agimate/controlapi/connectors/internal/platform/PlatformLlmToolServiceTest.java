@@ -14,7 +14,7 @@ import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderCatalogRepository;
@@ -230,7 +230,7 @@ class PlatformLlmToolServiceTest {
         UUID byokId = UUID.randomUUID();
         LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
                 List.of(new LlmUsageSnapshot.WindowUsage(
-                        SlidingWindow.FIVE_HOURS, today.atStartOfDay(), new java.math.BigDecimal("2.5"),
+                        UsageWindowKind.FIVE_HOURS, today.atStartOfDay(), new java.math.BigDecimal("2.5"),
                         300L, 7L,
                         List.of(new LlmUsageSnapshot.QuotaUsage(
                                 10L, new java.math.BigDecimal("7.5"))))));

@@ -15,7 +15,7 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 import java.util.UUID;
 
@@ -45,7 +45,7 @@ public class UsageQuota extends BaseEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "window_kind", nullable = false, columnDefinition = "TEXT")
-    private SlidingWindow window;
+    private UsageWindowKind window;
 
     @Column(name = "limit_amount", nullable = false)
     private Long limitAmount;

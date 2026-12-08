@@ -8,7 +8,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.PlanUsageRowProjection;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
@@ -113,7 +113,7 @@ class PlanTotalsServiceTest {
         assertEquals(0, actual.compareTo(new BigDecimal(expected)), actual.toString());
     }
 
-    private static void assertWindow(PlanUsage usage, SlidingWindow window, String points, long calls) {
+    private static void assertWindow(PlanUsage usage, UsageWindowKind window, String points, long calls) {
         WindowSum sum = usage.windows().get(window);
         assertPoints(points, sum.points());
         assertEquals(calls, sum.calls());
@@ -140,19 +140,19 @@ class PlanTotalsServiceTest {
             assertEquals(2, usage.rows().size(), "один и тот же разрез — одна строка");
 
             Row llm = rowOf(usage, SliceKey.llm(LlmPurpose.CHAT));
-            assertPoints("3", llm.points(SlidingWindow.FIVE_HOURS));
-            assertEquals(4, llm.calls(SlidingWindow.FIVE_HOURS));
-            assertPoints("15", llm.points(SlidingWindow.WEEK));
-            assertEquals(14, llm.calls(SlidingWindow.WEEK));
+            assertPoints("3", llm.points(UsageWindowKind.FIVE_HOURS));
+            assertEquals(4, llm.calls(UsageWindowKind.FIVE_HOURS));
+            assertPoints("15", llm.points(UsageWindowKind.WEEK));
+            assertEquals(14, llm.calls(UsageWindowKind.WEEK));
 
             Row tool = rowOf(usage, SliceKey.tool(WEB, WEB_SEARCH));
-            assertPoints("5.5", tool.points(SlidingWindow.FIVE_HOURS));
-            assertEquals(3, tool.calls(SlidingWindow.FIVE_HOURS));
-            assertPoints("8.5", tool.points(SlidingWindow.WEEK));
-            assertEquals(5, tool.calls(SlidingWindow.WEEK));
+            assertPoints("5.5", tool.points(UsageWindowKind.FIVE_HOURS));
+            assertEquals(3, tool.calls(UsageWindowKind.FIVE_HOURS));
+            assertPoints("8.5", tool.points(UsageWindowKind.WEEK));
+            assertEquals(5, tool.calls(UsageWindowKind.WEEK));
 
-            assertWindow(usage, SlidingWindow.FIVE_HOURS, "8.5", 7);
-            assertWindow(usage, SlidingWindow.WEEK, "23.5", 19);
+            assertWindow(usage, UsageWindowKind.FIVE_HOURS, "8.5", 7);
+            assertWindow(usage, UsageWindowKind.WEEK, "23.5", 19);
         }
 
         @Test
@@ -166,9 +166,9 @@ class PlanTotalsServiceTest {
             PlanUsage usage = serviceAt(NOW).totals(USER_ID);
 
             assertTrue(usage.rows().isEmpty());
-            assertWindow(usage, SlidingWindow.FIVE_HOURS, "0", 0);
-            assertWindow(usage, SlidingWindow.WEEK, "0", 0);
-            assertPoints("0", usage.points(SlidingWindow.WEEK, key -> true));
+            assertWindow(usage, UsageWindowKind.FIVE_HOURS, "0", 0);
+            assertWindow(usage, UsageWindowKind.WEEK, "0", 0);
+            assertPoints("0", usage.points(UsageWindowKind.WEEK, key -> true));
         }
     }
 
@@ -193,8 +193,8 @@ class PlanTotalsServiceTest {
 
             PlanUsage usage = serviceAt(now).totals(USER_ID);
 
-            assertWindow(usage, SlidingWindow.FIVE_HOURS, "2", 2);
-            assertWindow(usage, SlidingWindow.WEEK, "14", 13);
+            assertWindow(usage, UsageWindowKind.FIVE_HOURS, "2", 2);
+            assertWindow(usage, UsageWindowKind.WEEK, "14", 13);
             verify(logRepository).planTail(USER_ID, alignedStart, alignedStart, weekStart,
                     weekFirstFull);
         }
@@ -244,12 +244,12 @@ class PlanTotalsServiceTest {
 
         PlanUsage usage = serviceAt(NOW).totals(USER_ID);
 
-        assertPoints("14", usage.points(SlidingWindow.WEEK,
+        assertPoints("14", usage.points(UsageWindowKind.WEEK,
                 key -> key.resource() == UsageResource.LLM));
-        assertPoints("6", usage.points(SlidingWindow.WEEK,
+        assertPoints("6", usage.points(UsageWindowKind.WEEK,
                 key -> key.resource() == UsageResource.TOOL));
-        assertPoints("2", usage.points(SlidingWindow.FIVE_HOURS,
+        assertPoints("2", usage.points(UsageWindowKind.FIVE_HOURS,
                 key -> LlmPurpose.IMAGE.name().equals(key.modelPurpose())));
-        assertPoints("20", usage.points(SlidingWindow.WEEK, key -> true));
+        assertPoints("20", usage.points(UsageWindowKind.WEEK, key -> true));
     }
 }

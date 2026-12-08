@@ -1,7 +1,7 @@
 package ru.agimate.controlapi.service.usage;
 
 import ru.agimate.controlapi.database.enums.LlmPurpose;
-import ru.agimate.controlapi.database.enums.SlidingWindow;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
 
 /**
  * Russian user-facing wording of a quota refusal, shared by the provider and the plan enforcers so
@@ -12,7 +12,7 @@ public final class QuotaTexts {
     private QuotaTexts() {
     }
 
-    public static String windowName(SlidingWindow window) {
+    public static String windowName(UsageWindowKind window) {
         return switch (window) {
             case FIVE_HOURS -> "Пятичасовой";
             case WEEK -> "Недельный";
