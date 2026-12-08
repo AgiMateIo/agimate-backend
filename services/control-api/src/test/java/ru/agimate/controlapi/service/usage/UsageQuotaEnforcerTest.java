@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
@@ -103,6 +104,20 @@ class UsageQuotaEnforcerTest {
 
             assertTrue(e.getMessage().contains("Пятичасовой"), e.getMessage());
             assertTrue(e.getMessage().contains("освобождается по мере старения трат"), e.getMessage());
+        }
+
+        @Test
+        @DisplayName("отказ квоты провайдера не привязан к окну плана")
+        void providerRefusalHasNoPlanWindow() {
+            when(usageQuotaService.list(new ProviderScope(PROVIDER_ID))).thenReturn(List.of(
+                    providerQuota(SlidingWindow.WEEK, 10)));
+            when(totalsService.totals(new ProviderScope(PROVIDER_ID), USER_ID, SlidingWindow.WEEK))
+                    .thenReturn(new UsageSum(new BigDecimal("10"), 0, 0));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.check(new ProviderScope(PROVIDER_ID), USER_ID));
+
+            assertNull(e.getWindow());
         }
     }
 
