@@ -326,10 +326,10 @@ public class PlatformLlmToolService {
     // ---- usage -----------------------------------------------------------------------------
 
     @Tool(name = "get_llm_usage",
-            description = "Your usage and remaining quota per provider, for the sliding windows "
-                    + "FIVE_HOURS and WEEK (each ending now): points spent, tokens and "
-                    + "calls. Own (BYOK) providers show whole-provider usage; each enabled platform "
-                    + "provider is its own subject and shows your usage",
+            description = "Your usage and remaining quota per provider, for the anchored windows "
+                    + "FIVE_HOURS and WEEK: points spent, tokens and calls. Own (BYOK) providers "
+                    + "show whole-provider usage; each enabled platform provider is its own subject "
+                    + "and shows your usage",
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
     public LlmUsageList getLlmUsage() {
         var capped = PlatformToolsSupport.cap(llmUsageQueryService
@@ -479,7 +479,8 @@ public class PlatformLlmToolService {
 
     private LlmUsageItem toUsageItem(LlmUsageSnapshot s) {
         List<LlmUsageWindow> windows = s.windows().stream()
-                .map(w -> new LlmUsageWindow(w.window().name(), w.windowStart().toString(),
+                .map(w -> new LlmUsageWindow(w.window().name(),
+                        w.windowStart() != null ? w.windowStart().toString() : null,
                         w.points(), w.tokens(), w.requests(),
                         w.quotas().stream()
                                 .map(q -> new LlmUsageQuota(q.limitAmount(), q.remaining()))

@@ -14,7 +14,7 @@ public record UsageQuotaResponse(
         @Schema(description = "Platform provider ID")
         UUID providerId,
 
-        @Schema(description = "Window ending now (UTC)")
+        @Schema(description = "Anchored window (UTC)")
         UsageWindowKind window,
 
         @Schema(description = "Limit per window in points")

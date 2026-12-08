@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * LLM usage and remaining quota for one provider (sliding windows ending now, UTC) — the
+ * LLM usage and remaining quota for one provider (anchored windows, UTC) — the
  * service-layer shape of the controller's {@code LlmUsageResponse}, returned by
  * {@code LlmUsageQueryService.usageForUserSnapshot} so the connector layer does not depend on
  * {@code controller/**}. The perspective depends on the provider: BYOK — the whole provider,
@@ -18,7 +18,7 @@ import java.util.UUID;
  * @param providerName  provider name
  * @param source        "USER" — own (BYOK) provider, usage of the whole provider;
  *                      "PLATFORM" — platform provider, usage of the current user
- * @param windows       the two sliding windows, each ending now
+ * @param windows       the two anchored windows
  */
 public record LlmUsageSnapshot(
         UUID llmProviderId,
@@ -27,7 +27,7 @@ public record LlmUsageSnapshot(
         List<WindowUsage> windows
 ) {
 
-    /** Usage within one sliding window. */
+    /** Usage within one anchored window; {@code windowStart} is its anchor, null when it is not open. */
     public record WindowUsage(
             UsageWindowKind window,
             LocalDateTime windowStart,

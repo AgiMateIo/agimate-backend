@@ -20,7 +20,7 @@ import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import java.util.UUID;
 
 /**
- * A ceiling on one platform provider's wallet, per sliding window. One active quota per provider and
+ * A ceiling on one platform provider's wallet, per anchored window. One active quota per provider and
  * window is kept by {@code uq_usage_quotas_key}. Resource limits are the plan's caps, not a quota
  * (see {@code docs/decisions/usage-plans.md}).
  */

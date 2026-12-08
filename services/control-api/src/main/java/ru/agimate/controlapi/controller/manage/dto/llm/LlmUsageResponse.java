@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-@Schema(description = "LLM usage and remaining quota for one provider (windows ending now, UTC)")
+@Schema(description = "LLM usage and remaining quota for one provider (anchored windows, UTC)")
 public record LlmUsageResponse(
         @Schema(description = "Provider ID; null for the platform provider (not addressable)")
         UUID llmProviderId,
@@ -20,7 +20,7 @@ public record LlmUsageResponse(
                 + "PLATFORM — platform provider, usage of the current user")
         AgentLlmResponse.Source source,
 
-        @Schema(description = "The two windows, each ending now")
+        @Schema(description = "The two anchored windows")
         List<WindowUsage> windows
 ) {
     @Schema(description = "Usage within one window")
@@ -28,8 +28,13 @@ public record LlmUsageResponse(
             @Schema(description = "Window kind")
             UsageWindowKind window,
 
-            @Schema(description = "Window start (UTC)")
+            @Schema(description = "Window start — the anchor of the window (UTC); "
+                    + "null when the window is not open")
             LocalDateTime windowStart,
+
+            @Schema(description = "The moment the window resets (UTC); "
+                    + "null when the window is not open")
+            LocalDateTime resetAt,
 
             @Schema(description = "Points spent in the window")
             BigDecimal points,

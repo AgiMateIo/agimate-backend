@@ -110,9 +110,9 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
                                              @Param("limit") int limit);
 
     /**
-     * Journal rows of a time span, half-open, for the counter drift check: the reporter groups them
-     * by {@link ru.agimate.controlapi.service.usage.UsageBucket} in Java, so the drift comparison uses
-     * the very bucketing the meter writes with instead of a second SQL definition of it.
+     * Journal rows of a time span, half-open, for the counter drift check: the reporter buckets them
+     * in Java, so the drift comparison uses the meter's own bucketing instead of a second SQL
+     * definition of it.
      */
     List<UsageLog> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(LocalDateTime from,
                                                                        LocalDateTime to);

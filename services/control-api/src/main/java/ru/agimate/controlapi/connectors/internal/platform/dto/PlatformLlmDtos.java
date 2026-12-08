@@ -85,7 +85,7 @@ public final class PlatformLlmDtos {
                                List<LlmUsageWindow> windows) {
     }
 
-    /** One sliding window ending now: spend, and the remaining of each of the provider's quotas. */
+    /** One anchored window: spend, and the remaining of each of the provider's quotas. */
     public record LlmUsageWindow(String window, String windowStart, BigDecimal points, long tokens,
                                  long requests, List<LlmUsageQuota> quotas) {
     }

@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The canonical quota API: a limit in points per sliding window on a platform provider's wallet. The
+ * The canonical quota API: a limit in points per anchored window on a platform provider's wallet. The
  * path is the gate: {@code /manage/admin} requires {@code ROLE_ADMIN}, so only the administrator
  * reads or sets quotas. A BYOK provider has no quota. Enforcement is not here — see
  * {@code UsageQuotaEnforcer}.
@@ -33,7 +33,7 @@ import java.util.UUID;
 @RequestMapping(ManageAdminUsageQuotaController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Admin: usage quotas",
-        description = "Sliding-window quota in points, per platform provider (ADMIN)")
+        description = "Anchored-window quota in points, per platform provider (ADMIN)")
 public class ManageAdminUsageQuotaController {
 
     public static final String PATH = ManageAdminPaths.PREFIX + "/usage-quota";

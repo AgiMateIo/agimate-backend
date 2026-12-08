@@ -18,7 +18,7 @@ public record CreateUsageQuotaRequest(
         UUID providerId,
 
         @NotNull
-        @Schema(description = "Window ending now (UTC)")
+        @Schema(description = "Anchored window (UTC)")
         UsageWindowKind window,
 
         @NotNull

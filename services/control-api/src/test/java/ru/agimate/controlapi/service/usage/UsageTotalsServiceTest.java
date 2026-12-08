@@ -7,16 +7,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
-import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
-import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
-import ru.agimate.controlapi.database.repositories.UsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -27,22 +27,26 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("UsageTotalsService: полные бакеты плюс точный хвост журнала")
+@DisplayName("UsageTotalsService: расход кошелька из строк баланса активного окна")
 class UsageTotalsServiceTest {
 
     private static final ZoneOffset UTC = ZoneOffset.UTC;
     private static final UUID USER_ID = UUID.randomUUID();
     private static final UUID PROVIDER_ID = UUID.randomUUID();
     private static final UUID OTHER_PROVIDER_ID = UUID.randomUUID();
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 5, 10, 30);
+    private static final WindowState INACTIVE = new WindowState(null, null, false);
+    private static final WindowState ACTIVE =
+            new WindowState(NOW.minusHours(2), NOW.plusHours(3), true);
 
     @Mock
-    private UsageCounterRepository counterRepository;
+    private UsageBalanceRepository balanceRepository;
     @Mock
-    private UsageLogRepository logRepository;
+    private UsageWindowService windowService;
 
-    private UsageTotalsService serviceAt(LocalDateTime now) {
-        return new UsageTotalsService(counterRepository, logRepository,
-                Clock.fixed(now.toInstant(UTC), UTC));
+    private UsageTotalsService service() {
+        return new UsageTotalsService(balanceRepository, windowService,
+                Clock.fixed(NOW.toInstant(UTC), UTC));
     }
 
     private static UsageSumProjection sum(String points, long tokens, long requests) {
@@ -91,68 +95,63 @@ class UsageTotalsServiceTest {
         };
     }
 
+    /** Both keys are always present, the state applies to {@code open} and the rest are inactive. */
+    private static Map<UsageWindowKind, WindowState> states(UsageWindowKind open, WindowState state) {
+        Map<UsageWindowKind, WindowState> states = new EnumMap<>(UsageWindowKind.class);
+        for (UsageWindowKind kind : UsageWindowKind.values()) {
+            states.put(kind, kind == open ? state : INACTIVE);
+        }
+        return states;
+    }
+
     @Nested
-    @DisplayName("провайдер: бакеты и хвост журнала")
+    @DisplayName("провайдер: сумма строк его кошелька")
     class Provider {
 
         @Test
-        @DisplayName("5 часов с началом внутри бакета: бакеты [06:00, 09:00] + журнал [05:30, 06:00)")
-        void bucketAndTail() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
-            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("2.5", 100, 10));
-            when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
-                    .thenReturn(sum("1.5", 40, 4));
+        @DisplayName("кошелёк суммирует строки провайдера за активное окно")
+        void providerRowsAreSummed() {
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.FIVE_HOURS, ACTIVE));
+            when(balanceRepository.sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.FIVE_HOURS))
+                    .thenReturn(sum("4.0", 140, 14));
 
-            UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
+            UsageTotalsService.UsageSum totals =
+                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("4.0")), totals.points().toString());
             assertEquals(140, totals.tokens());
-            assertEquals(14, totals.requests(), "запросы тоже складываются: бакеты + хвост");
-            verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket);
-            verify(logRepository).sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket);
+            assertEquals(14, totals.requests());
+            verify(balanceRepository).sumByProvider(USER_ID, PROVIDER_ID,
+                    UsageWindowKind.FIVE_HOURS);
         }
 
         @Test
-        @DisplayName("начало ровно на границе: хвост не читается — только бакеты")
-        void alignedStartSkipsTail() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("2.5", 100, 0));
+        @DisplayName("каждое окно читает строки своего разреза")
+        void eachWindowReadsItsOwnRows() {
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.WEEK, ACTIVE));
+            when(balanceRepository.sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.WEEK))
+                    .thenReturn(sum("11", 1050, 0));
 
-            UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
-
-            assertEquals(0, totals.points().compareTo(new BigDecimal("2.5")), totals.points().toString());
-            assertEquals(100, totals.tokens());
-            verifyNoInteractions(logRepository);
-        }
-
-        @Test
-        @DisplayName("7 суток: бакеты до текущего [12:00 28.11, 09:00 05.12] и хвост [10:30, 12:00) 28.11")
-        void weekWindowReachesCurrentBucket() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 12, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 11, 28, 10, 30);
-            when(counterRepository.sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket))
-                    .thenReturn(sum("10", 1000, 0));
-            when(logRepository.sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket))
-                    .thenReturn(sum("1", 50, 0));
-
-            UsageTotalsService.UsageSum totals = serviceAt(now)
-                    .totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
+            UsageTotalsService.UsageSum totals =
+                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.points().compareTo(new BigDecimal("11")), totals.points().toString());
             assertEquals(1050, totals.tokens());
-            verify(counterRepository).sumByProvider(USER_ID, PROVIDER_ID, firstFullBucket, currentBucket);
-            verify(logRepository).sumByProvider(USER_ID, PROVIDER_ID, start, firstFullBucket);
+            verify(balanceRepository).sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.WEEK);
+        }
+
+        @Test
+        @DisplayName("неактивное окно — ноль без чтения балансов: истёкшее окно не блокирует")
+        void inactiveWindowIsZero() {
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.FIVE_HOURS, INACTIVE));
+
+            UsageTotalsService.UsageSum totals =
+                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
+
+            assertEquals(0, totals.points().signum());
+            assertEquals(0, totals.tokens());
+            assertEquals(0, totals.requests());
+            verifyNoInteractions(balanceRepository);
         }
     }
 
@@ -161,23 +160,17 @@ class UsageTotalsServiceTest {
     class Batch {
 
         @Test
-        @DisplayName("один запрос на бакеты и один на хвост, результат сгруппирован по провайдеру")
+        @DisplayName("экран группирует строки по провайдерам одним запросом")
         void groupsByProvider() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 10, 30);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 12, 5, 6, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime start = LocalDateTime.of(2026, 12, 5, 5, 30);
             List<UUID> ids = List.of(PROVIDER_ID, OTHER_PROVIDER_ID);
-            when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, currentBucket)).thenReturn(List.of(
-                    providerSum(PROVIDER_ID, "2.5", 100, 10),
-                    providerSum(OTHER_PROVIDER_ID, "1", 10, 1)));
-            when(logRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    start, firstFullBucket)).thenReturn(List.of(
-                    providerSum(PROVIDER_ID, "1.5", 40, 4)));
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.FIVE_HOURS, ACTIVE));
+            when(balanceRepository.sumByProviders(USER_ID, ids, UsageWindowKind.FIVE_HOURS))
+                    .thenReturn(List.of(
+                            providerSum(PROVIDER_ID, "4.0", 140, 14),
+                            providerSum(OTHER_PROVIDER_ID, "1", 10, 1)));
 
-            Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, UsageWindowKind.FIVE_HOURS);
+            Map<UUID, UsageTotalsService.UsageSum> totals =
+                    service().totalsByProvider(USER_ID, ids, UsageWindowKind.FIVE_HOURS);
 
             assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("4.0")),
                     totals.get(PROVIDER_ID).points().toString());
@@ -186,56 +179,51 @@ class UsageTotalsServiceTest {
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).points().compareTo(BigDecimal.ONE));
             assertEquals(10, totals.get(OTHER_PROVIDER_ID).tokens());
             assertEquals(1, totals.get(OTHER_PROVIDER_ID).requests());
-            verify(counterRepository).sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, currentBucket);
-            verify(logRepository).sumByProviders(USER_ID, ids, UsageResource.LLM, start, firstFullBucket);
+            verify(balanceRepository).sumByProviders(USER_ID, ids, UsageWindowKind.FIVE_HOURS);
+        }
+
+        @Test
+        @DisplayName("неактивное окно — каждый запрошенный провайдер нулём без чтения")
+        void inactiveWindowIsZeroForEveryProvider() {
+            List<UUID> ids = List.of(PROVIDER_ID, OTHER_PROVIDER_ID);
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.WEEK, INACTIVE));
+
+            Map<UUID, UsageTotalsService.UsageSum> totals =
+                    service().totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
+
+            assertEquals(ids.size(), totals.size());
+            for (UUID id : ids) {
+                assertEquals(0, totals.get(id).points().signum());
+                assertEquals(0, totals.get(id).tokens());
+                assertEquals(0, totals.get(id).requests());
+            }
+            verifyNoInteractions(balanceRepository);
         }
 
         @Test
         @DisplayName("провайдер без строк присутствует нулём, а не null")
         void providerWithoutRowsIsZero() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
             List<UUID> ids = List.of(PROVIDER_ID, OTHER_PROVIDER_ID);
-            when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, currentBucket)).thenReturn(List.of());
+            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.WEEK, ACTIVE));
+            when(balanceRepository.sumByProviders(USER_ID, ids, UsageWindowKind.WEEK))
+                    .thenReturn(List.of());
 
-            Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
+            Map<UUID, UsageTotalsService.UsageSum> totals =
+                    service().totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
 
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).points().signum());
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).tokens());
             assertEquals(0, totals.get(OTHER_PROVIDER_ID).requests());
-            verifyNoInteractions(logRepository);
         }
 
         @Test
         @DisplayName("пустой список провайдеров — пустая карта без единого запроса")
         void emptyIdsNeedNoQuery() {
-            Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(LocalDateTime.of(2026, 12, 5, 10, 30))
-                    .totalsByProvider(USER_ID, List.of(), UsageWindowKind.WEEK);
+            Map<UUID, UsageTotalsService.UsageSum> totals =
+                    service().totalsByProvider(USER_ID, List.of(), UsageWindowKind.WEEK);
 
             assertEquals(Map.of(), totals);
-            verifyNoInteractions(counterRepository, logRepository);
-        }
-
-        @Test
-        @DisplayName("выровненное окно — только бакеты, хвост не читается")
-        void alignedSkipsTail() {
-            LocalDateTime now = LocalDateTime.of(2026, 12, 5, 9, 0);
-            LocalDateTime firstFullBucket = LocalDateTime.of(2026, 11, 28, 9, 0);
-            LocalDateTime currentBucket = LocalDateTime.of(2026, 12, 5, 9, 0);
-            List<UUID> ids = List.of(PROVIDER_ID);
-            when(counterRepository.sumByProviders(USER_ID, ids, UsageResource.LLM,
-                    firstFullBucket, currentBucket)).thenReturn(List.of(
-                    providerSum(PROVIDER_ID, "2", 20, 2)));
-
-            Map<UUID, UsageTotalsService.UsageSum> totals = serviceAt(now)
-                    .totalsByProvider(USER_ID, ids, UsageWindowKind.WEEK);
-
-            assertEquals(0, totals.get(PROVIDER_ID).points().compareTo(new BigDecimal("2")));
-            verifyNoInteractions(logRepository);
+            verifyNoInteractions(balanceRepository, windowService);
         }
     }
 }

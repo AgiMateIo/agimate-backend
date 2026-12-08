@@ -4,11 +4,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
-import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageSumProjection;
-import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
-import ru.agimate.controlapi.database.repositories.UsageLogRepository;
+import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -20,19 +19,17 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The exact total of a provider's spend over a sliding window: whole 3-hour buckets
- * {@code [firstFullBucket, currentBucket]} plus the journal tail {@code [start, firstFullBucket)}
- * that no bucket covers. The current bucket is included because {@link UsageMeter} upserts it in
- * the same transaction as the journal row, so it is exact through "now"; an aligned window has no
- * tail and costs one query.
+ * The spend of a provider wallet over an anchored window, summed from the balance rows the meter
+ * writes. The rows are already window-scoped, so the sum needs no time bound. A window that is not
+ * open contributes nothing: its spend is past the reset and must not keep blocking.
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class UsageTotalsService {
 
-    private final UsageCounterRepository counterRepository;
-    private final UsageLogRepository logRepository;
+    private final UsageBalanceRepository balanceRepository;
+    private final UsageWindowService windowService;
     private final Clock clock;
 
     public record UsageSum(BigDecimal points, long tokens, long requests) {
@@ -46,14 +43,10 @@ public class UsageTotalsService {
     }
 
     public UsageSum totals(UUID providerId, UUID userId, UsageWindowKind window) {
-        WindowBounds bounds = WindowBounds.of(LocalDateTime.now(clock), window.duration());
-        UsageSum buckets = sum(counterRepository.sumByProvider(
-                userId, providerId, bounds.firstFullBucket(), bounds.currentBucket()));
-        if (bounds.aligned()) {
-            return buckets;
+        if (!windowService.states(userId, LocalDateTime.now(clock)).get(window).active()) {
+            return UsageSum.ZERO;
         }
-        return buckets.plus(sum(logRepository.sumByProvider(
-                userId, providerId, bounds.start(), bounds.firstFullBucket())));
+        return sum(balanceRepository.sumByProvider(userId, providerId, window));
     }
 
     private static UsageSum sum(UsageSumProjection projection) {
@@ -61,9 +54,8 @@ public class UsageTotalsService {
     }
 
     /**
-     * The same provider-scoped window sum, grouped by provider, for the usage view: one bucket query
-     * and at most one journal-tail query for every subject instead of two per subject. A requested
-     * provider with no rows is present with {@link UsageSum#ZERO}.
+     * The same window sum, grouped by provider, for the usage view: one query for every subject. A
+     * requested provider with no rows is present with {@link UsageSum#ZERO}.
      */
     public Map<UUID, UsageSum> totalsByProvider(UUID userId, Collection<UUID> providerIds,
                                                 UsageWindowKind window) {
@@ -72,13 +64,10 @@ public class UsageTotalsService {
         }
         Map<UUID, UsageSum> totals = new HashMap<>();
         providerIds.forEach(id -> totals.put(id, UsageSum.ZERO));
-        WindowBounds bounds = WindowBounds.of(LocalDateTime.now(clock), window.duration());
-        merge(totals, counterRepository.sumByProviders(userId, providerIds, UsageResource.LLM,
-                bounds.firstFullBucket(), bounds.currentBucket()));
-        if (!bounds.aligned()) {
-            merge(totals, logRepository.sumByProviders(userId, providerIds, UsageResource.LLM,
-                    bounds.start(), bounds.firstFullBucket()));
+        if (!windowService.states(userId, LocalDateTime.now(clock)).get(window).active()) {
+            return totals;
         }
+        merge(totals, balanceRepository.sumByProviders(userId, providerIds, window));
         return totals;
     }
 

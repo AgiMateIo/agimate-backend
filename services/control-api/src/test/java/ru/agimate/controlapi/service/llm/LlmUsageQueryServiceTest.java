@@ -16,6 +16,8 @@ import ru.agimate.controlapi.database.repositories.UsageQuotaRepository;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.usage.UsageTotalsService;
 import ru.agimate.controlapi.service.usage.UsageTotalsService.UsageSum;
+import ru.agimate.controlapi.service.usage.UsageWindowService;
+import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -38,12 +40,16 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("LlmUsageQueryService — вью расхода поверх UsageTotalsService")
+@DisplayName("LlmUsageQueryService — вью расхода поверх строк баланса и состояния окон")
 class LlmUsageQueryServiceTest {
 
     private static final UUID USER_ID = UUID.randomUUID();
     private static final ZoneOffset UTC = ZoneOffset.UTC;
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 5, 10, 30);
+    private static final LocalDateTime FIVE_OPENED = LocalDateTime.of(2026, 12, 5, 8, 0);
+    private static final LocalDateTime FIVE_RESET = FIVE_OPENED.plusHours(5);
+    private static final LocalDateTime WEEK_OPENED = LocalDateTime.of(2026, 11, 30, 10, 30);
+    private static final LocalDateTime WEEK_RESET = WEEK_OPENED.plusDays(7);
 
     @Mock
     private LlmProviderRepository llmProviderRepository;
@@ -51,10 +57,12 @@ class LlmUsageQueryServiceTest {
     private UsageQuotaRepository quotaRepository;
     @Mock
     private UsageTotalsService totalsService;
+    @Mock
+    private UsageWindowService windowService;
 
     private LlmUsageQueryService service() {
         return new LlmUsageQueryService(llmProviderRepository, quotaRepository, totalsService,
-                Clock.fixed(NOW.toInstant(UTC), UTC));
+                windowService, Clock.fixed(NOW.toInstant(UTC), UTC));
     }
 
     private static UsageSum zero() {
@@ -85,6 +93,12 @@ class LlmUsageQueryServiceTest {
         }
     }
 
+    private void givenActiveWindows() {
+        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_OPENED, FIVE_RESET, true),
+                UsageWindowKind.WEEK, new WindowState(WEEK_OPENED, WEEK_RESET, true)));
+    }
+
     private static LlmProvider provider(UUID userId, UUID id, String name) {
         return LlmProvider.builder().id(id).userId(userId).name(name)
                 .providerType(LlmProviderType.OPENAI_COMPATIBLE).enabled(true).build();
@@ -95,7 +109,7 @@ class LlmUsageQueryServiceTest {
     }
 
     @Test
-    @DisplayName("BYOK — перспектива USER с точками, токенами и запросами; платформенный не адресуем")
+    @DisplayName("BYOK — перспектива USER, якорь и момент сброса; платформенный не адресуем")
     void buildsBothPerspectives() {
         UUID byokId = UUID.randomUUID();
         UUID platformId = UUID.randomUUID();
@@ -112,17 +126,19 @@ class LlmUsageQueryServiceTest {
         stubTotals(List.of(byokId, platformId), Map.of(
                 byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(new BigDecimal("2.5"), 300, 7)),
                 platformId, totalsOf(UsageWindowKind.WEEK, new UsageSum(new BigDecimal("4"), 400, 2))));
+        givenActiveWindows();
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
         assertEquals(2, result.size());
+        verify(windowService, times(1)).states(USER_ID, NOW);
 
         LlmUsageResponse byokUsage = result.get(0);
         assertEquals(byokId, byokUsage.llmProviderId());
         assertEquals(AgentLlmResponse.Source.USER, byokUsage.source());
         LlmUsageResponse.WindowUsage fiveHours = window(byokUsage, UsageWindowKind.FIVE_HOURS);
-        assertEquals(LocalDateTime.of(2026, 12, 5, 5, 30), fiveHours.windowStart(),
-                "начало окна — WindowBounds от текущего момента");
+        assertEquals(FIVE_OPENED, fiveHours.windowStart(), "начало окна — его якорь");
+        assertEquals(FIVE_RESET, fiveHours.resetAt(), "момент сброса — якорь плюс длительность");
         assertEquals(0, fiveHours.points().compareTo(new BigDecimal("2.5")), fiveHours.points().toString());
         assertEquals(300L, fiveHours.tokens());
         assertEquals(7L, fiveHours.requests());
@@ -131,7 +147,8 @@ class LlmUsageQueryServiceTest {
         assertEquals(0, fiveHours.quotas().get(0).remaining().compareTo(new BigDecimal("97.5")));
 
         LlmUsageResponse.WindowUsage week = window(byokUsage, UsageWindowKind.WEEK);
-        assertEquals(LocalDateTime.of(2026, 11, 28, 10, 30), week.windowStart());
+        assertEquals(WEEK_OPENED, week.windowStart());
+        assertEquals(WEEK_RESET, week.resetAt());
         assertTrue(week.quotas().isEmpty(), "недельной квоты у BYOK нет");
 
         LlmUsageResponse platformUsage = result.get(1);
@@ -146,7 +163,29 @@ class LlmUsageQueryServiceTest {
     }
 
     @Test
-    @DisplayName("вью отдаёт оба скользящих окна и считает каждое через UsageTotalsService")
+    @DisplayName("неактивные окна — ни начала, ни момента сброса")
+    void inactiveWindowHasNoAnchorOrReset() {
+        UUID byokId = UUID.randomUUID();
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
+                .thenReturn(List.of(provider(USER_ID, byokId, "my-openrouter")));
+        when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(
+                SystemSkillBootstrap.SYSTEM_USER_ID)).thenReturn(List.of());
+        when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
+        stubTotals(List.of(byokId), Map.of(byokId, totalsOf(UsageWindowKind.FIVE_HOURS, zero())));
+        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                UsageWindowKind.FIVE_HOURS, new WindowState(null, null, false),
+                UsageWindowKind.WEEK, new WindowState(null, null, false)));
+
+        List<LlmUsageResponse> result = service().usageForUser(USER_ID);
+
+        for (LlmUsageResponse.WindowUsage window : result.get(0).windows()) {
+            assertNull(window.windowStart(), window.window().name());
+            assertNull(window.resetAt(), window.window().name());
+        }
+    }
+
+    @Test
+    @DisplayName("вью отдаёт оба окна и считает каждое через UsageTotalsService")
     void everyWindowKindIsRead() {
         UUID byokId = UUID.randomUUID();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
@@ -156,6 +195,7 @@ class LlmUsageQueryServiceTest {
         when(quotaRepository.findAllByProviderIdIn(any())).thenReturn(List.of());
         stubTotals(List.of(byokId),
                 Map.of(byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(BigDecimal.ONE, 10, 1))));
+        givenActiveWindows();
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -164,11 +204,12 @@ class LlmUsageQueryServiceTest {
         for (UsageWindowKind window : UsageWindowKind.values()) {
             verify(totalsService).totalsByProvider(USER_ID, List.of(byokId), window);
         }
+        verify(windowService, times(1)).states(USER_ID, NOW);
         verifyNoMoreInteractions(totalsService);
     }
 
     @Test
-    @DisplayName("несколько платформенных провайдеров — отдельный субъект, но один батч на окно")
+    @DisplayName("несколько платформенных провайдеров — отдельный субъект, но один батч и одно состояние")
     void everyEnabledPlatformProviderIsItsOwnSubject() {
         LlmProvider first = provider(SystemSkillBootstrap.SYSTEM_USER_ID, UUID.randomUUID(), "platform");
         LlmProvider second = provider(SystemSkillBootstrap.SYSTEM_USER_ID, UUID.randomUUID(), "platform-images");
@@ -182,6 +223,7 @@ class LlmUsageQueryServiceTest {
         stubTotals(List.of(first.getId(), second.getId()), Map.of(
                 first.getId(), totalsOf(UsageWindowKind.FIVE_HOURS, zero()),
                 second.getId(), totalsOf(UsageWindowKind.FIVE_HOURS, zero())));
+        givenActiveWindows();
 
         List<LlmUsageResponse> result = service().usageForUser(USER_ID);
 
@@ -191,13 +233,14 @@ class LlmUsageQueryServiceTest {
                 "платформенный провайдер не адресуем");
         assertEquals(List.of(AgentLlmResponse.Source.PLATFORM, AgentLlmResponse.Source.PLATFORM),
                 result.stream().map(LlmUsageResponse::source).toList());
+        verify(windowService, times(1)).states(USER_ID, NOW);
         verify(totalsService, times(UsageWindowKind.values().length)).totalsByProvider(
                 eq(USER_ID), eq(List.of(first.getId(), second.getId())), any());
         verifyNoMoreInteractions(totalsService);
     }
 
     @Test
-    @DisplayName("снапшот для коннектора повторяет ту же вью, включая точки и квоты")
+    @DisplayName("снапшот для коннектора повторяет ту же вью, включая якорь и квоты")
     void snapshotMirrorsTheView() {
         UUID byokId = UUID.randomUUID();
         when(llmProviderRepository.findAllByUserIdOrderByCreatedAtDesc(USER_ID))
@@ -209,12 +252,14 @@ class LlmUsageQueryServiceTest {
                         .window(UsageWindowKind.FIVE_HOURS).limitAmount(10L).build()));
         stubTotals(List.of(byokId),
                 Map.of(byokId, totalsOf(UsageWindowKind.FIVE_HOURS, new UsageSum(new BigDecimal("3"), 30, 3))));
+        givenActiveWindows();
 
         var snapshot = service().usageForUserSnapshot(USER_ID);
 
         assertEquals(1, snapshot.size());
         var fiveHours = snapshot.get(0).windows().stream()
                 .filter(w -> w.window() == UsageWindowKind.FIVE_HOURS).findFirst().orElseThrow();
+        assertEquals(FIVE_OPENED, fiveHours.windowStart(), "снапшот отдаёт тот же якорь");
         assertEquals(0, fiveHours.points().compareTo(new BigDecimal("3")));
         assertEquals(30L, fiveHours.tokens());
         assertEquals(3L, fiveHours.requests());

@@ -7,9 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.UsageResource;
-import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
-import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -63,51 +61,6 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                      @Param("rubPerUsd") BigDecimal rubPerUsd,
                      @Param("occurredAt") LocalDateTime occurredAt,
                      @Param("payer") String payer);
-
-    /**
-     * Journal tail of a provider over {@code [from, to)}: the part of a sliding window that no whole
-     * bucket covers. Points and tokens are the same quantities the counters accumulate, so a window
-     * is buckets plus this tail. The bounds are half-open on purpose — the tail ends exactly where
-     * the first full bucket begins.
-     */
-    @Query(value = """
-            SELECT COALESCE(SUM(points), 0) AS points,
-                   COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
-                       AS tokens,
-                   COUNT(*) AS requests
-            FROM usage_log
-            WHERE user_id = :userId
-              AND provider_id = :providerId
-              AND resource = 'LLM'
-              AND created_at >= :from AND created_at < :to
-            """, nativeQuery = true)
-    UsageSumProjection sumByProvider(@Param("userId") UUID userId,
-                                     @Param("providerId") UUID providerId,
-                                     @Param("from") LocalDateTime from,
-                                     @Param("to") LocalDateTime to);
-
-    /**
-     * Journal tail of several providers in one grouped query — the usage view's batch. The bounds are
-     * half-open, like the single-scope tail; {@code providerIds} must be non-empty.
-     */
-    @Query("""
-            SELECT u.providerId AS providerId,
-                   COALESCE(SUM(u.points), 0) AS points,
-                   COALESCE(SUM(u.inputTokens + u.outputTokens + COALESCE(u.cacheWriteTokens, 0)), 0)
-                       AS tokens,
-                   COUNT(u) AS requests
-            FROM UsageLog u
-            WHERE u.userId = :userId
-              AND u.providerId IN :providerIds
-              AND u.resource = :resource
-              AND u.createdAt >= :from AND u.createdAt < :to
-            GROUP BY u.providerId
-            """)
-    List<ProviderUsageSumProjection> sumByProviders(@Param("userId") UUID userId,
-                                                    @Param("providerIds") Collection<UUID> providerIds,
-                                                    @Param("resource") UsageResource resource,
-                                                    @Param("from") LocalDateTime from,
-                                                    @Param("to") LocalDateTime to);
 
     /**
      * Token spend of the given runs, LLM rows only: a tool charge carries no tokens and counting it
