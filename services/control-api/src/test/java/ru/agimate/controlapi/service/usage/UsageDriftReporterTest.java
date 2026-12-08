@@ -27,6 +27,7 @@ import ru.agimate.controlapi.database.repositories.UsageWindowRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -136,6 +137,45 @@ class UsageDriftReporterTest {
             assertEquals(0, reporter.report(FROM, NOW));
             assertTrue(warnMessages().isEmpty(), warnMessages());
         }
+
+        @Test
+        @DisplayName("запись журнала ровно на якоре уже входит в окно")
+        void journalAtAnchorIsCounted() {
+            balances(balance(UsageWindowKind.WEEK, new BigDecimal("5.000000"), 10L));
+            anchors(window(UsageWindowKind.WEEK));
+            journal(journalRow(new BigDecimal("5.000000"), 4, 6, ANCHOR));
+
+            assertEquals(0, reporter.report(FROM, NOW));
+            assertTrue(warnMessages().isEmpty(), warnMessages());
+        }
+
+        @Test
+        @DisplayName("cacheWriteTokens входит в сумму токенов")
+        void cacheWriteTokensAreCounted() {
+            balances(balance(UsageWindowKind.WEEK, new BigDecimal("5.000000"), 9L));
+            anchors(window(UsageWindowKind.WEEK));
+            journal(journalRow(USER_ID, new BigDecimal("5.000000"), 4, 3, 2, ANCHOR.plusMinutes(5)));
+
+            assertEquals(0, reporter.report(FROM, NOW));
+            assertTrue(warnMessages().isEmpty(), warnMessages());
+        }
+
+        @Test
+        @DisplayName("битая строка не обрывает отчёт об остальных")
+        void badRowDoesNotStopTheRest() {
+            UUID brokenUser = UUID.randomUUID();
+            UUID driftedUser = UUID.randomUUID();
+            balances(
+                    balance(UUID.randomUUID(), brokenUser, UsageWindowKind.WEEK, null, 1L),
+                    balance(UUID.randomUUID(), driftedUser, UsageWindowKind.WEEK,
+                            new BigDecimal("5.000000"), 10L));
+            anchors(window(brokenUser, UsageWindowKind.WEEK), window(driftedUser, UsageWindowKind.WEEK));
+            journal(journalRow(driftedUser, new BigDecimal("4.000000"), 4, 6, null,
+                    ANCHOR.plusMinutes(5)));
+
+            assertEquals(1, reporter.report(FROM, NOW));
+            assertTrue(warnMessages().contains("Failed to compare"), warnMessages());
+        }
     }
 
     @Nested
@@ -163,6 +203,28 @@ class UsageDriftReporterTest {
 
             verify(logRepository, never()).findByUserIdInAndCreatedAtGreaterThanEqual(anyCollection(), any());
         }
+
+        @Test
+        @DisplayName("журнал читается от минимального якоря среди пользователей")
+        void journalReadStartsAtMinimumAnchor() {
+            UUID otherUser = UUID.randomUUID();
+            LocalDateTime otherAnchor = ANCHOR.minusHours(2);
+            balances(
+                    balance(BALANCE_ID, USER_ID, UsageWindowKind.WEEK,
+                            new BigDecimal("5.000000"), 10L),
+                    balance(UUID.randomUUID(), otherUser, UsageWindowKind.WEEK,
+                            new BigDecimal("3.000000"), 5L));
+            anchors(window(USER_ID, UsageWindowKind.WEEK), window(otherUser, UsageWindowKind.WEEK, otherAnchor));
+            journal(
+                    journalRow(USER_ID, new BigDecimal("5.000000"), 4, 6, null, ANCHOR.plusMinutes(5)),
+                    journalRow(otherUser, new BigDecimal("3.000000"), 2, 3, null,
+                            otherAnchor.plusMinutes(5)));
+
+            assertEquals(0, reporter.report(FROM, NOW));
+
+            verify(logRepository).findByUserIdInAndCreatedAtGreaterThanEqual(
+                    Set.of(USER_ID, otherUser), otherAnchor);
+        }
     }
 
     private void balances(UsageBalance... rows) {
@@ -186,9 +248,14 @@ class UsageDriftReporterTest {
     }
 
     private static UsageBalance balance(UsageWindowKind window, BigDecimal points, long tokens) {
+        return balance(BALANCE_ID, USER_ID, window, points, tokens);
+    }
+
+    private static UsageBalance balance(UUID id, UUID userId, UsageWindowKind window,
+                                        BigDecimal points, long tokens) {
         return UsageBalance.builder()
-                .id(BALANCE_ID)
-                .userId(USER_ID)
+                .id(id)
+                .userId(userId)
                 .window(window)
                 .payer(UsagePayer.PLATFORM)
                 .resource(UsageResource.LLM)
@@ -201,16 +268,29 @@ class UsageDriftReporterTest {
     }
 
     private static UsageWindow window(UsageWindowKind window) {
+        return window(USER_ID, window, ANCHOR);
+    }
+
+    private static UsageWindow window(UUID userId, UsageWindowKind window) {
+        return window(userId, window, ANCHOR);
+    }
+
+    private static UsageWindow window(UUID userId, UsageWindowKind window, LocalDateTime openedAt) {
         return UsageWindow.builder()
-                .userId(USER_ID)
+                .userId(userId)
                 .window(window)
-                .openedAt(ANCHOR)
+                .openedAt(openedAt)
                 .build();
     }
 
     private static UsageLog journalRow(BigDecimal points, int input, int output, LocalDateTime at) {
+        return journalRow(USER_ID, points, input, output, null, at);
+    }
+
+    private static UsageLog journalRow(UUID userId, BigDecimal points, int input, int output,
+                                       Integer cacheWrite, LocalDateTime at) {
         UsageLog row = UsageLog.builder()
-                .userId(USER_ID)
+                .userId(userId)
                 .agentId(AGENT_ID)
                 .resource(UsageResource.LLM)
                 .providerId(PROVIDER_ID)
@@ -219,6 +299,7 @@ class UsageDriftReporterTest {
                 .payer(UsagePayer.PLATFORM)
                 .inputTokens(input)
                 .outputTokens(output)
+                .cacheWriteTokens(cacheWrite)
                 .points(points)
                 .build();
         row.setCreatedAt(at);

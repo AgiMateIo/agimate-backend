@@ -3,6 +3,7 @@ package ru.agimate.controlapi.service.usage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.entities.UsageBalance;
 import ru.agimate.controlapi.database.entities.UsageLog;
@@ -33,7 +34,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class UsageDriftReporter {
 
     private final UsageBalanceRepository balanceRepository;
@@ -42,6 +43,7 @@ public class UsageDriftReporter {
 
     /** @return the number of balance rows that disagreed with the journal */
     public int report(LocalDateTime from, LocalDateTime now) {
+        // Membership is defined by the anchor, not an upper bound, which is why `now` is unused.
         List<UsageBalance> balances = balanceRepository.findByUpdatedAtGreaterThanEqual(from);
         if (balances.isEmpty()) {
             return 0;
@@ -77,13 +79,21 @@ public class UsageDriftReporter {
             if (anchor == null) {
                 continue;
             }
-            JournalSum sum = JournalSum.of(journal.getOrDefault(SliceKey.of(balance), List.of()), anchor);
-            if (!sum.matches(balance)) {
-                mismatches++;
-                log.warn("Usage balance {} drift: {} (user {}, window {}) holds {} points / {} tokens, "
-                                + "journal since {} has {} / {}",
-                        balance.getId(), scope(balance), balance.getUserId(), balance.getWindow(),
-                        balance.getPoints(), balance.getTokens(), anchor, sum.points(), sum.tokens());
+            // One malformed row must not abort the report of the rest.
+            try {
+                JournalSum sum = JournalSum.of(journal.getOrDefault(SliceKey.of(balance), List.of()),
+                        anchor);
+                if (!sum.matches(balance)) {
+                    mismatches++;
+                    log.warn("Usage balance {} drift: {} (user {}, window {}) holds {} points / {} "
+                                    + "tokens, journal since {} has {} / {}",
+                            balance.getId(), scope(balance), balance.getUserId(), balance.getWindow(),
+                            balance.getPoints(), balance.getTokens(), anchor, sum.points(),
+                            sum.tokens());
+                }
+            } catch (Exception e) {
+                log.warn("Failed to compare usage balance {} with the journal: {}",
+                        balance.getId(), e.getClass().getSimpleName());
             }
         }
         return mismatches;

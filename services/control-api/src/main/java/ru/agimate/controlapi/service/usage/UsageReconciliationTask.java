@@ -11,8 +11,8 @@ import java.time.LocalDateTime;
 
 /**
  * Hourly upkeep of usage accounting: recover charges the meter never got to write, then report
- * balances that drifted from the journal. Each phase has its own try/catch — an idle database must
- * not also stop the sweep.
+ * balances that drifted from the journal. Each phase has its own try/catch — a failure in one must
+ * not stop the other.
  */
 @Slf4j
 @Component
