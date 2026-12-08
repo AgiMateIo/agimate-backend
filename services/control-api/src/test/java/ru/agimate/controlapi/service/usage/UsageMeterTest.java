@@ -31,7 +31,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -407,36 +406,6 @@ class UsageMeterTest {
             verifyLlmJournal(100, 20, 50, 30, new BigDecimal("1.500000"), PricingMode.ESTIMATE,
                     null, null, NOW, UsagePayer.USER);
             verifyLlmBucket(150L, new BigDecimal("1.500000"), BUCKET, UsagePayer.USER);
-        }
-
-        @Test
-        @DisplayName("провайдер не указан в отчёте — payer USER")
-        void missingProviderFallsBackToTheUser() {
-            // The record rejects a null provider, so the report itself is mocked to reach the guard.
-            LlmUsageReport report = mock(LlmUsageReport.class);
-            when(report.callId()).thenReturn(CALL_ID);
-            when(report.runId()).thenReturn(RUN_ID);
-            when(report.agentId()).thenReturn(AGENT_ID);
-            when(report.userId()).thenReturn(USER_ID);
-            when(report.model()).thenReturn(MODEL);
-            when(report.purpose()).thenReturn(LlmPurpose.CHAT);
-            when(report.inputTokens()).thenReturn(100);
-            when(report.outputTokens()).thenReturn(20);
-            when(report.cacheReadTokens()).thenReturn(50);
-            when(report.cacheWriteTokens()).thenReturn(30);
-            when(llmPricer.llmPrice(null, MODEL)).thenReturn(price(PricingMode.ESTIMATE));
-            journalInsertReturns(1);
-
-            meter.recordLlm(report);
-
-            verify(logRepository).insertCharge(
-                    eq(CALL_ID), eq(RUN_ID), eq(AGENT_ID), eq(USER_ID), isNull(), eq(MODEL),
-                    eq(100), eq(20), eq(50), eq(30),
-                    eq("LLM"), eq(LlmPurpose.CHAT.name()), isNull(), isNull(), isNull(),
-                    eq(new BigDecimal("1.500000")), eq(PricingMode.ESTIMATE.name()), isNull(), isNull(),
-                    eq(NOW), eq(UsagePayer.USER.name()));
-            verify(counterRepository).increment(null, "LLM", LlmPurpose.CHAT.name(), null, null,
-                    USER_ID, BUCKET, new BigDecimal("1.500000"), 150L, 1, UsagePayer.USER.name());
         }
 
         @Test

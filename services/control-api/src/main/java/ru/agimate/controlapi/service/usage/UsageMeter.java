@@ -44,11 +44,9 @@ public class UsageMeter {
     public boolean recordLlm(LlmUsageReport report) {
         LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : LocalDateTime.now(clock);
         // Derived here rather than passed in: no caller has to decide who pays, and none can forget.
-        UsagePayer payer = report.providerId() == null
-                ? warnAndUser("no provider on the LLM report")
-                : providerRepository.findById(report.providerId())
-                        .map(p -> LlmProviderService.isPlatform(p) ? UsagePayer.PLATFORM : UsagePayer.USER)
-                        .orElseGet(() -> warnAndUser("provider " + report.providerId() + " is gone"));
+        UsagePayer payer = providerRepository.findById(report.providerId())
+                .map(p -> LlmProviderService.isPlatform(p) ? UsagePayer.PLATFORM : UsagePayer.USER)
+                .orElseGet(() -> warnAndUser("provider " + report.providerId() + " is gone"));
         LlmPrice price = llmPricer.llmPrice(report.providerId(), report.model());
         Points points = price.pointsFor(report.inputTokens(), report.outputTokens(),
                 orZero(report.cacheReadTokens()), orZero(report.cacheWriteTokens()));
@@ -72,7 +70,7 @@ public class UsageMeter {
                 null, null, null,
                 report.inputTokens(), report.outputTokens(),
                 report.cacheReadTokens(), report.cacheWriteTokens(),
-                points, mode, costRub, rubPerUsd, payer, occurredAt));
+                points, mode, costRub, rubPerUsd, occurredAt, payer));
     }
 
     /**
@@ -91,7 +89,7 @@ public class UsageMeter {
                 UsageResource.TOOL, null, null, null,
                 report.connectorCode(), report.toolName(), connectionId(report.connectionId()),
                 0, 0, null, null,
-                price.points(), price.mode(), null, null, UsagePayer.PLATFORM, occurredAt));
+                price.points(), price.mode(), null, null, occurredAt, UsagePayer.PLATFORM));
     }
 
     /**

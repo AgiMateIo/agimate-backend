@@ -33,6 +33,6 @@ record UsageCharge(
         PricingMode pricingMode,
         BigDecimal costRub,
         BigDecimal rubPerUsd,
-        UsagePayer payer,
-        LocalDateTime occurredAt) {
+        LocalDateTime occurredAt,
+        UsagePayer payer) {
 }

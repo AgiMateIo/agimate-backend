@@ -23,8 +23,9 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
      * Adds one report to its bucket: inserts the first row or accumulates into the existing one.
      * The conflict target is the named {@code uq_usage_counters_key} ({@code UNIQUE NULLS NOT
      * DISTINCT}), which JPA cannot express as a {@code @Table} constraint. Enums arrive as names.
-     * The payer is set on insert only: one key always has one payer, because provider ownership
-     * never changes, so the conflict update leaves it alone.
+     * The payer is set on insert only: one payer per key from this release on, because provider
+     * ownership never changes. Buckets written before the migration keep {@code USER} — a
+     * {@code PLATFORM} charge that lands in one of them does not flip it.
      */
     @Modifying
     @Query(value = """
