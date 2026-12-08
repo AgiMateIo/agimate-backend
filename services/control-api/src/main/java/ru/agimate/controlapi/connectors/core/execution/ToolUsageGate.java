@@ -68,7 +68,7 @@ public class ToolUsageGate {
         return "Tool call not allowed: the usage limit for this tool is exhausted"
                 + (window == null ? "" : " in the "
                         + (window == UsageWindowKind.WEEK ? "weekly" : "five-hour") + " window")
-                + ". It frees up as older usage ages out.";
+                + ". It frees up when the current window resets.";
     }
 
     /** A row with zero points is a deliberate free call: nothing to check, nothing to charge. */

@@ -81,7 +81,7 @@ class ToolUsageGateTest {
         Optional<String> refusal = gate.check(log());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted. "
-                + "It frees up as older usage ages out."), refusal);
+                + "It frees up when the current window resets."), refusal);
         assertFalse(refusal.orElseThrow().contains("исчерпан"), refusal.orElseThrow());
         verify(planEnforcer).checkTool(USER_ID, CONNECTOR, TOOL);
     }
@@ -94,7 +94,7 @@ class ToolUsageGateTest {
                 .when(planEnforcer).checkTool(any(), any(), any());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"
-                        + " in the weekly window. It frees up as older usage ages out."),
+                        + " in the weekly window. It frees up when the current window resets."),
                 gate.check(log()));
     }
 
@@ -106,7 +106,7 @@ class ToolUsageGateTest {
                 .when(planEnforcer).checkTool(any(), any(), any());
 
         assertEquals(Optional.of("Tool call not allowed: the usage limit for this tool is exhausted"
-                        + " in the five-hour window. It frees up as older usage ages out."),
+                        + " in the five-hour window. It frees up when the current window resets."),
                 gate.check(log()));
     }
 
