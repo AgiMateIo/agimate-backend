@@ -8,7 +8,7 @@ import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@DisplayName("Скользящее окно: длительность по типу")
+@DisplayName("Окно учёта: длительность по типу")
 class UsageWindowKindTest {
 
     @Test
