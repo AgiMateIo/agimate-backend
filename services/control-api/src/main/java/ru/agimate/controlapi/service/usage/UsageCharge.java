@@ -2,6 +2,7 @@ package ru.agimate.controlapi.service.usage;
 
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.PricingMode;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
@@ -32,5 +33,6 @@ record UsageCharge(
         PricingMode pricingMode,
         BigDecimal costRub,
         BigDecimal rubPerUsd,
+        UsagePayer payer,
         LocalDateTime occurredAt) {
 }

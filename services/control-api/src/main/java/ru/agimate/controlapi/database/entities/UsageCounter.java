@@ -14,6 +14,7 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
@@ -77,4 +78,9 @@ public class UsageCounter extends BaseEntity {
 
     @Column(name = "requests", nullable = false)
     private Integer requests;
+
+    /** Who paid for the bucket; the plan sums only {@link UsagePayer#PLATFORM} rows. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payer", nullable = false, columnDefinition = "TEXT")
+    private UsagePayer payer;
 }

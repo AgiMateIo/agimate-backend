@@ -23,14 +23,16 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
      * Adds one report to its bucket: inserts the first row or accumulates into the existing one.
      * The conflict target is the named {@code uq_usage_counters_key} ({@code UNIQUE NULLS NOT
      * DISTINCT}), which JPA cannot express as a {@code @Table} constraint. Enums arrive as names.
+     * The payer is set on insert only: one key always has one payer, because provider ownership
+     * never changes, so the conflict update leaves it alone.
      */
     @Modifying
     @Query(value = """
             INSERT INTO usage_counters
                 (provider_id, resource, model_purpose, connector_code, tool_name, user_id,
-                 bucket_start, points, tokens, requests)
+                 bucket_start, points, tokens, requests, payer)
             VALUES (:providerId, :resource, :modelPurpose, :connectorCode, :toolName, :userId,
-                    :bucketStart, :points, :tokens, :requests)
+                    :bucketStart, :points, :tokens, :requests, :payer)
             ON CONFLICT ON CONSTRAINT uq_usage_counters_key DO UPDATE SET
                 points = usage_counters.points + EXCLUDED.points,
                 tokens = usage_counters.tokens + EXCLUDED.tokens,
@@ -46,7 +48,8 @@ public interface UsageCounterRepository extends JpaRepository<UsageCounter, UUID
                    @Param("bucketStart") LocalDateTime bucketStart,
                    @Param("points") BigDecimal points,
                    @Param("tokens") long tokens,
-                   @Param("requests") int requests);
+                   @Param("requests") int requests,
+                   @Param("payer") String payer);
 
     /** Whole-provider spend; {@code from}/{@code to} are inclusive bucket starts. */
     @Query(value = """

@@ -34,12 +34,12 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                                    input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                                    resource, model_purpose, connector_code, tool_name, connection_id,
                                    points, pricing_mode, cost_rub, rub_per_usd,
-                                   created_at, updated_at)
+                                   created_at, updated_at, payer)
             VALUES (:callId, :runId, :agentId, :userId, :providerId, :model,
                     :inputTokens, :outputTokens, :cacheReadTokens, :cacheWriteTokens,
                     :resource, :modelPurpose, :connectorCode, :toolName, :connectionId,
                     :points, :pricingMode, :costRub, :rubPerUsd,
-                    :occurredAt, :occurredAt)
+                    :occurredAt, :occurredAt, :payer)
             ON CONFLICT (call_id) DO NOTHING
             """, nativeQuery = true)
     int insertCharge(@Param("callId") String callId,
@@ -61,7 +61,8 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
                      @Param("pricingMode") String pricingMode,
                      @Param("costRub") BigDecimal costRub,
                      @Param("rubPerUsd") BigDecimal rubPerUsd,
-                     @Param("occurredAt") LocalDateTime occurredAt);
+                     @Param("occurredAt") LocalDateTime occurredAt,
+                     @Param("payer") String payer);
 
     /**
      * Journal tail of a provider over {@code [from, to)}: the part of a sliding window that no whole

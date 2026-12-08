@@ -1,12 +1,16 @@
 package ru.agimate.controlapi.service.usage;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.enums.PricingMode;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.UsageCounterRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
+import ru.agimate.controlapi.service.LlmProviderService;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -19,12 +23,14 @@ import java.util.UUID;
  * one transaction. The journal insert is the idempotency gate — the bucket is touched only when it
  * inserted a new row, so a replayed call is never counted twice.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UsageMeter {
 
     private final UsageLogRepository logRepository;
     private final UsageCounterRepository counterRepository;
+    private final LlmProviderRepository providerRepository;
     private final LlmPricer llmPricer;
     private final ToolPricer toolPricer;
     private final MoneyToPoints moneyToPoints;
@@ -37,6 +43,12 @@ public class UsageMeter {
     @Transactional
     public boolean recordLlm(LlmUsageReport report) {
         LocalDateTime occurredAt = report.occurredAt() != null ? report.occurredAt() : LocalDateTime.now(clock);
+        // Derived here rather than passed in: no caller has to decide who pays, and none can forget.
+        UsagePayer payer = report.providerId() == null
+                ? warnAndUser("no provider on the LLM report")
+                : providerRepository.findById(report.providerId())
+                        .map(p -> LlmProviderService.isPlatform(p) ? UsagePayer.PLATFORM : UsagePayer.USER)
+                        .orElseGet(() -> warnAndUser("provider " + report.providerId() + " is gone"));
         LlmPrice price = llmPricer.llmPrice(report.providerId(), report.model());
         Points points = price.pointsFor(report.inputTokens(), report.outputTokens(),
                 orZero(report.cacheReadTokens()), orZero(report.cacheWriteTokens()));
@@ -60,7 +72,7 @@ public class UsageMeter {
                 null, null, null,
                 report.inputTokens(), report.outputTokens(),
                 report.cacheReadTokens(), report.cacheWriteTokens(),
-                points, mode, costRub, rubPerUsd, occurredAt));
+                points, mode, costRub, rubPerUsd, payer, occurredAt));
     }
 
     /**
@@ -79,7 +91,7 @@ public class UsageMeter {
                 UsageResource.TOOL, null, null, null,
                 report.connectorCode(), report.toolName(), connectionId(report.connectionId()),
                 0, 0, null, null,
-                price.points(), price.mode(), null, null, occurredAt));
+                price.points(), price.mode(), null, null, UsagePayer.PLATFORM, occurredAt));
     }
 
     /**
@@ -96,7 +108,7 @@ public class UsageMeter {
                 charge.cacheReadTokens(), charge.cacheWriteTokens(),
                 charge.resource().name(), purpose, charge.connectorCode(), charge.toolName(),
                 charge.connectionId(), charge.points().toBigDecimal(), charge.pricingMode().name(),
-                charge.costRub(), charge.rubPerUsd(), charge.occurredAt());
+                charge.costRub(), charge.rubPerUsd(), charge.occurredAt(), charge.payer().name());
         if (inserted == 0) {
             return true;
         }
@@ -104,8 +116,17 @@ public class UsageMeter {
         long tokens = (long) charge.inputTokens() + charge.outputTokens() + orZero(charge.cacheWriteTokens());
         counterRepository.increment(charge.providerId(), charge.resource().name(), purpose,
                 charge.connectorCode(), charge.toolName(), charge.userId(), bucketStart,
-                charge.points().toBigDecimal(), tokens, 1);
+                charge.points().toBigDecimal(), tokens, 1, charge.payer().name());
         return false;
+    }
+
+    /**
+     * An unknown payer never fails a charge: the call has already happened, and the honest answer
+     * is that the user's own key paid for it. The row leaves the plan, and the log keeps the id.
+     */
+    private static UsagePayer warnAndUser(String reason) {
+        log.warn("Usage payer falls back to USER: {}", reason);
+        return UsagePayer.USER;
     }
 
     /** The tool call log carries the connection id as text; a malformed one must not fail billing. */

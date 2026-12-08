@@ -16,6 +16,7 @@ import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.PricingMode;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.math.BigDecimal;
@@ -111,4 +112,9 @@ public class UsageLog extends BaseEntity {
     /** The exchange rate used to convert {@link #costRub} into points, kept for reproducibility. */
     @Column(name = "rub_per_usd", precision = 20, scale = 6)
     private BigDecimal rubPerUsd;
+
+    /** Who paid for the call; the plan sums only {@link UsagePayer#PLATFORM} rows. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payer", nullable = false, columnDefinition = "TEXT")
+    private UsagePayer payer;
 }
