@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.service.usage.plan;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.BadRequestStatusException;
@@ -95,7 +96,7 @@ public class UsagePlanService {
     }
 
     public List<PlanView> list() {
-        List<UsagePlan> plans = planRepository.findAll();
+        List<UsagePlan> plans = planRepository.findAll(Sort.by("code"));
         if (plans.isEmpty()) {
             return List.of();
         }
@@ -177,14 +178,15 @@ public class UsagePlanService {
     }
 
     private void validate(PlanLimits limits, List<PlanCapSpec> caps) {
-        if (limits.fiveHours() == null || limits.week() == null) {
+        if (limits == null || limits.fiveHours() == null || limits.week() == null) {
             throw new BadRequestStatusException("Both window limits are required");
         }
         if (limits.fiveHours().signum() <= 0 || limits.week().signum() <= 0) {
             throw new BadRequestStatusException("Plan limits must be positive");
         }
         Set<CapKey> seen = new HashSet<>();
-        for (PlanCapSpec cap : caps) {
+        for (PlanCapSpec cap : caps == null ? List.<PlanCapSpec>of() : caps) {
+            validateCapShape(cap);
             if (cap.limitPoints() == null || cap.limitPoints().signum() <= 0) {
                 throw new BadRequestStatusException("Cap limits must be positive");
             }
@@ -196,6 +198,39 @@ public class UsagePlanService {
                 throw new BadRequestStatusException("Cap exceeds the limit of its window");
             }
         }
+    }
+
+    /** The shape of {@code chk_usage_plan_limits_shape}, checked here so a bad body is a 400. */
+    private static void validateCapShape(PlanCapSpec cap) {
+        if (cap == null) {
+            throw new BadRequestStatusException("A cap entry is required");
+        }
+        if (cap.window() == null) {
+            throw new BadRequestStatusException("A cap window is required");
+        }
+        if (cap.resource() == null) {
+            throw new BadRequestStatusException("A cap resource is required");
+        }
+        if (isBlank(cap.modelPurpose()) || isBlank(cap.connectorCode()) || isBlank(cap.toolName())) {
+            throw new BadRequestStatusException("Cap names must not be blank");
+        }
+        if (cap.resource() == UsageResource.LLM
+                && (cap.connectorCode() != null || cap.toolName() != null)) {
+            throw new BadRequestStatusException("An LLM cap cannot name a connector or a tool");
+        }
+        if (cap.resource() == UsageResource.TOOL) {
+            if (cap.modelPurpose() != null) {
+                throw new BadRequestStatusException("A tool cap cannot name a model purpose");
+            }
+            if ((cap.connectorCode() == null) != (cap.toolName() == null)) {
+                throw new BadRequestStatusException(
+                        "A tool cap must name both a connector and a tool, or neither");
+            }
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value != null && value.isBlank();
     }
 
     private static PlanLimits limitsOf(List<UsagePlanLimit> rows) {

@@ -9,6 +9,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Sort;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
@@ -31,6 +32,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -191,6 +193,110 @@ class UsagePlanServiceTest {
         }
 
         @Test
+        @DisplayName("отсутствующие лимиты окон — 400")
+        void missingLimitsRejected() {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro", null, List.of())));
+
+            assertEquals("Both window limits are required", error.getMessage());
+            verifyNoInteractions(planRepository, limitRepository, userPlanRepository);
+        }
+
+        @Test
+        @DisplayName("пустой элемент в списке потолков — 400")
+        void nullCapRejected() {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
+                            Arrays.asList((PlanCapSpec) null))));
+
+            assertEquals("A cap entry is required", error.getMessage());
+        }
+
+        @Test
+        @DisplayName("потолок без окна — 400")
+        void capWithoutWindowRejected() {
+            assertRejected(new PlanCapSpec(null, new BigDecimal("10"), UsageResource.LLM,
+                    "CHAT", null, null), "A cap window is required");
+        }
+
+        @Test
+        @DisplayName("потолок без ресурса — 400")
+        void capWithoutResourceRejected() {
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"), null,
+                    null, null, null), "A cap resource is required");
+        }
+
+        @Test
+        @DisplayName("LLM-потолок с коннектором или инструментом — 400")
+        void llmCapWithToolSliceRejected() {
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.LLM, "CHAT", "web", null),
+                    "An LLM cap cannot name a connector or a tool");
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.LLM, "CHAT", null, "web_search"),
+                    "An LLM cap cannot name a connector or a tool");
+        }
+
+        @Test
+        @DisplayName("TOOL-потолок с назначением модели — 400")
+        void toolCapWithModelPurposeRejected() {
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, "CHAT", null, null),
+                    "A tool cap cannot name a model purpose");
+        }
+
+        @Test
+        @DisplayName("TOOL-потолок только с коннектором или только с инструментом — 400")
+        void toolCapWithHalfSliceRejected() {
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, null, "web", null),
+                    "A tool cap must name both a connector and a tool, or neither");
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, null, null, "web_search"),
+                    "A tool cap must name both a connector and a tool, or neither");
+        }
+
+        @Test
+        @DisplayName("пустое имя разреза — 400")
+        void blankCapNamesRejected() {
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.LLM, " ", null, null), "Cap names must not be blank");
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, null, "", "web_search"),
+                    "Cap names must not be blank");
+            assertRejected(new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                    UsageResource.TOOL, null, "web", "  "),
+                    "Cap names must not be blank");
+        }
+
+        @Test
+        @DisplayName("один разрез с потолками в двух разных окнах допустим")
+        void sameSliceInTwoWindowsAllowed() {
+            when(planRepository.save(any(UsagePlan.class))).thenAnswer(invocation -> {
+                UsagePlan saved = invocation.getArgument(0);
+                saved.setId(PRO_ID);
+                return saved;
+            });
+            when(limitRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+            PlanView view = service.create(new PlanCreate("pro", "Pro", limits("50", "100"),
+                    List.of(new PlanCapSpec(SlidingWindow.FIVE_HOURS, new BigDecimal("10"),
+                                    UsageResource.LLM, "CHAT", null, null),
+                            new PlanCapSpec(SlidingWindow.WEEK, new BigDecimal("10"),
+                                    UsageResource.LLM, "CHAT", null, null))));
+
+            assertEquals(2, view.caps().size());
+        }
+
+        private void assertRejected(PlanCapSpec cap, String message) {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
+                            List.of(cap))));
+
+            assertEquals(message, error.getMessage());
+        }
+
+        @Test
         @DisplayName("код уже занят — 409")
         void takenCodeConflicts() {
             when(planRepository.existsByCode("pro")).thenReturn(true);
@@ -338,7 +444,7 @@ class UsagePlanServiceTest {
         @Test
         @DisplayName("список читает лимиты всех планов одним запросом")
         void listReadsAllLimitsInOneQuery() {
-            when(planRepository.findAll()).thenReturn(List.of(
+            when(planRepository.findAll(Sort.by("code"))).thenReturn(List.of(
                     plan(FREE_ID, "free", "Free", true), plan(PRO_ID, "pro", "Pro", false)));
             when(limitRepository.findAllByPlanIdIn(any())).thenReturn(List.of(
                     windowLimit(FREE_ID, SlidingWindow.FIVE_HOURS, "5"),

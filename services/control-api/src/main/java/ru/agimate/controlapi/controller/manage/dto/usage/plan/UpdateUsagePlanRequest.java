@@ -24,6 +24,6 @@ public record UpdateUsagePlanRequest(
 
         @NotNull
         @Schema(description = "Caps of the slices; an empty list deletes every cap")
-        List<@Valid PlanCapRequest> caps
+        List<@NotNull @Valid PlanCapRequest> caps
 ) {
 }

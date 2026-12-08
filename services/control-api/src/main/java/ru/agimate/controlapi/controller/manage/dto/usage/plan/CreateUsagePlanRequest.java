@@ -28,6 +28,6 @@ public record CreateUsagePlanRequest(
 
         @NotNull
         @Schema(description = "Caps of the slices; an empty list is legal")
-        List<@Valid PlanCapRequest> caps
+        List<@NotNull @Valid PlanCapRequest> caps
 ) {
 }
