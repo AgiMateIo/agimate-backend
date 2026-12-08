@@ -11,6 +11,10 @@ implemented: 2026-12-08
 на первом списании и балансовая строка вместо 3-часового бакета и хвоста журнала. Планы и лимиты
 это не меняет.
 
+> Бакет и хвост журнала заменены решением [usage-windows.md](usage-windows.md): счётчик — строка
+> на разрез, окно привязано к первому списанию. Разделы ниже о подсчёте по бакетам, индексах
+> журнала и хранении бакетов описывают прежнюю механику и оставлены как история.
+
 ## Задача
 
 У пользователя один личный счётчик трат в очках: вызовы моделей и платные вызовы инструментов
@@ -441,20 +445,10 @@ CRUD строк. Разрезы (`?resource=LLM&modelPurpose=…`, `?resource=TO
   `usage_plan_limits` (с колонками разреза и `chk_usage_plan_limits_shape`), `user_usage_plans`,
   уникальные ключи, индекс `user_usage_plans(plan_id)` и вставка `free` с двумя лимитами и
   потолком `TOOL`.
-- `db/changelog/updates/2026/12/08-02-usage-payer.xml` — `payer` в `usage_log` и `usage_counters`
-  (`NOT NULL DEFAULT 'USER'`, затем `DROP DEFAULT`) и частичные индексы:
-
-  ```sql
-  CREATE INDEX idx_usage_counters_user_id_bucket_start_platform
-      ON usage_counters (user_id, bucket_start)
-      INCLUDE (points, requests, resource, model_purpose, connector_code, tool_name)
-      WHERE payer = 'PLATFORM';
-
-  CREATE INDEX idx_usage_log_user_id_created_at_platform
-      ON usage_log (user_id, created_at)
-      INCLUDE (points, resource, model_purpose, connector_code, tool_name)
-      WHERE payer = 'PLATFORM';
-  ```
+- `db/changelog/updates/2026/12/08-02-usage-payer.xml` — `payer` в `usage_log`
+  (`NOT NULL DEFAULT 'USER'`, затем `DROP DEFAULT`). Частичных индексов журнала и `payer` в
+  `usage_counters` здесь нет: с этой волны итоги плана читают `usage_balances`, а не диапазон
+  журнала.
 
   Константное умолчание PostgreSQL добавляет без перезаписи таблицы. Без умолчания после миграции
   забытый параметр при записи падает на вставке, а не выпадает из плана молча.
