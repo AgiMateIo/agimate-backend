@@ -61,15 +61,12 @@ public class PlanQuotaEnforcer {
         Map<UsageWindowKind, WindowState> states = windowService.states(userId, now);
 
         UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
-        if (general != null) {
-            // The totals may have been read before this window expired; an inactive window has zero
-            // spend and no reset moment, so it cannot be the reason for a refusal.
-            if (!states.get(general).active()) {
-                return;
-            }
+        if (general != null && states.get(general).active()) {
             throw refuse(userId, definition.plan(), general,
                     generalMessage(general, definition.plan(), states.get(general).resetsAt(), now));
         }
+        // An exhausted general window that is inactive contributes zero spend; fall through to the
+        // caps instead of returning, or an exhausted cap with an active window would be skipped.
         List<UsagePlanLimit> caps = definition.caps().stream()
                 .filter(cap -> PlanCaps.covers(cap, key))
                 .toList();

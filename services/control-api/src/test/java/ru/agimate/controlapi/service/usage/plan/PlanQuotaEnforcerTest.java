@@ -178,6 +178,24 @@ class PlanQuotaEnforcerTest {
         }
 
         @Test
+        @DisplayName("общий лимит истёк, но окно неактивно — потолок всё равно проверяется")
+        void inactiveGeneralWindowFallsThroughToCaps() {
+            given(definition(plan("pro", "Pro"), true, "100", "1000",
+                            cap(UsageResource.TOOL, null, WEB, WEB_SEARCH, UsageWindowKind.WEEK, "20")),
+                    totals("100", "20", row(SliceKey.tool(WEB, WEB_SEARCH), "10", "20")));
+            when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+                    UsageWindowKind.FIVE_HOURS, new WindowState(null, null, false),
+                    UsageWindowKind.WEEK, new WindowState(NOW.minusDays(4), WEEK_RESET, true)));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.checkTool(USER_ID, WEB, WEB_SEARCH));
+
+            assertEquals(UsageWindowKind.WEEK, e.getWindow(),
+                    "неактивный общий лимит не скрывает исчерпанный недельный потолок");
+            assertTrue(e.getMessage().contains("на инструмент"), e.getMessage());
+        }
+
+        @Test
         @DisplayName("план не назначен — отказ называет план из определения")
         void freePlanAppliesWithoutAssignment() {
             given(definition(plan("free", "Free fallback"), false, "100", "1000"), totals("100", "0"));
