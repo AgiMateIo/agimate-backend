@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Tariff plans of docs/decisions/usage-plans.md: a plan is a template of two window limits
+         (FIVE_HOURS and WEEK) plus optional caps of a slice inside a window. A user without an
+         assignment is on the system `free` plan, so the plan is seeded by the migration below. -->
+    <changeSet id="create-usage-plans" author="agimate">
+        <sql>
+            CREATE TABLE usage_plans (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                is_system BOOLEAN NOT NULL DEFAULT FALSE,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT uq_usage_plans_code UNIQUE (code)
+            );
+
+            CREATE TABLE usage_plan_limits (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                plan_id UUID NOT NULL REFERENCES usage_plans (id) ON DELETE CASCADE,
+                window_kind TEXT NOT NULL,
+                limit_points NUMERIC(20, 6) NOT NULL,
+                resource TEXT,
+                model_purpose TEXT,
+                connector_code TEXT,
+                tool_name TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CONSTRAINT uq_usage_plan_limits_key UNIQUE NULLS NOT DISTINCT
+                    (plan_id, window_kind, resource, model_purpose, connector_code, tool_name)
+            );
+
+            CREATE TABLE user_usage_plans (
+                user_id UUID PRIMARY KEY,
+                plan_id UUID NOT NULL REFERENCES usage_plans (id),
+                assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                assigned_by UUID
+            );
+
+            CREATE INDEX idx_user_usage_plans_plan_id ON user_usage_plans (plan_id);
+        </sql>
+    </changeSet>
+
+    <!-- A row is either the plan-wide limit of a window (every resource column empty) or a cap of a
+         slice: LLM with or without a purpose, TOOL as a whole or one connector tool. -->
+    <changeSet id="add-usage-plan-limit-shape-constraint" author="agimate">
+        <sql>
+            ALTER TABLE usage_plan_limits ADD CONSTRAINT chk_usage_plan_limits_shape CHECK (
+                limit_points > 0 AND (
+                       (resource IS NULL AND model_purpose IS NULL AND connector_code IS NULL AND tool_name IS NULL)
+                    OR (resource = 'LLM' AND connector_code IS NULL AND tool_name IS NULL)
+                    OR (resource = 'TOOL' AND model_purpose IS NULL
+                        AND (connector_code IS NULL) = (tool_name IS NULL))
+                )
+            );
+        </sql>
+    </changeSet>
+
+    <!-- The numbers are starting values; the product approves them before rollout. After this file is
+         applied they change only through the admin API: Liquibase runs a changeSet once, which is
+         exactly "insert if missing, never overwrite", and there is no start-up bootstrap to race
+         between replicas or to leave half-applied. -->
+    <changeSet id="seed-free-usage-plan" author="agimate">
+        <sql>
+            INSERT INTO usage_plans (code, name, is_system) VALUES ('free', 'Free', TRUE);
+
+            INSERT INTO usage_plan_limits (plan_id, window_kind, limit_points, resource)
+            SELECT p.id, v.window_kind, v.limit_points, v.resource
+            FROM usage_plans p
+            CROSS JOIN (VALUES ('FIVE_HOURS', 5, CAST(NULL AS TEXT)),
+                               ('WEEK', 100, CAST(NULL AS TEXT)),
+                               ('FIVE_HOURS', 2, 'TOOL'),
+                               ('WEEK', 40, 'TOOL')) AS v (window_kind, limit_points, resource)
+            WHERE p.code = 'free';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
