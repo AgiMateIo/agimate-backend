@@ -16,12 +16,16 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.CreateUsagePlanReq
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.PlanCapRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.PlanLimitsRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UpdateUsagePlanRequest;
+import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanAnalyticsListResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanPressureResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanResponse;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanAnalyticsService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanAssignmentService;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanPressureService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
@@ -29,11 +33,13 @@ import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanUpdate;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanView;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -45,23 +51,30 @@ import static org.mockito.Mockito.when;
  * поэтому здесь остаётся только форма API: маппинг плана в ответ и связь тела с сервисом.
  */
 @ExtendWith(MockitoExtension.class)
-@DisplayName("ManageAdminUsagePlansController: CRUD планов и назначения")
+@DisplayName("ManageAdminUsagePlansController: планы, назначения и аналитика")
 class ManageAdminUsagePlansControllerTest {
 
     private static final UUID PLAN_ID = UUID.randomUUID();
     private static final UUID USER_ID = UUID.randomUUID();
     private static final UUID OPERATOR_ID = UUID.randomUUID();
+    private static final LocalDateTime FROM = LocalDateTime.of(2026, 11, 1, 0, 0);
+    private static final LocalDateTime TO = LocalDateTime.of(2026, 12, 1, 0, 0);
 
     @Mock
     private UsagePlanService usagePlanService;
     @Mock
     private UsagePlanAssignmentService planAssignmentService;
+    @Mock
+    private UsagePlanAnalyticsService analyticsService;
+    @Mock
+    private UsagePlanPressureService pressureService;
 
     private ManageAdminUsagePlansController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new ManageAdminUsagePlansController(usagePlanService, planAssignmentService);
+        controller = new ManageAdminUsagePlansController(usagePlanService, planAssignmentService,
+                analyticsService, pressureService);
     }
 
     private static UsagePlan plan() {
@@ -170,6 +183,37 @@ class ManageAdminUsagePlansControllerTest {
         assertThrows(NotFoundStatusException.class,
                 () -> controller.update(PLAN_ID,
                         new UpdateUsagePlanRequest("Pro", limitsRequest(), List.of())));
+    }
+
+    @Test
+    @DisplayName("аналитика: параметры периода уходят в сервис без изменений")
+    void analyticsPassesPeriod() {
+        when(analyticsService.analytics(FROM, TO)).thenReturn(
+                new UsagePlanAnalyticsListResponse(FROM, TO, List.of()));
+        var response = controller.analytics(FROM, TO);
+        assertEquals(FROM, response.getResponse().from());
+        assertEquals(TO, response.getResponse().to());
+        verify(analyticsService).analytics(FROM, TO);
+    }
+
+    @Test
+    @DisplayName("давление: план и период уходят в сервис, ответ в конверте")
+    void pressurePassesParameters() {
+        var pressure = new UsagePlanPressureResponse(PLAN_ID, "pro", "Pro", FROM, TO, null, null,
+                List.of());
+        when(pressureService.pressure(PLAN_ID, FROM, TO)).thenReturn(pressure);
+        var response = controller.pressure(PLAN_ID, FROM, TO);
+        assertSame(pressure, response.getResponse());
+        verify(pressureService).pressure(PLAN_ID, FROM, TO);
+    }
+
+    @Test
+    @DisplayName("аналитика: незаданный период передаётся как null — умолчание в сервисе")
+    void analyticsDefaultsInService() {
+        when(analyticsService.analytics(null, null)).thenReturn(
+                new UsagePlanAnalyticsListResponse(FROM, TO, List.of()));
+        controller.analytics(null, null);
+        verify(analyticsService).analytics(null, null);
     }
 
     @Nested

@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.SuccessResponse;
 import ru.agimate.common.security.jwt.AgimateUserPrincipal;
@@ -20,13 +22,18 @@ import ru.agimate.controlapi.controller.manage.dto.usage.plan.AssignUsagePlanReq
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.CreateUsagePlanRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.PlanCapRequest;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UpdateUsagePlanRequest;
+import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanAnalyticsListResponse;
+import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanPressureResponse;
 import ru.agimate.controlapi.controller.manage.dto.usage.plan.UsagePlanResponse;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanAnalyticsService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanAssignmentService;
+import ru.agimate.controlapi.service.usage.plan.UsagePlanPressureService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCapSpec;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanUpdate;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -47,6 +54,8 @@ public class ManageAdminUsagePlansController {
 
     private final UsagePlanService usagePlanService;
     private final UsagePlanAssignmentService planAssignmentService;
+    private final UsagePlanAnalyticsService analyticsService;
+    private final UsagePlanPressureService pressureService;
 
     @Operation(summary = "List plans",
             description = "Every plan with both window limits, its caps and the number of explicit "
@@ -109,6 +118,36 @@ public class ManageAdminUsagePlansController {
     public SuccessResponse<Void> unassign(@PathVariable UUID userId) {
         usagePlanService.unassign(userId);
         return SuccessResponse.empty();
+    }
+
+    @Operation(summary = "Usage analytics of every plan",
+            description = "Plan spend, active users, the per-user distribution and the breakdown "
+                    + "by purpose and tool over a half-open UTC period; from defaults to 30 days "
+                    + "before to, to defaults to now; from >= to and a period over 366 days are 400")
+    @GetMapping("/analytics/")
+    public SuccessResponse<UsagePlanAnalyticsListResponse> analytics(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime to
+    ) {
+        return SuccessResponse.ok(analyticsService.analytics(from, to));
+    }
+
+    @Operation(summary = "Limit pressure of a plan",
+            description = "Each active user's sliding peak spend over 5 hours and 7 days, compared "
+                    + "with the plan's current limits; from defaults to 30 days before to and to "
+                    + "defaults to now; from >= to and a period over 92 days are 400, an unknown "
+                    + "plan is 404")
+    @GetMapping("/{planId}/pressure/")
+    public SuccessResponse<UsagePlanPressureResponse> pressure(
+            @PathVariable UUID planId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime to
+    ) {
+        return SuccessResponse.ok(pressureService.pressure(planId, from, to));
     }
 
     private static List<PlanCapSpec> caps(List<PlanCapRequest> caps) {

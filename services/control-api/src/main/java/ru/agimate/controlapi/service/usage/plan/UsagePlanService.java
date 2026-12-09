@@ -84,10 +84,15 @@ public class UsagePlanService {
         UsagePlan plan = assignment
                 .map(row -> planRepository.findById(row.getPlanId())
                         .orElseThrow(() -> new IllegalStateException("The assigned plan is missing")))
-                .orElseGet(() -> planRepository.findByCode(FREE_CODE)
-                        .orElseThrow(() -> new IllegalStateException("The free plan is missing")));
+                .orElseGet(this::freePlan);
         List<UsagePlanLimit> rows = limitRepository.findAllByPlanId(plan.getId());
         return new PlanDefinition(plan, assignment.isPresent(), limitsOf(rows), capsOf(rows));
+    }
+
+    /** The system plan every unassigned user is on. A missing row is a broken invariant. */
+    public UsagePlan freePlan() {
+        return planRepository.findByCode(FREE_CODE)
+                .orElseThrow(() -> new IllegalStateException("The free plan is missing"));
     }
 
     public UsagePlan plan(UUID planId) {
@@ -111,6 +116,13 @@ public class UsagePlanService {
                             userPlanRepository.countByPlanId(plan.getId()));
                 })
                 .toList();
+    }
+
+    public PlanView view(UUID planId) {
+        UsagePlan plan = plan(planId);
+        List<UsagePlanLimit> rows = limitRepository.findAllByPlanId(planId);
+        return new PlanView(plan, limitsOf(rows), capsOf(rows),
+                userPlanRepository.countByPlanId(planId));
     }
 
     @Transactional

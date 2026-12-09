@@ -24,8 +24,9 @@
   планов и назначений, обзор `GET /manage/usage-plan/` и проверка плана в резолвере ключей и
   `ToolUsageGate`; квоты удалены целиком — лимит только план. Окна привязаны к
   первому списанию и сбрасываются залпом, момент сброса показан в отказе, пятичасовой сброс
-  продаётся ([usage-windows.md](decisions/usage-windows.md)). Впереди — экран на фронте, утверждение
-  чисел `free` и платных планов и назначение планов на живом окружении.
+  продаётся ([usage-windows.md](decisions/usage-windows.md)). В админке есть аналитика планов и
+  давление лимита ([usage-analytics.md](decisions/usage-analytics.md)). Впереди — экран на фронте,
+  утверждение чисел `free` и платных планов и назначение планов на живом окружении.
   → [usage-plans.md](decisions/usage-plans.md), [usage-windows.md](decisions/usage-windows.md)
 
 ## Следующее

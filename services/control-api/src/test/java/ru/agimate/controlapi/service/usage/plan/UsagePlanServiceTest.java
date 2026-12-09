@@ -533,4 +533,62 @@ class UsagePlanServiceTest {
             assertThrows(IllegalStateException.class, () -> service.definition(USER_ID));
         }
     }
+
+    @Nested
+    @DisplayName("Просмотр плана")
+    class View {
+
+        @Test
+        @DisplayName("возвращает оба лимита, потолки и число назначений")
+        void returnsLimitsAndAssignments() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(limitRepository.findAllByPlanId(PRO_ID)).thenReturn(List.of(
+                    windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "5"),
+                    windowLimit(PRO_ID, UsageWindowKind.WEEK, "100"),
+                    cap(PRO_ID, UsageWindowKind.WEEK, "40", UsageResource.TOOL, null,
+                            "web", "web_search")));
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(3L);
+
+            PlanView view = service.view(PRO_ID);
+
+            assertEquals("pro", view.plan().getCode());
+            assertEquals(limits("5", "100"), view.limits());
+            assertEquals(1, view.caps().size());
+            assertEquals(3L, view.assignments());
+        }
+
+        @Test
+        @DisplayName("неизвестный план — 404")
+        void missingPlanFails() {
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.empty());
+
+            assertThrows(NotFoundStatusException.class, () -> service.view(PRO_ID));
+            verifyNoInteractions(limitRepository, userPlanRepository);
+        }
+    }
+
+    @Nested
+    @DisplayName("Системный план")
+    class SystemPlan {
+
+        @Test
+        @DisplayName("freePlan() возвращает строку, найденную по коду")
+        void freePlanReturnsRow() {
+            UsagePlan free = plan(FREE_ID, "free", "Free", true);
+            when(planRepository.findByCode("free")).thenReturn(Optional.of(free));
+
+            assertSame(free, service.freePlan());
+        }
+
+        @Test
+        @DisplayName("free отсутствует — IllegalStateException")
+        void missingFreeFails() {
+            when(planRepository.findByCode("free")).thenReturn(Optional.empty());
+
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                    service::freePlan);
+
+            assertEquals("The free plan is missing", error.getMessage());
+        }
+    }
 }
