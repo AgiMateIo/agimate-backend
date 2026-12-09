@@ -1,11 +1,14 @@
 package ru.agimate.controlapi.database.repositories;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.UsageLog;
+import ru.agimate.controlapi.database.enums.UsagePayer;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.projections.RunUsageProjection;
 
@@ -88,4 +91,25 @@ public interface UsageLogRepository extends JpaRepository<UsageLog, UUID> {
 
     /** Per-turn spend: a turn carries the id of the LLM call that produced it. */
     List<UsageLog> findByCallIdIn(Collection<String> callIds);
+
+    // CAST on the date null checks: pgjdbc sends a timestamp bind with an unspecified type oid,
+    // and Postgres cannot infer one from a bare "? IS NULL" (42P18).
+    /**
+     * The admin journal page: every filter is optional, a null {@code payer} means {@code ALL}, and
+     * the sort arrives through {@code pageable} — the query carries no {@code ORDER BY} of its own.
+     */
+    @Query("""
+            SELECT u FROM UsageLog u
+            WHERE (:payer IS NULL OR u.payer = :payer)
+              AND (:userId IS NULL OR u.userId = :userId)
+              AND (:agentId IS NULL OR u.agentId = :agentId)
+              AND (CAST(:from AS LocalDateTime) IS NULL OR u.createdAt >= :from)
+              AND (CAST(:to AS LocalDateTime) IS NULL OR u.createdAt < :to)
+            """)
+    Page<UsageLog> findForAdmin(@Param("payer") UsagePayer payer,
+                                @Param("userId") UUID userId,
+                                @Param("agentId") UUID agentId,
+                                @Param("from") LocalDateTime from,
+                                @Param("to") LocalDateTime to,
+                                Pageable pageable);
 }

@@ -17,6 +17,11 @@ import java.util.UUID;
  * than a column whitelist: the grouping column is static SQL, so nothing user-supplied ever reaches
  * the query text. The {@code key} tie-break keeps groups with equal points in a stable order between
  * requests.
+ *
+ * <p>The tokens column leaves cache reads out — a cache hit is nearly free — and the balance's tokens
+ * metric does the same, so the report and the balance agree. No SQL line comments in these texts:
+ * Spring Data's quotation scanner does not skip them, and an apostrophe inside one fails the
+ * bootstrap.
  */
 @Repository
 public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
@@ -28,8 +33,6 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT agent_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's
-                   -- tokens metric excludes it too, so the report and the balance agree.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -46,8 +49,6 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT model AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's
-                   -- tokens metric excludes it too, so the report and the balance agree.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
@@ -65,8 +66,6 @@ public interface UsageQueryRepository extends JpaRepository<UsageLog, UUID> {
     @Query(value = """
             SELECT connection_id::text AS key,
                    COALESCE(SUM(points), 0) AS points,
-                   -- cache_read_tokens stays out: a cache hit is nearly free, and the meter's
-                   -- tokens metric excludes it too, so the report and the balance agree.
                    COALESCE(SUM(input_tokens + output_tokens + COALESCE(cache_write_tokens, 0)), 0)
                        AS tokens,
                    COUNT(*) AS calls
