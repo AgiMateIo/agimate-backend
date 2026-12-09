@@ -11,7 +11,7 @@ plugins {
  * and has to be moved with the tag. CI may override it with `-PbuildVersion=`.
  */
 allprojects {
-    version = findProperty("buildVersion") ?: "0.5.3"
+    version = findProperty("buildVersion") ?: "0.5.4"
     // Spring Boot's BOM imports grpc-bom through this property, and the dependency-management
     // rule it creates wins over our own constraints — so this is what actually selects gRPC.
     extra["grpc-java.version"] = "1.86.0"
