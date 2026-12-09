@@ -18,7 +18,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping(ManageLlmUsageController.PATH)
 @RequiredArgsConstructor
-@Tag(name = "LLM Usage", description = "Token usage and remaining quota per provider (current windows, UTC)")
+@Tag(name = "LLM Usage", description = "Points, tokens and calls per provider over the anchored windows (UTC)")
 public class ManageLlmUsageController {
 
     public static final String PATH = "/manage/llm-usage";

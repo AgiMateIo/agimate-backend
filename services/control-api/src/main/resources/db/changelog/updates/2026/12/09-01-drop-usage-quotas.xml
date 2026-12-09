@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Provider quotas are gone: after the tariff plan the only limit of a user's spend is the
+         plan, and the quota table duplicated it with a second, per-provider mechanism
+         (docs/decisions/usage-plans.md). The table kept no history worth preserving — the journal
+         is the history, and the rows were configuration, not spend. -->
+    <changeSet id="drop-usage-quotas" author="agimate">
+        <sql>
+            DROP TABLE usage_quotas;
+        </sql>
+    </changeSet>
+
+    <!-- The platform skill is seeded once, so a deployed environment keeps the old body. Only the
+         exact phrases written by the previous quota changesets are replaced. -->
+    <changeSet id="platform-skill-quotas-removed" author="agimate">
+        <sql>
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'лимиты квот задаёт администратор (тула квот нет)',
+                                     'лимиты задаёт тарифный план (тула лимитов нет)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%лимиты квот задаёт администратор (тула квот нет)%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'расход и остаток по провайдерам',
+                                     'расход по провайдерам'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%расход и остаток по провайдерам%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'quota limits are set by the administrator (there is no quota tool)',
+                                     'limits are set by the tariff plan (there is no limit tool)'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%quota limits are set by the administrator (there is no quota tool)%';
+
+            UPDATE skills
+            SET md_content = replace(md_content,
+                                     'spend and remaining quota per provider',
+                                     'spend per provider'),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = '00000000-0000-0000-0000-000000000000'
+              AND name = 'platform'
+              AND deleted_at IS NULL
+              AND md_content LIKE '%spend and remaining quota per provider%';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

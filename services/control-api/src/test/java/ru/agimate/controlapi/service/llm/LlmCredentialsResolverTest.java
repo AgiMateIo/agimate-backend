@@ -28,7 +28,6 @@ import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
-import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
 import java.util.Arrays;
@@ -69,8 +68,6 @@ class LlmCredentialsResolverTest {
     private LlmProviderModelRepository llmProviderModelRepository;
     @Mock
     private LlmProviderService llmProviderService;
-    @Mock
-    private UsageQuotaEnforcer quotaEnforcer;
     @Mock
     private PlanQuotaEnforcer planEnforcer;
     @InjectMocks
@@ -213,7 +210,6 @@ class LlmCredentialsResolverTest {
             assertEquals("primary", resolved.model());
             assertEquals("sk-first", resolved.apiKey());
             assertFalse(resolved.platformFallback());
-            verify(quotaEnforcer).check(first.getId(), userId);
             verify(planEnforcer, never()).checkLlm(any(), any());
             verifyNoInteractions(platformLlmRepository);
         }
@@ -249,7 +245,6 @@ class LlmCredentialsResolverTest {
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
 
-            verify(quotaEnforcer, never()).check(disabled.getId(), userId);
         }
 
         @Test
@@ -266,55 +261,6 @@ class LlmCredentialsResolverTest {
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
-        }
-
-        @Test
-        @DisplayName("исчерпанная квота первого провайдера пропускается")
-        void skipsExhaustedQuota() {
-            LlmProvider broke = provider("broke");
-            LlmProvider rich = provider("rich");
-            stubChain(LlmPurpose.CHAT,
-                    binding(broke, "first", LlmPurpose.CHAT, 0),
-                    binding(rich, "second", LlmPurpose.CHAT, 1));
-            stubProviders(broke, rich);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(broke.getId(), "first"))
-                    .thenReturn(Optional.empty());
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(rich.getId(), "second"))
-                    .thenReturn(Optional.empty());
-            doThrow(new QuotaExceededException("Лимит «broke» исчерпан"))
-                    .when(quotaEnforcer).check(broke.getId(), userId);
-            when(llmProviderService.decryptApiKey(rich)).thenReturn("sk-rich");
-
-            assertEquals("second", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
-            verify(quotaEnforcer).check(broke.getId(), userId);
-            verify(quotaEnforcer).check(rich.getId(), userId);
-            verify(planEnforcer, never()).checkLlm(any(), any());
-        }
-
-        @Test
-        @DisplayName("все кандидаты упёрлись в квоту → QuotaExceededException с текстом enforcer")
-        void allQuotaExhausted() {
-            LlmProvider first = provider("first");
-            LlmProvider second = provider("second");
-            stubChain(LlmPurpose.CHAT,
-                    binding(first, "m1", LlmPurpose.CHAT, 0),
-                    binding(second, "m2", LlmPurpose.CHAT, 1));
-            stubProviders(first, second);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(first.getId(), "m1"))
-                    .thenReturn(Optional.empty());
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(second.getId(), "m2"))
-                    .thenReturn(Optional.empty());
-            doThrow(new QuotaExceededException("Дневной лимит «first» исчерпан"))
-                    .when(quotaEnforcer).check(first.getId(), userId);
-            doThrow(new QuotaExceededException("Дневной лимит «second» исчерпан"))
-                    .when(quotaEnforcer).check(second.getId(), userId);
-
-            QuotaExceededException e = assertThrows(QuotaExceededException.class,
-                    () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
-
-            assertTrue(e.getMessage().contains("«first»"), e.getMessage());
-            assertTrue(e.getMessage().contains("«second»"), e.getMessage());
-            verify(llmProviderService, never()).decryptApiKey(any());
         }
 
         @Test
@@ -461,7 +407,7 @@ class LlmCredentialsResolverTest {
         }
 
         @Test
-        @DisplayName("план проверяется один раз до цепочки, квота провайдера — по кандидату")
+        @DisplayName("план проверяется один раз до цепочки")
         void planCheckedOnceProviderQuotaPerCandidate() {
             platformAgent();
             LlmProvider platform = platformProvider();
@@ -477,7 +423,6 @@ class LlmCredentialsResolverTest {
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
 
             verify(planEnforcer, times(1)).checkLlm(userId, LlmPurpose.CHAT);
-            verify(quotaEnforcer, times(1)).check(platform.getId(), userId);
         }
 
         @Test
@@ -491,7 +436,6 @@ class LlmCredentialsResolverTest {
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
 
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
-            verify(quotaEnforcer, never()).check(any(), any());
             verifyNoInteractions(platformLlmRepository);
             verify(llmProviderService, never()).decryptApiKey(any());
         }
@@ -532,7 +476,6 @@ class LlmCredentialsResolverTest {
 
             assertEquals("cheap-model", resolved.model());
             assertFalse(resolved.platformFallback());
-            verify(quotaEnforcer).check(p.getId(), userId);
             verifyNoInteractions(platformLlmRepository);
         }
 

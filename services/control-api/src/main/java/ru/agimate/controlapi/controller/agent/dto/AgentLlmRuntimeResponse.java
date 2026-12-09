@@ -7,7 +7,7 @@ import ru.agimate.controlapi.database.enums.LlmPurpose;
 /**
  * The model an agent is configured to run on — metadata, never a credential. An external brain holds
  * its own copy of the provider's key: the one place that decrypts keys is
- * {@code LlmCredentialsResolver}, and it serves our own worker over gRPC, where the quota is checked
+ * {@code LlmCredentialsResolver}, and it serves our own worker over gRPC, where the plan limit is checked
  * and the spend is reported back. A key handed over HTTP would outlive every one of those checks.
  */
 @Schema(description = "LLM binding of the agent at runtime — which model to use, without credentials")

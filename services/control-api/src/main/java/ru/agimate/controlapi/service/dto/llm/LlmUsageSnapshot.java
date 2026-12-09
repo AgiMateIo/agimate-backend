@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * LLM usage and remaining quota for one provider (anchored windows, UTC) — the
+ * LLM usage for one provider (anchored windows, UTC) — the
  * service-layer shape of the controller's {@code LlmUsageResponse}, returned by
  * {@code LlmUsageQueryService.usageForUserSnapshot} so the connector layer does not depend on
  * {@code controller/**}. The perspective depends on the provider: BYOK — the whole provider,
@@ -27,21 +27,14 @@ public record LlmUsageSnapshot(
         List<WindowUsage> windows
 ) {
 
-    /** Usage within one anchored window; {@code windowStart} is its anchor, null when it is not open. */
+    /** Usage within one anchored window; both bounds are null when the window is not open. */
     public record WindowUsage(
             UsageWindowKind window,
             LocalDateTime windowStart,
+            LocalDateTime resetAt,
             BigDecimal points,
             long tokens,
-            long requests,
-            List<QuotaUsage> quotas
-    ) {
-    }
-
-    /** Remaining of one of the provider's quotas in this window. */
-    public record QuotaUsage(
-            long limitAmount,
-            BigDecimal remaining
+            long requests
     ) {
     }
 }

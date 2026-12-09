@@ -65,7 +65,7 @@ public class MediaInferenceService {
     private final UsageMeter usageMeter;
 
     /**
-     * Identity of a call: the owner of the files and quotas + the initiating agent + the initiating run
+     * Identity of a call: the owner of the files + the initiating agent + the initiating run
      * (to attribute usage to a run; {@code null} outside a run) + the journal key of the call, already
      * namespaced ({@code tool:<id>} inside a tool call, {@code media:<uuid>} otherwise).
      */

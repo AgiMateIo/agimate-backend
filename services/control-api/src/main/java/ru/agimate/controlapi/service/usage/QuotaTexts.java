@@ -8,8 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
- * Russian user-facing wording of a quota refusal, shared by the provider and the plan enforcers so
- * the two cannot drift. The run's ERROR message shows it verbatim.
+ * Russian user-facing wording of a plan refusal. The run's ERROR message shows it verbatim.
  */
 public final class QuotaTexts {
 
@@ -53,7 +52,7 @@ public final class QuotaTexts {
     }
 
     /**
-     * The moment the quota window frees up, rendered in UTC and shown as-is: {@code Обновится в
+     * The moment the plan window frees up, rendered in UTC and shown as-is: {@code Обновится в
      * 13:40 UTC.} on the same day, {@code Обновится 9 декабря, 13:40 UTC.} otherwise. A local-time
      * refusal would need a structured field, which is a separate decision.
      */

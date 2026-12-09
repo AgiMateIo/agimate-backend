@@ -6,7 +6,7 @@ import java.util.Map;
 
 /**
  * View models of the LLM tools of the platform connector ({@code PlatformLlmToolService}): providers,
- * provider models, the provider catalog, quotas, agent-LLM bindings and usage. Flat and
+ * provider models, the provider catalog, agent-LLM bindings and usage. Flat and
  * LLM-friendly (public ids as strings), assembled by the connector from the repositories and the
  * service-layer commands. See {@link PlatformDtos} for the shared-file rules.
  *
@@ -85,11 +85,8 @@ public final class PlatformLlmDtos {
                                List<LlmUsageWindow> windows) {
     }
 
-    /** One anchored window: spend, and the remaining of each of the provider's quotas. */
-    public record LlmUsageWindow(String window, String windowStart, BigDecimal points, long tokens,
-                                 long requests, List<LlmUsageQuota> quotas) {
-    }
-
-    public record LlmUsageQuota(long limitAmount, BigDecimal remaining) {
+    /** One anchored window: its bounds and the spend inside it. */
+    public record LlmUsageWindow(String window, String windowStart, String resetAt,
+                                 BigDecimal points, long tokens, long requests) {
     }
 }

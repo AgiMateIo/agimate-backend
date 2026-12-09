@@ -136,7 +136,7 @@ public class LlmProviderService {
     /**
      * Create a platform provider from the admin UI. The name is unique among platform providers —
      * several vendors may serve the platform — and the row is created disabled: enabling comes after
-     * the quotas and the purpose chains are configured.
+     * the purpose chains are configured.
      */
     @Transactional
     public LlmProviderResponse createPlatformProvider(CreatePlatformLlmProviderRequest request) {

@@ -11,7 +11,6 @@ import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.QuotaTexts;
-import ru.agimate.controlapi.service.usage.UsageWindowService;
 import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
@@ -19,7 +18,6 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -43,7 +41,6 @@ public class PlanQuotaEnforcer {
 
     private final UsagePlanService usagePlanService;
     private final PlanTotalsService planTotalsService;
-    private final UsageWindowService windowService;
     private final Clock clock;
 
     public void checkLlm(UUID userId, LlmPurpose purpose) {
@@ -56,14 +53,15 @@ public class PlanQuotaEnforcer {
 
     private void check(UUID userId, SliceKey key) {
         UsagePlanService.PlanDefinition definition = usagePlanService.definition(userId);
+        // The totals carry the window states they were computed with: a second read could see a
+        // window that expired in between and disagree with the spend they already summed.
         PlanTotalsService.PlanUsage totals = planTotalsService.totals(userId);
         LocalDateTime now = LocalDateTime.now(clock);
-        Map<UsageWindowKind, WindowState> states = windowService.states(userId, now);
 
         UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
-        if (general != null && states.get(general).active()) {
+        if (general != null && totals.state(general).active()) {
             throw refuse(userId, definition.plan(), general,
-                    generalMessage(general, definition.plan(), states.get(general).resetsAt(), now));
+                    generalMessage(general, definition.plan(), totals.state(general).resetsAt(), now));
         }
         // An exhausted general window that is inactive contributes zero spend; fall through to the
         // caps instead of returning, or an exhausted cap with an active window would be skipped.
@@ -75,12 +73,13 @@ public class PlanQuotaEnforcer {
             cap = exhaustedCap(caps, totals, true);
         }
         if (cap != null) {
-            if (!states.get(cap.getWindow()).active()) {
+            WindowState state = totals.state(cap.getWindow());
+            if (!state.active()) {
                 return;
             }
             throw refuse(userId, definition.plan(), cap.getWindow(),
                     capMessage(cap.getWindow(), definition.plan(), target(cap),
-                            states.get(cap.getWindow()).resetsAt(), now));
+                            state.resetsAt(), now));
         }
     }
 

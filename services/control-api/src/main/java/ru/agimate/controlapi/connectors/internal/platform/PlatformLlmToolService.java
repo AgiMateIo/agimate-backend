@@ -24,7 +24,6 @@ import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.Ll
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmProviderSetup;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageItem;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageList;
-import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageQuota;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformLlmDtos.LlmUsageWindow;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentLlm;
@@ -326,8 +325,8 @@ public class PlatformLlmToolService {
     // ---- usage -----------------------------------------------------------------------------
 
     @Tool(name = "get_llm_usage",
-            description = "Your usage and remaining quota per provider, for the anchored windows "
-                    + "FIVE_HOURS and WEEK: points spent, tokens and calls. Own (BYOK) providers "
+            description = "Your spend per provider, for the anchored windows FIVE_HOURS and WEEK: "
+                    + "points, tokens and calls. Own (BYOK) providers "
                     + "show whole-provider usage; each enabled platform provider is its own subject "
                     + "and shows your usage",
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
@@ -481,10 +480,8 @@ public class PlatformLlmToolService {
         List<LlmUsageWindow> windows = s.windows().stream()
                 .map(w -> new LlmUsageWindow(w.window().name(),
                         w.windowStart() != null ? w.windowStart().toString() : null,
-                        w.points(), w.tokens(), w.requests(),
-                        w.quotas().stream()
-                                .map(q -> new LlmUsageQuota(q.limitAmount(), q.remaining()))
-                                .toList()))
+                        w.resetAt() != null ? w.resetAt().toString() : null,
+                        w.points(), w.tokens(), w.requests()))
                 .toList();
         return new LlmUsageItem(
                 s.llmProviderId() != null ? s.llmProviderId().toString() : null,

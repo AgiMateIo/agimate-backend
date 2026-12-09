@@ -58,7 +58,7 @@ public class AgentLlmService {
 
     /**
      * Ceiling on a purpose's chain: resolution runs on every llm call and every candidate costs a
-     * registry read and a quota query. Beyond five it is a profile, not a fallback path.
+     * registry read. Beyond five it is a profile, not a fallback path.
      */
     public static final int MAX_BINDINGS_PER_PURPOSE = 5;
 

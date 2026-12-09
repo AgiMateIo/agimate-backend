@@ -221,4 +221,20 @@ class PlanTotalsServiceTest {
                 key -> LlmPurpose.IMAGE.name().equals(key.modelPurpose())));
         assertPoints("20", usage.points(UsageWindowKind.WEEK, key -> true));
     }
+
+    @Test
+    @DisplayName("снимок несёт состояния окон, по которым посчитаны суммы")
+    void snapshotCarriesWindowStates() {
+        when(windowService.states(USER_ID, NOW)).thenReturn(bothActive());
+        when(balanceRepository.findByUserIdAndPayerOrderByWindow(USER_ID, UsagePayer.PLATFORM))
+                .thenReturn(List.of());
+
+        PlanUsage usage = serviceAt(NOW).totals(USER_ID);
+
+        assertEquals(active(FIVE_ANCHOR, UsageWindowKind.FIVE_HOURS),
+                usage.state(UsageWindowKind.FIVE_HOURS));
+        assertEquals(active(WEEK_ANCHOR, UsageWindowKind.WEEK),
+                usage.state(UsageWindowKind.WEEK));
+        verify(windowService).states(USER_ID, NOW);
+    }
 }

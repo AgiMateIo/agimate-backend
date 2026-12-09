@@ -28,6 +28,7 @@ import ru.agimate.controlapi.service.dto.llm.LlmUsageSnapshot;
 import ru.agimate.controlapi.service.llm.LlmUsageQueryService;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -224,16 +225,15 @@ class PlatformLlmToolServiceTest {
     }
 
     @Test
-    @DisplayName("get_llm_usage: снапшот сервиса отображается в окна с квотой и остатком, сводка не усечена")
+    @DisplayName("get_llm_usage: снапшот сервиса отображается в окна с расходом и моментом сброса, сводка не усечена")
     void usageSnapshotIsMapped() {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         UUID byokId = UUID.randomUUID();
+        LocalDateTime resetAt = today.atStartOfDay().plusHours(5);
         LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
                 List.of(new LlmUsageSnapshot.WindowUsage(
-                        UsageWindowKind.FIVE_HOURS, today.atStartOfDay(), new java.math.BigDecimal("2.5"),
-                        300L, 7L,
-                        List.of(new LlmUsageSnapshot.QuotaUsage(
-                                10L, new java.math.BigDecimal("7.5"))))));
+                        UsageWindowKind.FIVE_HOURS, today.atStartOfDay(), resetAt,
+                        new java.math.BigDecimal("2.5"), 300L, 7L)));
         when(llmUsageQueryService.usageForUserSnapshot(USER_ID)).thenReturn(List.of(snapshot));
 
         Map<?, ?> result = (Map<?, ?>) handler.executeTool(ownerEnv(), "get_llm_usage", Map.of());
@@ -250,14 +250,11 @@ class PlatformLlmToolServiceTest {
         Map<?, ?> day = (Map<?, ?>) windows.get(0);
         assertEquals("FIVE_HOURS", day.get("window"));
         assertEquals(today.atStartOfDay().toString(), day.get("windowStart"));
+        assertEquals(resetAt.toString(), day.get("resetAt"));
         assertEquals(0, new java.math.BigDecimal("2.5").compareTo((java.math.BigDecimal) day.get("points")));
         assertEquals(300L, ((Number) day.get("tokens")).longValue());
         assertEquals(7L, ((Number) day.get("requests")).longValue());
-        List<?> quotas = (List<?>) day.get("quotas");
-        assertEquals(1, quotas.size());
-        Map<?, ?> quota = (Map<?, ?>) quotas.get(0);
-        assertEquals(10L, ((Number) quota.get("limitAmount")).longValue());
-        assertEquals(0, new java.math.BigDecimal("7.5").compareTo((java.math.BigDecimal) quota.get("remaining")));
+        assertNull(day.get("quotas"), "квот провайдера больше нет");
     }
 
     @Test
@@ -266,8 +263,7 @@ class PlatformLlmToolServiceTest {
         UUID byokId = UUID.randomUUID();
         LlmUsageSnapshot snapshot = new LlmUsageSnapshot(byokId, "my-openrouter", "USER",
                 List.of(new LlmUsageSnapshot.WindowUsage(
-                        UsageWindowKind.FIVE_HOURS, null, java.math.BigDecimal.ZERO, 0L, 0L,
-                        List.of())));
+                        UsageWindowKind.FIVE_HOURS, null, null, java.math.BigDecimal.ZERO, 0L, 0L)));
         when(llmUsageQueryService.usageForUserSnapshot(USER_ID)).thenReturn(List.of(snapshot));
 
         Map<?, ?> result = (Map<?, ?>) handler.executeTool(ownerEnv(), "get_llm_usage", Map.of());
@@ -275,6 +271,7 @@ class PlatformLlmToolServiceTest {
         Map<?, ?> item = (Map<?, ?>) ((List<?>) result.get("items")).get(0);
         Map<?, ?> day = (Map<?, ?>) ((List<?>) item.get("windows")).get(0);
         assertNull(day.get("windowStart"));
+        assertNull(day.get("resetAt"));
     }
 
     @Test

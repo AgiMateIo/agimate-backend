@@ -16,7 +16,6 @@ import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
-import ru.agimate.controlapi.service.usage.UsageWindowService;
 import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.Row;
@@ -25,9 +24,7 @@ import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanDefinition;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
 
 import java.math.BigDecimal;
-import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,7 +38,6 @@ import static org.mockito.Mockito.when;
 @DisplayName("UsagePlanViewService: обзор плана по двум окнам")
 class UsagePlanViewServiceTest {
 
-    private static final ZoneOffset UTC = ZoneOffset.UTC;
     private static final UUID USER_ID = UUID.randomUUID();
     private static final UUID PLAN_ID = UUID.randomUUID();
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 8, 12, 0);
@@ -54,18 +50,11 @@ class UsagePlanViewServiceTest {
     private UsagePlanService usagePlanService;
     @Mock
     private PlanTotalsService planTotalsService;
-    @Mock
-    private UsageWindowService windowService;
-
     private UsagePlanViewService service;
 
     @BeforeEach
     void setUp() {
-        service = new UsagePlanViewService(usagePlanService, planTotalsService, windowService,
-                Clock.fixed(NOW.toInstant(UTC), UTC));
-        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
-                UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_ANCHOR, FIVE_RESET, true),
-                UsageWindowKind.WEEK, new WindowState(WEEK_ANCHOR, WEEK_RESET, true)));
+        service = new UsagePlanViewService(usagePlanService, planTotalsService);
     }
 
     private void givenPlan(boolean assigned, String fiveHours, String week,
@@ -109,9 +98,19 @@ class UsagePlanViewServiceTest {
                 new BigDecimal(points5h), calls5h, new BigDecimal(pointsWeek), callsWeek);
     }
 
+    private static Map<UsageWindowKind, WindowState> activeStates() {
+        return Map.of(
+                UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_ANCHOR, FIVE_RESET, true),
+                UsageWindowKind.WEEK, new WindowState(WEEK_ANCHOR, WEEK_RESET, true));
+    }
+
     private static PlanUsage usage(Row... rows) {
+        return usage(activeStates(), rows);
+    }
+
+    private static PlanUsage usage(Map<UsageWindowKind, WindowState> states, Row... rows) {
         List<Row> list = List.of(rows);
-        return new PlanUsage(Map.of(
+        return new PlanUsage(states, Map.of(
                 UsageWindowKind.FIVE_HOURS, sum(list, UsageWindowKind.FIVE_HOURS),
                 UsageWindowKind.WEEK, sum(list, UsageWindowKind.WEEK)), list);
     }
@@ -287,10 +286,9 @@ class UsagePlanViewServiceTest {
     @DisplayName("истёкшее или отсутствующее окно — без начала и момента")
     void inactiveWindowHasNoBounds() {
         givenPlan(false, "250", "5000", List.of());
-        givenTotals(usage());
-        when(windowService.states(USER_ID, NOW)).thenReturn(Map.of(
+        givenTotals(usage(Map.of(
                 UsageWindowKind.FIVE_HOURS, new WindowState(FIVE_ANCHOR, FIVE_RESET, true),
-                UsageWindowKind.WEEK, new WindowState(WEEK_ANCHOR, WEEK_RESET, false)));
+                UsageWindowKind.WEEK, new WindowState(null, null, false))));
 
         UsageWindowResponse week = window(service.overview(USER_ID), UsageWindowKind.WEEK);
 

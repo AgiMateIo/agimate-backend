@@ -22,8 +22,8 @@ import java.util.UUID;
 
 /**
  * The start of a user's current window of one kind: the window is {@code [openedAt, openedAt +
- * duration]}. It is stored rather than derived because a reset has one moment to move, and every
- * slice of the window must be zeroed with it.
+ * duration)} — at the reset moment it is already closed. It is stored rather than derived because a
+ * reset has one moment to move, and every slice of the window must be zeroed with it.
  */
 @Entity
 @Table(name = "usage_windows", uniqueConstraints = @UniqueConstraint(

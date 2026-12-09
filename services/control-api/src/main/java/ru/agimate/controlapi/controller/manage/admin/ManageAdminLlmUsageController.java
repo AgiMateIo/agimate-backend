@@ -17,7 +17,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping(ManageAdminLlmUsageController.PATH)
 @RequiredArgsConstructor
-@Tag(name = "Admin: LLM Usage", description = "Token usage of an arbitrary user (admins only)")
+@Tag(name = "Admin: LLM Usage", description = "Points, tokens and calls of an arbitrary user over the anchored windows (admins only)")
 public class ManageAdminLlmUsageController {
 
     public static final String PATH = ManageAdminPaths.PREFIX + "/llm-usage";

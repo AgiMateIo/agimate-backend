@@ -11,7 +11,6 @@ import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
 import ru.agimate.controlapi.database.projections.UsageDriftRowProjection;
-import ru.agimate.controlapi.database.projections.UsageSumProjection;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -106,23 +105,6 @@ public interface UsageBalanceRepository extends JpaRepository<UsageBalance, UUID
              GROUP BY b.id
             """, nativeQuery = true)
     List<UsageDriftRowProjection> findDriftRows(@Param("from") LocalDateTime from);
-
-    /**
-     * One provider's wallet inside a window. The rows are already window-scoped, so the sum needs no
-     * time bound. JPQL rather than native: the enum parameter is typed by the entity property.
-     */
-    @Query("""
-            SELECT COALESCE(SUM(b.points), 0) AS points,
-                   COALESCE(SUM(b.tokens), 0) AS tokens,
-                   COALESCE(SUM(b.requests), 0) AS requests
-            FROM UsageBalance b
-            WHERE b.userId = :userId
-              AND b.providerId = :providerId
-              AND b.window = :window
-            """)
-    UsageSumProjection sumByProvider(@Param("userId") UUID userId,
-                                     @Param("providerId") UUID providerId,
-                                     @Param("window") UsageWindowKind window);
 
     /** Provider-scoped totals of several providers in one grouped query; {@code providerIds} must be non-empty. */
     @Query("""

@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
 /**
  * The operator's price sheet: which points a platform model costs, where each number came from, and
  * the hand-entered override. Only platform providers are in scope — a user's BYOK spend is the user's
- * own money, and an operator edit there would quietly change that user's quota math.
+ * own money, and an operator edit there would quietly change that user's plan math.
  *
  * <p>A price belongs to the (provider, model) row, not to the model id: the provider's own row wins
  * over the curated defaults, so an edit anywhere else would be invisible wherever the provider

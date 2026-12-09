@@ -62,8 +62,14 @@ public class PlanTotalsService {
         }
     }
 
-    /** The product of the service: window totals and the per-slice rows they are the sum of. */
-    public record PlanUsage(Map<UsageWindowKind, WindowSum> windows, List<Row> rows) {
+    /** The product of the service: window states, window totals and the per-slice rows they sum. */
+    public record PlanUsage(Map<UsageWindowKind, WindowState> states,
+                            Map<UsageWindowKind, WindowSum> windows, List<Row> rows) {
+
+        /** The state of {@code window} at the instant the totals were computed. */
+        public WindowState state(UsageWindowKind window) {
+            return states.get(window);
+        }
 
         /** Points of the rows {@code predicate} matches — how a cap is compared with its slices. */
         public BigDecimal points(UsageWindowKind window, Predicate<SliceKey> predicate) {
@@ -90,7 +96,7 @@ public class PlanTotalsService {
         }
 
         List<Row> rows = List.copyOf(merged.values());
-        return new PlanUsage(Map.of(
+        return new PlanUsage(states, Map.of(
                 UsageWindowKind.FIVE_HOURS, windowSum(rows, UsageWindowKind.FIVE_HOURS),
                 UsageWindowKind.WEEK, windowSum(rows, UsageWindowKind.WEEK)), rows);
     }

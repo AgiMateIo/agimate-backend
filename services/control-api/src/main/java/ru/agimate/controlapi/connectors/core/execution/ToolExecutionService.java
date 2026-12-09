@@ -176,7 +176,7 @@ public class ToolExecutionService {
         return Optional.of(record(toolCallLog, null, error));
     }
 
-    /** A reversible call: the pre-claim path — cancellation, quota, env, provider, last-used, output. */
+    /** A reversible call: the pre-claim path — cancellation, plan limit, env, provider, last-used, output. */
     private Optional<ToolResult> executeReplayable(ConnectorHandler handler, ToolProvider toolProvider,
                                                    ToolCallLog toolCallLog) {
         // The policy is known, so the row is not dispatch-owned: a failure is recorded directly.

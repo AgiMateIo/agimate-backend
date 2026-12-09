@@ -20,9 +20,10 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The reset operation behind a purchase, support, an administrator and a plan upgrade. Every reset
+ * The reset operation behind a purchase, support, an administrator and a plan upgrade. A purchase
  * writes {@code usage_resets} first: the row is the idempotency gate, so a repeated billing call
- * inserts nothing and never shifts the window a second time.
+ * inserts nothing and never shifts the window a second time. A granted reset has no external event
+ * and is journaled after the window actually moved.
  */
 @Service
 @RequiredArgsConstructor
@@ -70,7 +71,8 @@ public class UsageResetService {
     /**
      * Issues a reset from inside the platform without a precondition: support, an administrator or a
      * plan upgrade. A purchase never comes through here — it needs its idempotency key and lives in
-     * {@link #purchase}. Returns false when the user has no anchor yet and nothing was shifted.
+     * {@link #purchase}. The journal row is written only when a window was actually shifted: a user
+     * with no anchor has no reset to record. Returns false in that case.
      */
     @Transactional
     public boolean grant(UUID userId, UsageWindowKind kind, ResetReason reason, UUID actorId) {
@@ -80,8 +82,11 @@ public class UsageResetService {
                     "A reset is granted only as SUPPORT, ADMIN or UPGRADE");
         }
         LocalDateTime now = LocalDateTime.now(clock);
-        resetRepository.insert(userId, kind, reason, null, actorId, now);
-        return windowService.reset(userId, kind, now);
+        boolean applied = windowService.reset(userId, kind, now);
+        if (applied) {
+            resetRepository.insert(userId, kind, reason, null, actorId, now);
+        }
+        return applied;
     }
 
     private void requireExhaustedFiveHoursAndFreeWeek(UUID userId) {

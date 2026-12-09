@@ -75,7 +75,7 @@ class UsageResetServiceTest {
     }
 
     private static PlanUsage totals(String fiveHours, String week) {
-        return new PlanUsage(Map.of(
+        return new PlanUsage(Map.of(), Map.of(
                 UsageWindowKind.FIVE_HOURS, new WindowSum(new BigDecimal(fiveHours), 1),
                 UsageWindowKind.WEEK, new WindowSum(new BigDecimal(week), 1)), List.of());
     }
@@ -200,8 +200,8 @@ class UsageResetServiceTest {
                     ACTOR_ID);
 
             assertFalse(applied);
-            verify(resetRepository).insert(eq(USER_ID), eq(UsageWindowKind.WEEK),
-                    eq(ResetReason.SUPPORT), eq(null), eq(ACTOR_ID), eq(NOW));
+            verify(resetRepository, never()).insert(any(UUID.class), any(UsageWindowKind.class),
+                    any(ResetReason.class), any(), any(), any());
         }
 
         @Test
@@ -215,10 +215,12 @@ class UsageResetServiceTest {
         @Test
         @DisplayName("повышение плана приходит через grant с причиной UPGRADE")
         void upgradeIsGranted() {
+            when(windowService.reset(USER_ID, UsageWindowKind.WEEK, NOW)).thenReturn(true);
+
             boolean applied = service.grant(USER_ID, UsageWindowKind.WEEK, ResetReason.UPGRADE,
                     ACTOR_ID);
 
-            assertFalse(applied);
+            assertTrue(applied);
             verify(resetRepository).insert(eq(USER_ID), eq(UsageWindowKind.WEEK),
                     eq(ResetReason.UPGRADE), eq(null), eq(ACTOR_ID), eq(NOW));
             verify(windowService).reset(USER_ID, UsageWindowKind.WEEK, NOW);

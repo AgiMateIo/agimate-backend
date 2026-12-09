@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-@Schema(description = "LLM usage and remaining quota for one provider (anchored windows, UTC)")
+@Schema(description = "LLM usage for one provider (anchored windows, UTC)")
 public record LlmUsageResponse(
         @Schema(description = "Provider ID; null for the platform provider (not addressable)")
         UUID llmProviderId,
@@ -43,20 +43,7 @@ public record LlmUsageResponse(
             long tokens,
 
             @Schema(description = "LLM calls in the window")
-            long requests,
-
-            @Schema(description = "The provider's quotas of this window; empty when none is set")
-            List<QuotaUsage> quotas
-    ) {
-    }
-
-    @Schema(description = "Remaining of one of the provider's quotas in this window")
-    public record QuotaUsage(
-            @Schema(description = "Quota limit per window, in points")
-            long limitAmount,
-
-            @Schema(description = "max(0, limit - used) in points")
-            BigDecimal remaining
+            long requests
     ) {
     }
 }

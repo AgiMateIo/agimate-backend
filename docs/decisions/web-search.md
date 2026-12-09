@@ -177,8 +177,8 @@ connectors/internal/web/
       маркетплейса, статья Хабра, страница в `windows-1251`, SPA с JSON-LD). Фикстуры урезанные или
       синтетические, повторяющие только разметку: целая чужая статья в публичном репозитории — это
       чужой контент
-- [x] `WebToolService` и `WebConnectorService` с `openWorldHint = true`, лимит поиска через квоту
-      `TOOL` (`ALLOW`, без ошибки)
+- [x] `WebToolService` и `WebConnectorService` с `openWorldHint = true`, лимит поиска через
+      потолок плана `TOOL` (`ALLOW`, без ошибки)
 - [x] Перевод названия и описания в `seed/texts/ru/connectors.properties`
 - [x] Seed-навык `seed/skills/{ru,en}/web/SKILL.md`
 - [x] Конфиг в `application.yaml` и `.env.example`, `docs/connectors/web.md`

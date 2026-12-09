@@ -5,9 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
-import ru.agimate.controlapi.database.projections.UsageSumProjection;
 import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
-import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -19,9 +17,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The spend of a provider wallet over an anchored window, summed from the balance rows the meter
- * writes. The rows are already window-scoped, so the sum needs no time bound. A window that is not
- * open contributes nothing: its spend is past the reset and must not keep blocking.
+ * The spend of a user per provider over an anchored window, summed from the balance rows the
+ * meter writes. The rows are already window-scoped, so the sum needs no time bound. A window that
+ * is not open contributes nothing: its spend is past the reset and must not keep blocking.
  */
 @Service
 @RequiredArgsConstructor
@@ -42,19 +40,8 @@ public class UsageTotalsService {
         }
     }
 
-    public UsageSum totals(UUID providerId, UUID userId, UsageWindowKind window) {
-        if (!windowService.states(userId, LocalDateTime.now(clock)).get(window).active()) {
-            return UsageSum.ZERO;
-        }
-        return sum(balanceRepository.sumByProvider(userId, providerId, window));
-    }
-
-    private static UsageSum sum(UsageSumProjection projection) {
-        return new UsageSum(projection.getPoints(), projection.getTokens(), projection.getRequests());
-    }
-
     /**
-     * The same window sum, grouped by provider, for the usage view: one query for every subject. A
+     * The window sum grouped by provider for the usage view: one query for every subject. A
      * requested provider with no rows is present with {@link UsageSum#ZERO}.
      */
     public Map<UUID, UsageSum> totalsByProvider(UUID userId, Collection<UUID> providerIds,

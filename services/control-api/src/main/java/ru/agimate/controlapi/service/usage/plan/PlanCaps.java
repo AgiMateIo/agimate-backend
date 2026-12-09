@@ -1,12 +1,11 @@
 package ru.agimate.controlapi.service.usage.plan;
 
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
-import ru.agimate.controlapi.database.enums.UsageResource;
 
 import java.util.Objects;
 
 /**
- * The single rule of which spend rows a plan cap covers, shared by the plan overview and the quota
+ * The single rule of which spend rows a plan cap covers, shared by the plan overview and the limit
  * check so the two cannot disagree (docs/decisions/usage-plans.md, «Потолки разрезов»). A row
  * without a resource is a plan-wide limit, not a cap: it covers nothing and is not a group.
  */

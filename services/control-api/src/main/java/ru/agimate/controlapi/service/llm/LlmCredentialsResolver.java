@@ -18,7 +18,6 @@ import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
 import ru.agimate.controlapi.database.repositories.PlatformLlmRepository;
 import ru.agimate.controlapi.service.LlmProviderService;
-import ru.agimate.controlapi.service.usage.UsageQuotaEnforcer;
 import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
 import java.util.ArrayList;
@@ -31,25 +30,24 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * The single pipeline for issuing LLM credentials: chain resolution → eligibility → the quota → key
- * decryption → the {@code extra_body} deep merge. Consumers are the worker's gRPC path
+ * The single pipeline for issuing LLM credentials: the plan check → chain resolution → eligibility →
+ * key decryption → the {@code extra_body} deep merge. Consumers are the worker's gRPC path
  * ({@code GetLlmCredentials}), the connector's media path and the platform's routines — all through
- * {@link #resolveFor}, so the paths cannot drift apart on quotas and extra_body.
+ * {@link #resolveFor}, so the paths cannot drift apart on the limit and extra_body.
  *
  * <p>A purpose holds an ordered chain of bindings ({@code agent_llms.priority} or
  * {@code platform_llms.priority}) and the resolver takes the first <em>eligible</em> one — an
  * ineligible binding never stops the call while a later one is usable
  * (docs/decisions/agent-llm-purpose-chain.md). Only a rejection known before the provider is
- * contacted skips a binding: a disabled provider, an {@code UNAVAILABLE} model, an exhausted quota, a
- * model that cannot do the purpose's modality. A failed call is not retried on the next binding — it
- * may already have been paid for.
+ * contacted skips a binding: a disabled provider, an {@code UNAVAILABLE} model, or a model that
+ * cannot do the purpose's modality. A failed call is not retried on the next binding — it may
+ * already have been paid for.
  *
  * <p>The agent's source decides the chain, and the chains never mix
  * (docs/decisions/platform-llm-purposes-and-agent-source.md): {@code PLATFORM} resolves only
  * {@code platform_llms}, {@code BYOK} only the agent's own bindings and the purpose lists of its chat
- * providers. An explicit binding set is a closed set — an exhausted user quota must not quietly spend
- * the platform's money, and a BYOK agent with no CHAT binding is a configured state that answers a
- * clear refusal, not a reason to fall back.
+ * providers. A BYOK agent with no CHAT binding is a configured state that answers a clear refusal,
+ * not a reason to fall back.
  *
  * <p>Not {@code @Transactional}: it only reads by id, so it needs no transaction of its own. The key is
  * decrypted at call time and leaves only inside the return value — the caller must not persist it
@@ -66,7 +64,6 @@ public class LlmCredentialsResolver {
     private final LlmProviderRepository llmProviderRepository;
     private final LlmProviderModelRepository llmProviderModelRepository;
     private final LlmProviderService llmProviderService;
-    private final UsageQuotaEnforcer quotaEnforcer;
     private final PlanQuotaEnforcer planEnforcer;
 
     /**
@@ -107,9 +104,8 @@ public class LlmCredentialsResolver {
      * every call, so a model may change mid-run when the current binding stops being eligible; that is
      * accepted, a dead binding being worse than a cold prompt cache.
      *
-     * @throws QuotaExceededException       the user's plan is exhausted before the chain, or every
-     *                                      candidate hit an exhausted provider quota; the text reaches
-     *                                      the user verbatim
+     * @throws QuotaExceededException       the user's plan is exhausted before the chain; the text
+     *                                      reaches the user verbatim
      * @throws LlmProviderDisabledException every candidate's provider is disabled
      * @throws NoCapableModelException      media: nothing eligible (its text is shown to the agent)
      * @throws NotFoundStatusException      CHAT/ROUTINE: nothing eligible (the worker shows its own text)
@@ -118,14 +114,13 @@ public class LlmCredentialsResolver {
         Agent agent = agentRepository.findById(agentId)
                 .orElseThrow(() -> new NotFoundStatusException("Agent not found"));
         // The platform pays for the whole purpose chain, so the user's plan is checked once, before
-        // any candidate. It is not part of firstEligible: an exhausted plan must fail the whole call,
-        // while an exhausted provider wallet only skips that provider. BYOK never checks it — the
-        // agent's own keys are not the platform's budget.
+        // any candidate: an exhausted plan fails the whole call, not one binding. BYOK never checks
+        // it — the agent's own keys are not the platform's budget.
         if (agent.getLlmSource() == LlmSource.PLATFORM) {
             planEnforcer.checkLlm(userId, purpose);
         }
         Chain chain = chainFor(agent, purpose);
-        Candidate pick = firstEligible(chain, purpose, userId, agentId, agent.getLlmSource());
+        Candidate pick = firstEligible(chain, purpose, agentId, agent.getLlmSource());
         return toResolved(pick, purpose, agent.getLlmSource());
     }
 
@@ -299,19 +294,15 @@ public class LlmCredentialsResolver {
     // ---- eligibility -----------------------------------------------------------------------
 
     /**
-     * Walks the chain and returns the first candidate that may be called. The quota check is the last
-     * one — it is the only check that touches another service and the only one whose failure has a
-     * user-facing text of its own. The type of the refusal names the common cause, because the worker
-     * turns the gRPC status into what the human sees: all quotas exhausted → {@code RESOURCE_EXHAUSTED},
+     * Walks the chain and returns the first candidate that may be called. The type of the refusal
+     * names the common cause, because the worker turns the gRPC status into what the human sees:
      * all providers off → {@code FAILED_PRECONDITION}, everything else → the media text or
      * {@code NOT_FOUND}.
      */
-    private Candidate firstEligible(Chain chain, LlmPurpose purpose, UUID userId, UUID agentId,
+    private Candidate firstEligible(Chain chain, LlmPurpose purpose, UUID agentId,
                                     LlmSource source) {
         List<String> reasons = new ArrayList<>(chain.misses());
-        List<String> quotaMessages = new ArrayList<>();
         int disabled = 0;
-        int quota = 0;
         List<Candidate> candidates = chain.candidates();
         for (Candidate candidate : candidates) {
             LlmProvider provider = candidate.provider();
@@ -329,20 +320,9 @@ public class LlmCredentialsResolver {
                 reasons.add(modalityMiss(candidate, purpose));
                 continue;
             }
-            try {
-                quotaEnforcer.check(provider.getId(), userId);
-            } catch (QuotaExceededException e) {
-                quotaMessages.add(e.getMessage());
-                reasons.add(e.getMessage());
-                quota++;
-                continue;
-            }
             return candidate;
         }
 
-        if (!candidates.isEmpty() && quota == candidates.size()) {
-            throw new QuotaExceededException(String.join(" ", distinct(quotaMessages)));
-        }
         if (!candidates.isEmpty() && disabled == candidates.size()) {
             String names = candidates.stream().map(c -> "'" + c.provider().getName() + "'")
                     .distinct().collect(Collectors.joining(", "));
@@ -482,9 +462,5 @@ public class LlmCredentialsResolver {
         result.addAll(first);
         result.addAll(second);
         return result;
-    }
-
-    private static List<String> distinct(List<String> values) {
-        return values.stream().distinct().toList();
     }
 }

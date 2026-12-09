@@ -8,7 +8,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.projections.ProviderUsageSumProjection;
-import ru.agimate.controlapi.database.projections.UsageSumProjection;
 import ru.agimate.controlapi.database.repositories.UsageBalanceRepository;
 import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 
@@ -27,7 +26,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("UsageTotalsService: расход кошелька из строк баланса активного окна")
+@DisplayName("UsageTotalsService: расход по провайдерам из строк баланса активного окна")
 class UsageTotalsServiceTest {
 
     private static final ZoneOffset UTC = ZoneOffset.UTC;
@@ -47,26 +46,6 @@ class UsageTotalsServiceTest {
     private UsageTotalsService service() {
         return new UsageTotalsService(balanceRepository, windowService,
                 Clock.fixed(NOW.toInstant(UTC), UTC));
-    }
-
-    private static UsageSumProjection sum(String points, long tokens, long requests) {
-        BigDecimal value = new BigDecimal(points);
-        return new UsageSumProjection() {
-            @Override
-            public BigDecimal getPoints() {
-                return value;
-            }
-
-            @Override
-            public long getTokens() {
-                return tokens;
-            }
-
-            @Override
-            public long getRequests() {
-                return requests;
-            }
-        };
     }
 
     private static ProviderUsageSumProjection providerSum(UUID providerId, String points,
@@ -102,57 +81,6 @@ class UsageTotalsServiceTest {
             states.put(kind, kind == open ? state : INACTIVE);
         }
         return states;
-    }
-
-    @Nested
-    @DisplayName("провайдер: сумма строк его кошелька")
-    class Provider {
-
-        @Test
-        @DisplayName("кошелёк суммирует строки провайдера за активное окно")
-        void providerRowsAreSummed() {
-            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.FIVE_HOURS, ACTIVE));
-            when(balanceRepository.sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.FIVE_HOURS))
-                    .thenReturn(sum("4.0", 140, 14));
-
-            UsageTotalsService.UsageSum totals =
-                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
-
-            assertEquals(0, totals.points().compareTo(new BigDecimal("4.0")), totals.points().toString());
-            assertEquals(140, totals.tokens());
-            assertEquals(14, totals.requests());
-            verify(balanceRepository).sumByProvider(USER_ID, PROVIDER_ID,
-                    UsageWindowKind.FIVE_HOURS);
-        }
-
-        @Test
-        @DisplayName("каждое окно читает строки своего разреза")
-        void eachWindowReadsItsOwnRows() {
-            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.WEEK, ACTIVE));
-            when(balanceRepository.sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.WEEK))
-                    .thenReturn(sum("11", 1050, 0));
-
-            UsageTotalsService.UsageSum totals =
-                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.WEEK);
-
-            assertEquals(0, totals.points().compareTo(new BigDecimal("11")), totals.points().toString());
-            assertEquals(1050, totals.tokens());
-            verify(balanceRepository).sumByProvider(USER_ID, PROVIDER_ID, UsageWindowKind.WEEK);
-        }
-
-        @Test
-        @DisplayName("неактивное окно — ноль без чтения балансов: истёкшее окно не блокирует")
-        void inactiveWindowIsZero() {
-            when(windowService.states(USER_ID, NOW)).thenReturn(states(UsageWindowKind.FIVE_HOURS, INACTIVE));
-
-            UsageTotalsService.UsageSum totals =
-                    service().totals(PROVIDER_ID, USER_ID, UsageWindowKind.FIVE_HOURS);
-
-            assertEquals(0, totals.points().signum());
-            assertEquals(0, totals.tokens());
-            assertEquals(0, totals.requests());
-            verifyNoInteractions(balanceRepository);
-        }
     }
 
     @Nested
