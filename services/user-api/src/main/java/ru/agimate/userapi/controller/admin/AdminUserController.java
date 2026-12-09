@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.PageResponse;
 import ru.agimate.common.rest.SuccessResponse;
+import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.security.UserRole;
 import ru.agimate.common.security.jwt.AgimateUserPrincipal;
 import ru.agimate.userapi.controller.dto.request.UpdateUserRoleRequest;
@@ -46,6 +47,18 @@ public class AdminUserController {
     ) {
         return SuccessResponse.ok(PageResponse.from(
                 userService.listUsers(search, role, page, size).map(UserMapper::getUserResponse)));
+    }
+
+    @Operation(summary = "Get a user",
+            description = "The directory row for one user; 404 when no such user exists")
+    @GetMapping("/{id}")
+    public SuccessResponse<UserResponse> getUser(
+            @Parameter(description = "ID of the user", required = true)
+            @PathVariable("id") UUID id
+    ) {
+        return SuccessResponse.ok(UserMapper.getUserResponse(
+                userService.findById(id)
+                        .orElseThrow(() -> new NotFoundStatusException("User not found"))));
     }
 
     @Operation(summary = "Change a user's role",
