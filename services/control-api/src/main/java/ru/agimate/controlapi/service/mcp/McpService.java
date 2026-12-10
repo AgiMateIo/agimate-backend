@@ -28,6 +28,7 @@ import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.ToolCallInitiator;
 import ru.agimate.controlapi.security.AgentPrincipal;
 import ru.agimate.controlapi.service.AgentService;
+import ru.agimate.controlapi.service.activity.UserActivityService;
 import ru.agimate.controlapi.service.dto.ToolResult;
 import ru.agimate.controlapi.service.ratelimit.InboundRateLimiter;
 import ru.agimate.controlapi.service.tool.AgentToolCallService;
@@ -121,6 +122,7 @@ public class McpService {
     private final AgentToolCallService agentToolCallService;
     private final ToolCallLogService toolCallLogService;
     private final InboundRateLimiter rateLimiter;
+    private final UserActivityService userActivityService;
 
     /** {@code empty} — a notification: nothing is answered, the transport replies 202. */
     public Optional<JsonRpcResponse> handle(AgentPrincipal principal, JsonRpcRequest request) {
@@ -130,6 +132,11 @@ public class McpService {
         }
         if (request.method() == null) {
             return Optional.of(JsonRpcResponse.error(request.id(), JsonRpcError.INVALID_REQUEST, "Method is required"));
+        }
+        // After the notification early return: a notification has nobody to answer.
+        if (userActivityService.isSuspended(principal.userId())) {
+            return Optional.of(JsonRpcResponse.error(request.id(), JsonRpcError.ACCOUNT_INACTIVE,
+                    "Account suspended due to inactivity"));
         }
 
         return Optional.of(switch (request.method()) {

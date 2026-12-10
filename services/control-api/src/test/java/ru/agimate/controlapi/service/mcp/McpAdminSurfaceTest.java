@@ -52,6 +52,7 @@ import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.AgentSkillService;
 import ru.agimate.controlapi.service.SkillService;
 import ru.agimate.controlapi.service.AgentLlmService;
+import ru.agimate.controlapi.service.activity.UserActivityService;
 import ru.agimate.controlapi.service.channel.ChannelService;
 import ru.agimate.controlapi.service.connection.ConnectionBindingService;
 import ru.agimate.controlapi.service.connection.ConnectionService;
@@ -152,7 +153,7 @@ class McpAdminSurfaceTest {
 
     private final McpService mcpService = new McpService(
             agentService, catalog, mock(McpSkillCatalog.class), agentToolCallService, toolCallLogService,
-            rateLimiter);
+            rateLimiter, mock(UserActivityService.class));
 
     private final Agent agent = Agent.builder()
             .id(AGENT_ID).userId(USER_ID).name("mcp-admin").type(AgentType.MCP).build();

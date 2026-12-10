@@ -26,4 +26,6 @@ public record JsonRpcError(int code, String message, Object data) {
     /** The request needs an extension the client did not declare in its per-request capabilities. */
     public static final int MISSING_REQUIRED_CLIENT_CAPABILITY = -32021;
     public static final int UNSUPPORTED_PROTOCOL_VERSION = -32022;
+    /** The account is suspended for inactivity, so its tools are not callable. */
+    public static final int ACCOUNT_INACTIVE = -32001;
 }

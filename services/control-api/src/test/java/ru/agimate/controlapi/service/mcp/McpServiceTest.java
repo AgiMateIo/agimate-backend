@@ -34,6 +34,7 @@ import ru.agimate.controlapi.database.enums.ToolCallInitiator;
 import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.security.AgentPrincipal;
 import ru.agimate.controlapi.service.AgentService;
+import ru.agimate.controlapi.service.activity.UserActivityService;
 import ru.agimate.controlapi.service.dto.ToolResult;
 import ru.agimate.controlapi.controller.mcp.dto.TaskResult;
 import ru.agimate.controlapi.service.ratelimit.InboundRateLimiter;
@@ -58,6 +59,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -82,6 +84,8 @@ class McpServiceTest {
     private ToolCallLogService toolCallLogService;
     @Mock
     private InboundRateLimiter rateLimiter;
+    @Mock
+    private UserActivityService userActivityService;
 
     @InjectMocks
     private McpService mcpService;
@@ -171,6 +175,41 @@ class McpServiceTest {
         @DisplayName("неизвестный метод → -32601")
         void unknownMethod() {
             assertEquals(JsonRpcError.METHOD_NOT_FOUND, call("prompts/list", Map.of()).error().code());
+        }
+    }
+
+    @Nested
+    @DisplayName("заморозка аккаунта")
+    class Suspension {
+
+        @Test
+        @DisplayName("замороженный аккаунт получает JSON-RPC ошибку, инструменты не исполняются")
+        void suspendedAccountIsRefused() {
+            // The call would resolve and execute if the gate were absent — that is what makes the
+            // no-interaction check below meaningful.
+            catalogWith(spec(null));
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+                    .thenReturn(new CallOutcome.Completed(new ToolResult("ext-1", "telegram", "{}", null)));
+            when(userActivityService.isSuspended(USER_ID)).thenReturn(true);
+
+            JsonRpcResponse response = call("tools/call",
+                    Map.of("name", "telegram_bot__send", "arguments", Map.of()));
+
+            assertEquals(JsonRpcError.ACCOUNT_INACTIVE, response.error().code());
+            assertEquals("Account suspended due to inactivity", response.error().message());
+            verifyNoInteractions(agentToolCallService);
+        }
+
+        @Test
+        @DisplayName("нотификация ответа не получает и состояние заморозки не читает")
+        void suspendedNotificationIsNotAnswered() {
+            when(userActivityService.isSuspended(USER_ID)).thenReturn(true);
+
+            Optional<JsonRpcResponse> response = mcpService.handle(PRINCIPAL,
+                    new JsonRpcRequest("2.0", null, "notifications/initialized", null));
+
+            assertTrue(response.isEmpty());
+            verify(userActivityService, never()).isSuspended(any());
         }
     }
 
