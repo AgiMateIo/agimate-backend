@@ -91,7 +91,7 @@ class UsagePlanServiceTest {
 
         PlanView view = service.create(new PlanCreate("pro", "Pro", limits("250", "5000"),
                 List.of(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("1500"),
-                        UsageResource.TOOL, null, "web", "web_search"))));
+                        UsageResource.TOOL, null, "web", "web_search")), null));
 
         assertEquals(PRO_ID, view.plan().getId());
         assertEquals("pro", view.plan().getCode());
@@ -149,7 +149,7 @@ class UsagePlanServiceTest {
         void missingWindowRejected() {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
                     () -> service.create(new PlanCreate("pro", "Pro",
-                            new PlanLimits(new BigDecimal("5"), null), List.of())));
+                            new PlanLimits(new BigDecimal("5"), null), List.of(), null)));
 
             assertEquals("Both window limits are required", error.getMessage());
             verifyNoInteractions(planRepository, limitRepository, userPlanRepository);
@@ -161,7 +161,7 @@ class UsagePlanServiceTest {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
                     () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
                             List.of(new PlanCapSpec(UsageWindowKind.FIVE_HOURS, new BigDecimal("6"),
-                                    UsageResource.TOOL, null, null, null)))));
+                                    UsageResource.TOOL, null, null, null)), null)));
 
             assertEquals("Cap exceeds the limit of its window", error.getMessage());
         }
@@ -173,30 +173,31 @@ class UsagePlanServiceTest {
                     UsageResource.TOOL, null, null, null);
 
             assertThrows(BadRequestStatusException.class, () -> service.create(
-                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of(toolCap, toolCap))));
+                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of(toolCap, toolCap),
+                            null)));
         }
 
         @Test
         @DisplayName("нулевой или отрицательный лимит — 400")
         void nonPositiveLimitRejected() {
             assertThrows(BadRequestStatusException.class, () -> service.create(
-                    new PlanCreate("pro", "Pro", limits("0", "100"), List.of())));
+                    new PlanCreate("pro", "Pro", limits("0", "100"), List.of(), null)));
             assertThrows(BadRequestStatusException.class, () -> service.create(
-                    new PlanCreate("pro", "Pro", limits("5", "-1"), List.of())));
+                    new PlanCreate("pro", "Pro", limits("5", "-1"), List.of(), null)));
         }
 
         @Test
         @DisplayName("код плана не по шаблону — 400")
         void malformedCodeRejected() {
             assertThrows(BadRequestStatusException.class, () -> service.create(
-                    new PlanCreate("Pro", "Pro", limits("5", "100"), List.of())));
+                    new PlanCreate("Pro", "Pro", limits("5", "100"), List.of(), null)));
         }
 
         @Test
         @DisplayName("отсутствующие лимиты окон — 400")
         void missingLimitsRejected() {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
-                    () -> service.create(new PlanCreate("pro", "Pro", null, List.of())));
+                    () -> service.create(new PlanCreate("pro", "Pro", null, List.of(), null)));
 
             assertEquals("Both window limits are required", error.getMessage());
             verifyNoInteractions(planRepository, limitRepository, userPlanRepository);
@@ -207,7 +208,7 @@ class UsagePlanServiceTest {
         void nullCapRejected() {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
                     () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
-                            Arrays.asList((PlanCapSpec) null))));
+                            Arrays.asList((PlanCapSpec) null), null)));
 
             assertEquals("A cap entry is required", error.getMessage());
         }
@@ -283,7 +284,7 @@ class UsagePlanServiceTest {
                     List.of(new PlanCapSpec(UsageWindowKind.FIVE_HOURS, new BigDecimal("10"),
                                     UsageResource.LLM, "CHAT", null, null),
                             new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("10"),
-                                    UsageResource.LLM, "CHAT", null, null))));
+                                    UsageResource.LLM, "CHAT", null, null)), null));
 
             assertEquals(2, view.caps().size());
         }
@@ -291,7 +292,7 @@ class UsagePlanServiceTest {
         private void assertRejected(PlanCapSpec cap, String message) {
             BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
                     () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
-                            List.of(cap))));
+                            List.of(cap), null)));
 
             assertEquals(message, error.getMessage());
         }
@@ -302,7 +303,53 @@ class UsagePlanServiceTest {
             when(planRepository.existsByCode("pro")).thenReturn(true);
 
             assertThrows(ConflictStatusException.class, () -> service.create(
-                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of())));
+                    new PlanCreate("pro", "Pro", limits("5", "100"), List.of(), null)));
+        }
+    }
+
+    @Nested
+    @DisplayName("Порог неактивности")
+    class Inactivity {
+
+        @Test
+        @DisplayName("порог неактивности сохраняется в плане")
+        void storesInactivityDays() {
+            when(planRepository.save(any(UsagePlan.class))).thenAnswer(inv -> {
+                UsagePlan saved = inv.getArgument(0);
+                saved.setId(PRO_ID);
+                return saved;
+            });
+            when(limitRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            PlanView view = service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
+                    List.of(), 30));
+
+            assertEquals(30, view.plan().getInactivityDays());
+        }
+
+        @Test
+        @DisplayName("обновление плана заменяет порог, в том числе на null")
+        void updateReplacesInactivityDays() {
+            UsagePlan plan = UsagePlan.builder().id(PRO_ID).code("pro").name("Pro")
+                    .inactivityDays(30).build();
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan));
+            when(limitRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            PlanView view = service.update(PRO_ID,
+                    new PlanUpdate("Pro", limits("5", "100"), List.of(), null));
+
+            assertNull(view.plan().getInactivityDays());
+        }
+
+        @Test
+        @DisplayName("неположительный порог — 400")
+        void rejectsNonPositiveInactivityDays() {
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.create(new PlanCreate("pro", "Pro", limits("5", "100"),
+                            List.of(), 0)));
+
+            assertEquals("Inactivity days must be positive", error.getMessage());
+            verifyNoInteractions(planRepository, limitRepository, userPlanRepository);
         }
     }
 
@@ -359,7 +406,7 @@ class UsagePlanServiceTest {
 
             PlanView view = service.update(PRO_ID, new PlanUpdate("Pro Plus", limits("250", "5000"),
                     List.of(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("1500"),
-                            UsageResource.TOOL, null, null, null))));
+                            UsageResource.TOOL, null, null, null)), null));
 
             InOrder order = inOrder(limitRepository);
             order.verify(limitRepository).deleteAllByPlanId(PRO_ID);

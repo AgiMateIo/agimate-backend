@@ -27,7 +27,11 @@ public record UsagePlanResponse(
         List<PlanCapResponse> caps,
 
         @Schema(description = "Number of explicit assignments; users on free are not counted")
-        long assignments
+        long assignments,
+
+        @Schema(description = "Days without an authorized call before jobs and triggers are "
+                + "suspended; null disables")
+        Integer inactivityDays
 ) {
     public static UsagePlanResponse from(UsagePlanService.PlanView view) {
         return new UsagePlanResponse(
@@ -37,6 +41,7 @@ public record UsagePlanResponse(
                 view.plan().isSystem(),
                 PlanLimitsResponse.from(view.limits()),
                 view.caps().stream().map(PlanCapResponse::from).toList(),
-                view.assignments());
+                view.assignments(),
+                view.plan().getInactivityDays());
     }
 }

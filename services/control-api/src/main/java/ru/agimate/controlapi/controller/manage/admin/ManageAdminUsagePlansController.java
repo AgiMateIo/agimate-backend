@@ -69,19 +69,21 @@ public class ManageAdminUsagePlansController {
 
     @Operation(summary = "Create a plan",
             description = "409 when the code is already taken; 400 when a cap is malformed, "
-                    + "duplicates another cap or exceeds its window limit")
+                    + "duplicates another cap, exceeds its window limit, or inactivityDays is not "
+                    + "positive")
     @PostMapping("/")
     public SuccessResponse<UsagePlanResponse> create(
             @Valid @RequestBody CreateUsagePlanRequest request
     ) {
         return SuccessResponse.ok(UsagePlanResponse.from(usagePlanService.create(
                 new PlanCreate(request.code(), request.name(),
-                        request.limits().toPlanLimits(), caps(request.caps())))));
+                        request.limits().toPlanLimits(), caps(request.caps()),
+                        request.inactivityDays()))));
     }
 
     @Operation(summary = "Update a plan",
-            description = "Replaces the name, both window limits and the whole cap set; the code "
-                    + "and the system flag do not change")
+            description = "Replaces the name, both window limits, the whole cap set and the "
+                    + "inactivity threshold; the code and the system flag do not change")
     @PatchMapping("/{planId}")
     public SuccessResponse<UsagePlanResponse> update(
             @PathVariable UUID planId,
@@ -89,7 +91,7 @@ public class ManageAdminUsagePlansController {
     ) {
         return SuccessResponse.ok(UsagePlanResponse.from(usagePlanService.update(planId,
                 new PlanUpdate(request.name(), request.limits().toPlanLimits(),
-                        caps(request.caps())))));
+                        caps(request.caps()), request.inactivityDays()))));
     }
 
     @Operation(summary = "Delete a plan",

@@ -64,10 +64,12 @@ public class UsagePlanService {
                               String modelPurpose, String connectorCode, String toolName) {
     }
 
-    public record PlanCreate(String code, String name, PlanLimits limits, List<PlanCapSpec> caps) {
+    public record PlanCreate(String code, String name, PlanLimits limits, List<PlanCapSpec> caps,
+                             Integer inactivityDays) {
     }
 
-    public record PlanUpdate(String name, PlanLimits limits, List<PlanCapSpec> caps) {
+    public record PlanUpdate(String name, PlanLimits limits, List<PlanCapSpec> caps,
+                             Integer inactivityDays) {
     }
 
     public record PlanDefinition(UsagePlan plan, boolean assigned, PlanLimits limits,
@@ -127,7 +129,7 @@ public class UsagePlanService {
 
     @Transactional
     public PlanView create(PlanCreate spec) {
-        validate(spec.limits(), spec.caps());
+        validate(spec.limits(), spec.caps(), spec.inactivityDays());
         if (planRepository.existsByCode(spec.code())) {
             throw new ConflictStatusException("A plan with this code already exists");
         }
@@ -137,6 +139,7 @@ public class UsagePlanService {
         UsagePlan plan = planRepository.save(UsagePlan.builder()
                 .code(spec.code())
                 .name(spec.name())
+                .inactivityDays(spec.inactivityDays())
                 .build());
         List<UsagePlanLimit> caps = capRows(plan.getId(), spec.caps());
         List<UsagePlanLimit> rows = new ArrayList<>(limitsRows(plan.getId(), spec.limits()));
@@ -148,7 +151,7 @@ public class UsagePlanService {
     @Transactional
     public PlanView update(UUID planId, PlanUpdate spec) {
         UsagePlan plan = plan(planId);
-        validate(spec.limits(), spec.caps());
+        validate(spec.limits(), spec.caps(), spec.inactivityDays());
         // The bulk delete runs now; a derived one would flush after the replacement inserts and
         // collide with uq_usage_plan_limits_key.
         limitRepository.deleteAllByPlanId(planId);
@@ -157,6 +160,7 @@ public class UsagePlanService {
         rows.addAll(caps);
         limitRepository.saveAll(rows);
         plan.setName(spec.name());
+        plan.setInactivityDays(spec.inactivityDays());
         planRepository.save(plan);
         return new PlanView(plan, spec.limits(), caps, userPlanRepository.countByPlanId(planId));
     }
@@ -189,7 +193,10 @@ public class UsagePlanService {
         userPlanRepository.findByUserId(userId).ifPresent(userPlanRepository::delete);
     }
 
-    private void validate(PlanLimits limits, List<PlanCapSpec> caps) {
+    private void validate(PlanLimits limits, List<PlanCapSpec> caps, Integer inactivityDays) {
+        if (inactivityDays != null && inactivityDays <= 0) {
+            throw new BadRequestStatusException("Inactivity days must be positive");
+        }
         if (limits == null || limits.fiveHours() == null || limits.week() == null) {
             throw new BadRequestStatusException("Both window limits are required");
         }

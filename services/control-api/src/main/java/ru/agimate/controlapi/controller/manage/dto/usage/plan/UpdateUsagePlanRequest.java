@@ -24,6 +24,10 @@ public record UpdateUsagePlanRequest(
 
         @NotNull
         @Schema(description = "Caps of the slices; an empty list deletes every cap")
-        List<@NotNull @Valid PlanCapRequest> caps
+        List<@NotNull @Valid PlanCapRequest> caps,
+
+        @Schema(description = "Days without an authorized call before jobs and triggers are "
+                + "suspended; null disables")
+        Integer inactivityDays
 ) {
 }

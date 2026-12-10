@@ -78,7 +78,8 @@ class ManageAdminUsagePlansControllerTest {
     }
 
     private static UsagePlan plan() {
-        return UsagePlan.builder().id(PLAN_ID).code("pro").name("Pro").build();
+        return UsagePlan.builder().id(PLAN_ID).code("pro").name("Pro")
+                .inactivityDays(30).build();
     }
 
     private static UsagePlanLimit cap() {
@@ -121,13 +122,14 @@ class ManageAdminUsagePlansControllerTest {
         assertEquals(UsageResource.LLM, plan.caps().get(0).resource());
         assertEquals("CHAT", plan.caps().get(0).modelPurpose());
         assertEquals(3, plan.assignments());
+        assertEquals(30, plan.inactivityDays());
     }
 
     @Test
     @DisplayName("создание передаёт в сервис оба лимита и потолки и отдаёт план из сервиса")
     void createsPlan() {
         CreateUsagePlanRequest request = new CreateUsagePlanRequest("pro", "Pro", limitsRequest(),
-                List.of(capRequest()));
+                List.of(capRequest()), null);
         when(usagePlanService.create(any())).thenReturn(view());
 
         UsagePlanResponse created = controller.create(request).getResponse();
@@ -148,10 +150,24 @@ class ManageAdminUsagePlansControllerTest {
     }
 
     @Test
+    @DisplayName("порог неактивности доезжает из тела запроса в сервис")
+    void passesInactivityDays() {
+        CreateUsagePlanRequest request = new CreateUsagePlanRequest("pro", "Pro", limitsRequest(),
+                List.of(), 30);
+        when(usagePlanService.create(any())).thenReturn(view());
+
+        controller.create(request);
+
+        ArgumentCaptor<PlanCreate> captor = ArgumentCaptor.forClass(PlanCreate.class);
+        verify(usagePlanService).create(captor.capture());
+        assertEquals(30, captor.getValue().inactivityDays());
+    }
+
+    @Test
     @DisplayName("изменение передаёт в сервис имя, лимиты и потолки")
     void updatesPlan() {
         UpdateUsagePlanRequest request = new UpdateUsagePlanRequest("Pro", limitsRequest(),
-                List.of(capRequest()));
+                List.of(capRequest()), null);
         when(usagePlanService.update(eq(PLAN_ID), any())).thenReturn(view());
 
         controller.update(PLAN_ID, request);
@@ -182,7 +198,7 @@ class ManageAdminUsagePlansControllerTest {
 
         assertThrows(NotFoundStatusException.class,
                 () -> controller.update(PLAN_ID,
-                        new UpdateUsagePlanRequest("Pro", limitsRequest(), List.of())));
+                        new UpdateUsagePlanRequest("Pro", limitsRequest(), List.of(), null)));
     }
 
     @Test

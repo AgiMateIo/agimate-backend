@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Days without an authorized call before the jobs and triggers of a user are suspended;
+         null means the user is never suspended. The free plan gets a week, paid plans stay null
+         until an operator sets a threshold. -->
+    <changeSet id="add-usage-plan-inactivity-days" author="agimate">
+        <sql>
+            ALTER TABLE usage_plans ADD COLUMN inactivity_days INTEGER;
+            ALTER TABLE usage_plans ADD CONSTRAINT chk_usage_plans_inactivity_days
+                CHECK (inactivity_days IS NULL OR inactivity_days > 0);
+            UPDATE usage_plans SET inactivity_days = 7, updated_at = now() WHERE code = 'free';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

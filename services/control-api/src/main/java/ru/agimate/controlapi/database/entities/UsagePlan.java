@@ -45,4 +45,8 @@ public class UsagePlan extends BaseEntity {
     @Column(name = "is_system", nullable = false)
     @Builder.Default
     private boolean isSystem = false;
+
+    /** Days without an authorized call before jobs and triggers are suspended; null disables. */
+    @Column(name = "inactivity_days")
+    private Integer inactivityDays;
 }
