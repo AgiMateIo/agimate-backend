@@ -13,6 +13,24 @@ import java.util.UUID;
 @Repository
 public interface UserActivityRepository extends JpaRepository<UserActivity, UUID> {
 
+    /**
+     * The per-user threshold used by both sweep statements: only a user without an assigned plan
+     * falls back to the {@code free} plan's threshold — a plan with a {@code NULL} threshold never
+     * freezes its users. One copy keeps suspension and restoration exact inverses.
+     */
+    String THRESHOLDS_CTE = """
+            WITH thresholds AS (
+                SELECT a.user_id,
+                       CASE WHEN up.user_id IS NULL
+                            THEN (SELECT inactivity_days FROM usage_plans WHERE code = 'free')
+                            ELSE p.inactivity_days
+                       END AS days
+                  FROM user_activity a
+                  LEFT JOIN user_usage_plans up ON up.user_id = a.user_id
+                  LEFT JOIN usage_plans p ON p.id = up.plan_id
+            )
+            """;
+
     boolean existsByUserIdAndSuspendedAtIsNotNull(UUID userId);
 
     /**
@@ -34,4 +52,37 @@ public interface UserActivityRepository extends JpaRepository<UserActivity, UUID
     int touchAll(@Param("ids") UUID[] ids,
                  @Param("times") LocalDateTime[] times,
                  @Param("now") LocalDateTime now);
+
+    /**
+     * Freezes accounts silent for longer than their plan allows. Shares
+     * {@link #THRESHOLDS_CTE} with {@link #restoreActive}.
+     */
+    @Modifying
+    @Query(value = THRESHOLDS_CTE + """
+            UPDATE user_activity a
+               SET suspended_at = cast(:now AS timestamp), updated_at = cast(:now AS timestamp)
+              FROM thresholds t
+             WHERE a.user_id = t.user_id
+               AND a.suspended_at IS NULL
+               AND t.days IS NOT NULL
+               AND a.last_active_at + make_interval(days => t.days) < cast(:now AS timestamp)
+            """, nativeQuery = true)
+    int suspendInactive(@Param("now") LocalDateTime now);
+
+    /**
+     * Lifts a freeze that no longer applies — activity arrived, the threshold grew, or the plan was
+     * changed to one without a threshold. The sweep is the only authority here; the activity upsert
+     * merely makes the lift happen sooner.
+     */
+    @Modifying
+    @Query(value = THRESHOLDS_CTE + """
+            UPDATE user_activity a
+               SET suspended_at = NULL, updated_at = cast(:now AS timestamp)
+              FROM thresholds t
+             WHERE a.user_id = t.user_id
+               AND a.suspended_at IS NOT NULL
+               AND (t.days IS NULL
+                    OR a.last_active_at + make_interval(days => t.days) >= cast(:now AS timestamp))
+            """, nativeQuery = true)
+    int restoreActive(@Param("now") LocalDateTime now);
 }

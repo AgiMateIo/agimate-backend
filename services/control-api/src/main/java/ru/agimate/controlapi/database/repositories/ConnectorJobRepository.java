@@ -263,4 +263,55 @@ public interface ConnectorJobRepository extends JpaRepository<ConnectorJob, UUID
               AND t.pausedAt IS NULL
             """)
     int runNow(@Param("id") UUID id, @Param("userId") UUID userId, @Param("now") LocalDateTime now);
+
+    /**
+     * Pauses every unfinished job of a frozen user: a COMPLETED one-shot has nothing left to pause
+     * (manual pause refuses it too). {@code paused_at} and {@code paused_reason} are written
+     * together — the check constraint forbids one without the other.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE connector_jobs j
+               SET paused_at = cast(:now AS timestamp),
+                   paused_reason = 'INACTIVITY',
+                   updated_at = cast(:now AS timestamp)
+             WHERE j.paused_at IS NULL
+               AND j.status <> 'COMPLETED'
+               AND EXISTS (SELECT 1 FROM user_activity a
+                            WHERE a.user_id = j.user_id AND a.suspended_at IS NOT NULL)
+            """, nativeQuery = true)
+    int pauseInactivity(@Param("now") LocalDateTime now);
+
+    /**
+     * Jobs the sweep paused whose owner is no longer frozen. A manual pause carries
+     * {@link ConnectorJobPausedReason#USER} and is never picked up here.
+     */
+    @Query("""
+            SELECT t FROM ConnectorJob t
+            WHERE t.pausedAt IS NOT NULL
+              AND t.pausedReason = ru.agimate.controlapi.database.enums.ConnectorJobPausedReason.INACTIVITY
+              AND NOT EXISTS (SELECT 1 FROM UserActivity a
+                               WHERE a.userId = t.userId AND a.suspendedAt IS NOT NULL)
+            """)
+    List<ConnectorJob> findInactivityPausedToResume();
+
+    /**
+     * Lifts an inactivity pause with the {@code next_run_at} the caller recomputed. The
+     * {@code paused_at}/{@code paused_reason} guard means a row already resumed by hand is not
+     * touched again.
+     */
+    @Modifying
+    @Query("""
+            UPDATE ConnectorJob t
+            SET t.pausedAt = NULL,
+                t.pausedReason = NULL,
+                t.nextRunAt = :nextRunAt,
+                t.updatedAt = :now
+            WHERE t.id = :id
+              AND t.pausedAt IS NOT NULL
+              AND t.pausedReason = ru.agimate.controlapi.database.enums.ConnectorJobPausedReason.INACTIVITY
+            """)
+    int resumeInactivity(@Param("id") UUID id,
+                         @Param("nextRunAt") LocalDateTime nextRunAt,
+                         @Param("now") LocalDateTime now);
 }
