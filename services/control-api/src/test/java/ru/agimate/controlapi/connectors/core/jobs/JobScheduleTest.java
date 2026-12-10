@@ -174,6 +174,39 @@ class JobScheduleTest {
     }
 
     @Nested
+    @DisplayName("nextAfterResume")
+    class NextAfterResume {
+
+        @Test
+        @DisplayName("PERIODIC после паузы стартует через интервал от now")
+        void periodicResumesFromNow() {
+            LocalDateTime now = LocalDateTime.of(2026, 12, 10, 12, 0);
+
+            assertEquals(now.plusSeconds(90), JobSchedule.nextAfterResume(
+                    ConnectorJobType.PERIODIC, Map.of("intervalSeconds", 90), now.minusDays(3), now));
+        }
+
+        @Test
+        @DisplayName("CRON после паузы берёт следующий тик выражения в его зоне")
+        void cronResumesFromExpression() {
+            LocalDateTime now = LocalDateTime.of(2026, 12, 10, 12, 0);
+
+            assertEquals(LocalDateTime.of(2026, 12, 11, 12, 0), JobSchedule.nextAfterResume(
+                    ConnectorJobType.CRON, Map.of("cron", "0 0 12 * * *", "zone", "UTC"), now.minusDays(3), now));
+        }
+
+        @Test
+        @DisplayName("ONETIME сохраняет свой момент — просроченная стартует сразу")
+        void onetimeKeepsItsMoment() {
+            LocalDateTime now = LocalDateTime.of(2026, 12, 10, 12, 0);
+            LocalDateTime planned = now.minusDays(3);
+
+            assertEquals(planned, JobSchedule.nextAfterResume(
+                    ConnectorJobType.ONETIME, Map.of(), planned, now));
+        }
+    }
+
+    @Nested
     @DisplayName("requireShiftable")
     class RequireShiftable {
 

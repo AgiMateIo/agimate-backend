@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import ru.agimate.controlapi.database.entities.ConnectorJob;
 import ru.agimate.controlapi.database.enums.ConnectorJobKind;
+import ru.agimate.controlapi.database.enums.ConnectorJobPausedReason;
 import ru.agimate.controlapi.database.enums.ConnectorJobType;
 
 import java.time.LocalDateTime;
@@ -215,26 +216,37 @@ public interface ConnectorJobRepository extends JpaRepository<ConnectorJob, UUID
     int deleteByAgentId(@Param("agentId") UUID agentId);
 
     /**
-     * Pause: a targeted UPDATE of {@code paused_at} only — an entity save would clobber
-     * {@code status}/{@code lease_until}, which the scheduler writes concurrently. 0 rows = already
-     * paused (idempotent).
+     * Pause: a targeted UPDATE of {@code paused_at}/{@code paused_reason} only — an entity save would
+     * clobber {@code status}/{@code lease_until}, which the scheduler writes concurrently. The reason
+     * is fixed to {@link ConnectorJobPausedReason#USER}: the inactivity sweep writes its own. 0 rows =
+     * already paused (idempotent).
      */
     @Modifying
     @Query("""
             UPDATE ConnectorJob t
-            SET t.pausedAt = :now
+            SET t.pausedAt = :now,
+                t.pausedReason = ru.agimate.controlapi.database.enums.ConnectorJobPausedReason.USER,
+                t.updatedAt = :now
             WHERE t.id = :id AND t.userId = :userId AND t.pausedAt IS NULL
             """)
     int pause(@Param("id") UUID id, @Param("userId") UUID userId, @Param("now") LocalDateTime now);
 
-    /** Resume with a recomputed {@code next_run_at}; 0 rows = it was not paused (idempotent). */
+    /**
+     * Resume with a recomputed {@code next_run_at}; the reason is cleared together with {@code paused_at},
+     * whoever caused the pause — a manual resume of an inactivity pause wins. 0 rows = it was not paused
+     * (idempotent).
+     */
     @Modifying
     @Query("""
             UPDATE ConnectorJob t
-            SET t.pausedAt = NULL, t.nextRunAt = :nextRunAt
+            SET t.pausedAt = NULL,
+                t.pausedReason = NULL,
+                t.nextRunAt = :nextRunAt,
+                t.updatedAt = :now
             WHERE t.id = :id AND t.userId = :userId AND t.pausedAt IS NOT NULL
             """)
-    int resume(@Param("id") UUID id, @Param("userId") UUID userId, @Param("nextRunAt") LocalDateTime nextRunAt);
+    int resume(@Param("id") UUID id, @Param("userId") UUID userId, @Param("nextRunAt") LocalDateTime nextRunAt,
+               @Param("now") LocalDateTime now);
 
     /**
      * «Run now»: a targeted UPDATE of {@code next_run_at = now} so the scheduler picks the row up on

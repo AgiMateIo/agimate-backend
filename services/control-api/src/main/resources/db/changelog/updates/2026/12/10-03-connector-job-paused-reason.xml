@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Who paused the row: USER or INACTIVITY. The sweep resumes only its own pauses, so a manual
+         one must stay distinguishable; every already-paused row was paused by its owner. The pair
+         constraint keeps «paused_at is set exactly when paused_reason is», which the sweep relies on. -->
+    <changeSet id="add-connector-job-paused-reason" author="agimate">
+        <sql>
+            ALTER TABLE connector_jobs ADD COLUMN paused_reason TEXT;
+            UPDATE connector_jobs SET paused_reason = 'USER' WHERE paused_at IS NOT NULL;
+            ALTER TABLE connector_jobs ADD CONSTRAINT chk_connector_jobs_paused_reason
+                CHECK (paused_reason IN ('USER', 'INACTIVITY'));
+            ALTER TABLE connector_jobs ADD CONSTRAINT chk_connector_jobs_paused_at_paused_reason
+                CHECK ((paused_at IS NULL) = (paused_reason IS NULL));
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

@@ -77,7 +77,10 @@ public class ConnectorJobManageService {
         if (task.getPausedAt() == null) {
             return;
         }
-        connectorJobRepository.resume(task.getId(), userId, nextRunAfterResume(task));
+        LocalDateTime now = LocalDateTime.now();
+        Map<String, Object> config = task.getConfig() == null ? Map.of() : task.getConfig();
+        connectorJobRepository.resume(task.getId(), userId,
+                JobSchedule.nextAfterResume(task.getType(), config, task.getNextRunAt(), now), now);
         log.info("Resumed connector task id={} ({}/{}) user={}",
                 id, task.getConnectorCode(), task.getName(), userId);
     }
@@ -117,21 +120,6 @@ public class ConnectorJobManageService {
         connectorJobRepository.delete(task);
         log.info("Deleted connector task id={} ({}/{}) user={}",
                 id, task.getConnectorCode(), task.getName(), userId);
-    }
-
-    /**
-     * Recomputation of {@code next_run_at} on resume: PERIODIC/CRON start from «now» rather than catching
-     * up on the deadline missed while paused; ONETIME keeps its moment (an overdue one runs at once — the
-     * user explicitly re-enabled the job).
-     */
-    private LocalDateTime nextRunAfterResume(ConnectorJob task) {
-        LocalDateTime now = LocalDateTime.now();
-        Map<String, Object> config = task.getConfig() == null ? Map.of() : task.getConfig();
-        return switch (task.getType()) {
-            case ONETIME -> task.getNextRunAt();
-            case PERIODIC -> now.plusSeconds(JobSchedule.readLong(config, "intervalSeconds", 0L));
-            case CRON -> JobSchedule.nextCron(config, now);
-        };
     }
 
     private ConnectorJob findOwnedTask(UUID id, UUID userId) {

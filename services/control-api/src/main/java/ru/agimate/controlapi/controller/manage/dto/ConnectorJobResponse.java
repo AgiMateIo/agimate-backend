@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.ConnectorJob;
 import ru.agimate.controlapi.database.enums.ConnectorJobKind;
+import ru.agimate.controlapi.database.enums.ConnectorJobPausedReason;
 import ru.agimate.controlapi.database.enums.ConnectorJobStatus;
 import ru.agimate.controlapi.database.enums.ConnectorJobType;
 
@@ -50,8 +51,11 @@ public record ConnectorJobResponse(
         LocalDateTime nextRunAt,
 
         @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
-        @Schema(description = "When the task was paused by the user; null if active")
+        @Schema(description = "When the task was paused; null if active")
         LocalDateTime pausedAt,
+
+        @Schema(description = "Who paused the task: USER or INACTIVITY; null if active")
+        ConnectorJobPausedReason pausedReason,
 
         @Schema(description = "Error of the latest iteration; null on success")
         String lastError,
@@ -74,6 +78,7 @@ public record ConnectorJobResponse(
                 task.getStatus(),
                 task.getNextRunAt(),
                 task.getPausedAt(),
+                task.getPausedReason(),
                 task.getLastError(),
                 task.getCreatedAt()
         );

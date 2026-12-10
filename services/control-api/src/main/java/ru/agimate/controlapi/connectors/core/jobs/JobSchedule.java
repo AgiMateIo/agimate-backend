@@ -3,6 +3,7 @@ package ru.agimate.controlapi.connectors.core.jobs;
 import lombok.experimental.UtilityClass;
 import org.springframework.scheduling.support.CronExpression;
 import ru.agimate.controlapi.connectors.core.dto.JobSpec;
+import ru.agimate.controlapi.database.enums.ConnectorJobType;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -139,6 +140,20 @@ public class JobSchedule {
         return Integer.parseInt(fields[0])
                 + Integer.parseInt(fields[1]) * 60L
                 + Integer.parseInt(fields[2]) * 3600L;
+    }
+
+    /**
+     * Recomputation of {@code next_run_at} on resume: PERIODIC/CRON start from «now» rather than
+     * catching up on the deadline missed while paused; ONETIME keeps its moment (an overdue one runs
+     * at once — the user explicitly re-enabled the job).
+     */
+    public static LocalDateTime nextAfterResume(ConnectorJobType type, Map<String, Object> config,
+                                                LocalDateTime nextRunAt, LocalDateTime now) {
+        return switch (type) {
+            case ONETIME -> nextRunAt;
+            case PERIODIC -> now.plusSeconds(readLong(config, KEY_INTERVAL_SECONDS, 0L));
+            case CRON -> nextCron(config, now);
+        };
     }
 
     public static LocalDateTime nextCron(Map<String, Object> config, LocalDateTime now) {

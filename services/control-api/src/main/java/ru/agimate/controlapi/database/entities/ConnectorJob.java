@@ -8,6 +8,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.ConnectorJobKind;
+import ru.agimate.controlapi.database.enums.ConnectorJobPausedReason;
 import ru.agimate.controlapi.database.enums.ConnectorJobStatus;
 import ru.agimate.controlapi.database.enums.ConnectorJobType;
 
@@ -92,9 +93,14 @@ public class ConnectorJob extends BaseEntity {
     @Column(name = "kind", nullable = false, columnDefinition = "TEXT")
     private ConnectorJobKind kind;
 
-    /** Paused by the user: while this is not {@code null} the scheduler does not pick the row up. */
+    /** Paused: while this is not {@code null} the scheduler does not pick the row up. */
     @Column(name = "paused_at")
     private LocalDateTime pausedAt;
+
+    /** Who paused the row — see {@link ConnectorJobPausedReason}; {@code null} while active. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "paused_reason", columnDefinition = "TEXT")
+    private ConnectorJobPausedReason pausedReason;
 
     /** Job name; dispatched to the connector's {@code @Tool} method of the same name. */
     @Column(name = "name", nullable = false, columnDefinition = "TEXT")

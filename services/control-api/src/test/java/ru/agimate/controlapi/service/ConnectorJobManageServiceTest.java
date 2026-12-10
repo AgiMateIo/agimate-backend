@@ -116,7 +116,7 @@ class ConnectorJobManageServiceTest {
 
             service.resume(TASK_ID, USER_ID);
 
-            verify(repository, never()).resume(any(), any(), any());
+            verify(repository, never()).resume(any(), any(), any(), any());
         }
 
         @Test
@@ -131,10 +131,10 @@ class ConnectorJobManageServiceTest {
             service.resume(TASK_ID, USER_ID);
 
             ArgumentCaptor<LocalDateTime> nextRun = ArgumentCaptor.forClass(LocalDateTime.class);
-            verify(repository).resume(eq(TASK_ID), eq(USER_ID), nextRun.capture());
-            LocalDateTime expected = LocalDateTime.now().plusSeconds(300);
-            assertTrue(Math.abs(java.time.Duration.between(expected, nextRun.getValue()).getSeconds()) <= 2,
-                    "next_run_at должен быть ~now+300s, получено: " + nextRun.getValue());
+            ArgumentCaptor<LocalDateTime> now = ArgumentCaptor.forClass(LocalDateTime.class);
+            verify(repository).resume(eq(TASK_ID), eq(USER_ID), nextRun.capture(), now.capture());
+            assertEquals(now.getValue().plusSeconds(300), nextRun.getValue(),
+                    "next_run_at должен быть ровно now + 300s");
         }
 
         @Test
@@ -148,7 +148,7 @@ class ConnectorJobManageServiceTest {
             service.resume(TASK_ID, USER_ID);
 
             ArgumentCaptor<LocalDateTime> nextRun = ArgumentCaptor.forClass(LocalDateTime.class);
-            verify(repository).resume(eq(TASK_ID), eq(USER_ID), nextRun.capture());
+            verify(repository).resume(eq(TASK_ID), eq(USER_ID), nextRun.capture(), any(LocalDateTime.class));
             assertEquals(9, nextRun.getValue().getHour());
             assertEquals(0, nextRun.getValue().getMinute());
             assertTrue(nextRun.getValue().isAfter(LocalDateTime.now()));
@@ -164,7 +164,7 @@ class ConnectorJobManageServiceTest {
 
             service.resume(TASK_ID, USER_ID);
 
-            verify(repository).resume(TASK_ID, USER_ID, original);
+            verify(repository).resume(eq(TASK_ID), eq(USER_ID), eq(original), any(LocalDateTime.class));
         }
 
         @Test
