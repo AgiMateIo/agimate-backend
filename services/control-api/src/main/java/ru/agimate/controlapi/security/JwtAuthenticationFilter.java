@@ -14,9 +14,11 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import ru.agimate.common.security.jwt.AgimateUserPrincipal;
 import ru.agimate.common.security.jwt.JwtAuthenticationToken;
 import ru.agimate.common.security.jwt.JwtService;
+import ru.agimate.controlapi.service.activity.UserActivityTracker;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
@@ -24,6 +26,7 @@ import java.util.List;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
+    private final UserActivityTracker activityTracker;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -53,6 +56,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         );
 
                         log.debug("JWT authenticated for user: {}", subject);
+
+                        UUID userId = uuidOrNull(subject);
+                        if (userId != null) {
+                            activityTracker.touch(userId);
+                        }
                     });
         }
 
@@ -67,6 +75,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         return null;
+    }
+
+    /** A malformed or absent subject must not break authentication over an activity mark. */
+    static UUID uuidOrNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     @Override

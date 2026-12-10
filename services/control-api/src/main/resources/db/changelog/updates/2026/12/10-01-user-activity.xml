@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Updates of docs/superpowers/specs/2026-12-10-inactive-users-suspension-design.md:
+         one row per user known to control-api; users live in another database, so user_id carries
+         no foreign key. -->
+    <changeSet id="create-user-activity" author="agimate">
+        <sql>
+            CREATE TABLE user_activity (
+                user_id UUID PRIMARY KEY,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                last_active_at TIMESTAMP NOT NULL,
+                suspended_at TIMESTAMP
+            );
+        </sql>
+    </changeSet>
+
+    <!-- Users who fell silent before the rollout have no row, and the sweep would not see them at all.
+         The union covers every user id control-api knows; now() gives everyone the grace period. -->
+    <changeSet id="backfill-user-activity" author="agimate">
+        <sql>
+            INSERT INTO user_activity (user_id, last_active_at)
+            SELECT DISTINCT user_id, now() AT TIME ZONE 'UTC' FROM (
+                SELECT user_id FROM connector_jobs
+                UNION SELECT user_id FROM connections
+                UNION SELECT user_id FROM agents
+                UNION SELECT user_id FROM user_usage_plans
+            ) known
+            ON CONFLICT (user_id) DO NOTHING;
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
