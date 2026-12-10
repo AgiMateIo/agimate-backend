@@ -21,6 +21,7 @@ import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.service.AgentDeliveryService;
+import ru.agimate.controlapi.service.activity.UserActivityService;
 import ru.agimate.controlapi.database.enums.FileReferenceKind;
 import ru.agimate.controlapi.service.channel.handler.dto.InboundMessage;
 import ru.agimate.controlapi.service.channel.handler.dto.Part;
@@ -75,6 +76,8 @@ class TriggerRouterServiceTest {
     private ru.agimate.controlapi.service.file.FileReferenceService fileReferenceService;
     @Mock
     private ru.agimate.controlapi.service.delivery.RunEvents runEvents;
+    @Mock
+    private UserActivityService userActivityService;
 
     @InjectMocks
     private TriggerRouterService routerService;
@@ -265,6 +268,19 @@ class TriggerRouterServiceTest {
 
             verifyNoInteractions(fileReferenceService);
         }
+    }
+
+    @Test
+    @DisplayName("замороженный пользователь — триггер логируется, но не маршрутизируется")
+    void suspendedUserIsNotRouted() {
+        when(userActivityService.isSuspended(USER)).thenReturn(true);
+
+        routerService.routeTrigger(USER, trigger);
+
+        verify(triggerLogService).createTriggerLog(eq(USER), any());
+        // The gate sits above the block-probe check, so a suspended user is not even probed.
+        verifyNoInteractions(triggerLogProbeService);
+        verifyNoInteractions(agentRepository, agentDeliveryService);
     }
 
     @Test

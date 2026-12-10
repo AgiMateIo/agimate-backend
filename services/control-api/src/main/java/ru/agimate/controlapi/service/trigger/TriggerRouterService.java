@@ -14,6 +14,7 @@ import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.enums.FileReferenceKind;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.service.AgentDeliveryService;
+import ru.agimate.controlapi.service.activity.UserActivityService;
 import ru.agimate.controlapi.service.channel.ChannelMessageOutboundService;
 import ru.agimate.controlapi.service.channel.InputFilterEvaluator;
 import ru.agimate.controlapi.service.channel.handler.dto.InboundMessage;
@@ -46,6 +47,7 @@ public class TriggerRouterService {
     private final ChannelMessageOutboundService outboundService;
     private final ChannelTexts channelTexts;
     private final AgentSessionService agentSessionService;
+    private final UserActivityService userActivityService;
 
     private final AgentRunRepository agentRunRepository;
     private final FileReferenceService fileReferenceService;
@@ -72,6 +74,11 @@ public class TriggerRouterService {
 
     public void routeTrigger(UUID userId, Trigger trigger) {
         TriggerLog triggerLog = triggerLogService.createTriggerLog(userId, trigger);
+
+        if (userActivityService.isSuspended(userId)) {
+            log.debug("Trigger dropped for suspended user={}", userId);
+            return;
+        }
 
         if (triggerLogProbeService.isBlockProbe(trigger.data())) {
             log.info("Trigger contains discovery probe (block mode) - skipping agent routing for user={}", userId);
