@@ -19,9 +19,12 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.security.UserRole;
 import ru.agimate.userapi.config.SignupProperties;
 import ru.agimate.userapi.database.entities.UserEntity;
+import ru.agimate.userapi.database.repositories.AuthSessionRepository;
 import ru.agimate.userapi.database.repositories.UserRepository;
 
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -32,6 +35,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,6 +47,9 @@ class UserServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private AuthSessionRepository authSessionRepository;
 
     @Spy
     private SignupProperties signupProperties = new SignupProperties();
@@ -145,6 +152,33 @@ class UserServiceTest {
             assertEquals(2, pageRequest.getPageNumber());
             assertEquals(100, pageRequest.getPageSize());
             assertEquals(Sort.by("createdAt").descending(), pageRequest.getSort());
+        }
+    }
+
+    @Nested
+    @DisplayName("lastSeenByUserIds")
+    class LastSeenByUserIds {
+
+        @Test
+        @DisplayName("пустой список — в базу не ходим")
+        void emptyIdsSkipQuery() {
+            assertEquals(Map.of(), service.lastSeenByUserIds(List.of()));
+            verifyNoInteractions(authSessionRepository);
+        }
+
+        @Test
+        @DisplayName("собирает максимум последней активности по каждому пользователю")
+        void mapsLastSeen() {
+            UUID first = UUID.randomUUID();
+            UUID second = UUID.randomUUID();
+            LocalDateTime at = LocalDateTime.of(2026, 12, 10, 12, 0);
+            when(authSessionRepository.findLastSeenByUserIds(List.of(first, second)))
+                    .thenReturn(List.of(new Object[]{first, at},
+                            new Object[]{second, at.minusDays(1)}));
+
+            Map<UUID, LocalDateTime> result = service.lastSeenByUserIds(List.of(first, second));
+
+            assertEquals(Map.of(first, at, second, at.minusDays(1)), result);
         }
     }
 

@@ -14,14 +14,19 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.security.UserRole;
 import ru.agimate.userapi.config.SignupProperties;
 import ru.agimate.userapi.database.entities.UserEntity;
+import ru.agimate.userapi.database.repositories.AuthSessionRepository;
 import ru.agimate.userapi.database.repositories.UserRepository;
 import ru.agimate.userapi.database.repositories.UserSpecs;
 import ru.agimate.userapi.util.ReferralCodes;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -32,6 +37,7 @@ public class UserService {
     private static final int REFERRAL_CODE_ATTEMPTS = 3;
 
     private final UserRepository userRepository;
+    private final AuthSessionRepository authSessionRepository;
     private final SignupProperties signupProperties;
 
     /**
@@ -147,6 +153,19 @@ public class UserService {
         PageRequest pageRequest = PageRequests.of(page, size,
                 Sort.by("createdAt").descending());
         return userRepository.findAll(spec, pageRequest);
+    }
+
+    /**
+     * The latest sign-in or token refresh per user, for the admin directory. An absent user has no
+     * session and is shown empty. This is client presence, not human activity — an open tab refreshes
+     * on its own — so it never feeds the inactivity freeze in control-api.
+     */
+    public Map<UUID, LocalDateTime> lastSeenByUserIds(Collection<UUID> userIds) {
+        if (userIds.isEmpty()) {
+            return Map.of();
+        }
+        return authSessionRepository.findLastSeenByUserIds(userIds).stream()
+                .collect(Collectors.toMap(row -> (UUID) row[0], row -> (LocalDateTime) row[1]));
     }
 
     /**

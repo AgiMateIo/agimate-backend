@@ -9,6 +9,7 @@ import ru.agimate.userapi.database.entities.AuthSession;
 import ru.agimate.userapi.database.entities.SessionRevokeReason;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -111,4 +112,16 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
     @Modifying
     @Query("DELETE FROM AuthSession s WHERE s.expiresAt < :cutoff")
     int deleteExpired(@Param("cutoff") LocalDateTime cutoff);
+
+    /**
+     * The latest sign-in or token refresh per user — the admin directory shows it as «last seen».
+     * One row per user: {@code [userId, LocalDateTime]}.
+     */
+    @Query("""
+            SELECT s.userId, MAX(s.lastSeenAt)
+            FROM AuthSession s
+            WHERE s.userId IN :userIds
+            GROUP BY s.userId
+            """)
+    List<Object[]> findLastSeenByUserIds(@Param("userIds") Collection<UUID> userIds);
 }
