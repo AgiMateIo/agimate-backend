@@ -86,14 +86,14 @@ public class ChannelMessageOutboundService {
         if (!effectiveOutbound.parts().isEmpty() && !handler.supportsOutboundAttachments()) {
             log.warn("Channel {} handler={} does not support outbound attachments — dropping {} part(s)",
                     channel.getId(), handler.name(), effectiveOutbound.parts().size());
-            effectiveOutbound = new OutboundMessage(effectiveOutbound.text(), List.of());
+            effectiveOutbound = new OutboundMessage(effectiveOutbound.text(), List.of(), effectiveOutbound.error());
         }
         // Only the answer stream carries attachments: a marker mentioned in progress text announces a future
         // answer, and delivering in both places would duplicate the file (the streams have different message_ids).
         boolean answerStream = stream == null
                 || ChannelSessionMessageKind.ANSWER.name().equalsIgnoreCase(stream);
         if (!effectiveOutbound.parts().isEmpty() && !answerStream) {
-            effectiveOutbound = new OutboundMessage(effectiveOutbound.text(), List.of());
+            effectiveOutbound = new OutboundMessage(effectiveOutbound.text(), List.of(), effectiveOutbound.error());
         }
 
         // Resolve the idempotency key once so it is both used by the dispatcher and returned to the worker.

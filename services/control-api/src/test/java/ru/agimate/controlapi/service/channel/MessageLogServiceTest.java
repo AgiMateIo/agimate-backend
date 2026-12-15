@@ -435,6 +435,20 @@ class MessageLogServiceTest {
         }
 
         @Test
+        @DisplayName("ERROR с дескриптором доставляется с ним")
+        void errorDescriptorDelivered() {
+            run(SESSION_ID, dialogueChannels());
+            MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+
+            service.save(AGENT_ID, TRIGGER_ID, 4, ChannelSessionMessageKind.ERROR, null, "лимит", null, error);
+
+            var captured = org.mockito.ArgumentCaptor.forClass(OutboundMessage.class);
+            verify(outboundService).send(eq(AGENT_ID), eq(new ChannelInfo(PROGRESS_CHANNEL, SESSION_ID, null)),
+                    captured.capture(), anyString(), eq("error"), isNull(), eq(TRIGGER_ID), eq(List.of()));
+            assertEquals(error, captured.getValue().error());
+        }
+
+        @Test
         @DisplayName("ANSWER без answer-канала фолбэчится на prompt")
         void answerFallsBackToPrompt() {
             run(SESSION_ID, dialogueChannels());

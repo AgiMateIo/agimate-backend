@@ -121,6 +121,23 @@ class OutboundAttachmentParserTest {
     }
 
     @Test
+    @DisplayName("маркер вложения не теряет error")
+    void markerPreservesError() {
+        UUID id = UUID.randomUUID();
+        String fileId = FileIds.external(id);
+        when(fileStorageService.findReadable(USER_ID, fileId)).thenReturn(Optional.of(file(id, "image/png")));
+        var error = new ru.agimate.controlapi.service.dto.MessageError(
+                "plan.quota_exceeded", java.util.Map.of("window", "FIVE_HOURS"));
+
+        OutboundMessage result = parser.parse(USER_ID,
+                new OutboundMessage("текст [[attach:" + fileId + "]]", List.of(), error));
+
+        assertEquals("текст", result.text());
+        assertEquals(1, result.parts().size());
+        assertEquals(error, result.error());
+    }
+
+    @Test
     @DisplayName("уже заполненные parts — сообщение не трогается")
     void structuredPartsPassThrough() {
         OutboundMessage outbound = new OutboundMessage("text [[attach:" + FileIds.external(UUID.randomUUID()) + "]]",

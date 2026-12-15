@@ -66,7 +66,7 @@ public class OutboundAttachmentParser {
             matcher.appendReplacement(clean, "");
         }
         matcher.appendTail(clean);
-        return new OutboundMessage(clean.toString().strip(), List.copyOf(parts));
+        return new OutboundMessage(clean.toString().strip(), List.copyOf(parts), outbound.error());
     }
 
     private static String partType(String mime) {

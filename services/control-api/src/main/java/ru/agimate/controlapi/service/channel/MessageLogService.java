@@ -73,7 +73,7 @@ public class MessageLogService {
         error = kind == ChannelSessionMessageKind.ERROR ? error : null;
         MessageLogPersistence.Persisted persisted = persistence.persist(
                 agentId, triggerId, seq, kind, progressType, text, toolTurn, error);
-        deliverBestEffort(triggerId, agentId, persisted.channels(), kind, progressType, text, seq, toolTurn);
+        deliverBestEffort(triggerId, agentId, persisted.channels(), kind, progressType, text, seq, toolTurn, error);
         signalToolCalls(agentId, persisted, kind, progressType, toolTurn);
         return new SaveResult(persisted.duplicate(), persisted.cancelRequested(), persisted.steered());
     }
@@ -103,9 +103,9 @@ public class MessageLogService {
 
     private void deliverBestEffort(UUID runId, UUID agentId, Channels channels,
                                    ChannelSessionMessageKind kind, String progressType, String text, int seq,
-                                   ToolTurnRecord toolTurn) {
+                                   ToolTurnRecord toolTurn, MessageError error) {
         try {
-            deliver(runId, agentId, channels, kind, progressType, text, seq, toolTurn);
+            deliver(runId, agentId, channels, kind, progressType, text, seq, toolTurn, error);
         } catch (Exception e) {
             log.warn("delivery failed for run={} seq={} kind={} — history-only: {}",
                     runId, seq, kind, e.getMessage());
@@ -132,7 +132,7 @@ public class MessageLogService {
      * answer, else prompt. With no channel the event stays in the history and the run's row alone.
      */
     private void deliver(UUID runId, UUID agentId, Channels channels, ChannelSessionMessageKind kind,
-                         String progressType, String text, int seq, ToolTurnRecord toolTurn) {
+                         String progressType, String text, int seq, ToolTurnRecord toolTurn, MessageError error) {
         if (channels == null || kind == ChannelSessionMessageKind.INBOUND
                 || text == null || text.isBlank()) {
             return;
@@ -152,8 +152,8 @@ public class MessageLogService {
         }
         String messageId = deterministicId(runId, seq);
         outboundService.send(agentId, target,
-                OutboundMessage.text(text), messageId, kind.name().toLowerCase(), progressType, runId,
-                toolCallIds(kind, progressType, toolTurn));
+                new OutboundMessage(text, List.of(), error), messageId, kind.name().toLowerCase(), progressType,
+                runId, toolCallIds(kind, progressType, toolTurn));
     }
 
     /** A deterministic message_id from (run_id, seq): a retry sends the same id and downstream deduplicates. */

@@ -190,6 +190,31 @@ class ChannelMessageOutboundServiceTest {
         }
 
         @Test
+        @DisplayName("дескриптор ошибки переживает отбрасывание вложений")
+        void descriptorSurvivesAttachmentDrop() {
+            var error = new ru.agimate.controlapi.service.dto.MessageError(
+                    "plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+            Part part = new Part("image", "agf_" + UUID.randomUUID(), 1, "image/png", 5, Map.of());
+            OutboundMessage outbound = new OutboundMessage("лимит", List.of(part), error);
+            when(channelRepository.findByIdAndDeletedAtIsNull(CHANNEL_ID)).thenReturn(Optional.of(channel));
+            when(channelHandlerRegistry.find("telegram")).thenReturn(Optional.of(handler));
+            when(agentSessionService.findOrCreateActive(channel, null)).thenReturn(session);
+            when(channelSessionMessageRepository
+                    .findFirstBySessionIdAndTriggerInputIsNotNullOrderByCreatedAtDesc(SESSION_ID))
+                    .thenReturn(Optional.empty());
+            when(attachmentParser.parse(USER_ID, outbound)).thenReturn(outbound);
+            when(handler.supportsOutboundAttachments()).thenReturn(false);
+            when(handler.handleOutput(any(), any(), any())).thenReturn(List.of());
+
+            service.send(AGENT_ID, TARGET, outbound, "m1", null, null, null);
+
+            ArgumentCaptor<OutboundMessage> delivered = ArgumentCaptor.forClass(OutboundMessage.class);
+            verify(handler).handleOutput(any(), delivered.capture(), any());
+            assertEquals(error, delivered.getValue().error());
+            assertTrue(delivered.getValue().parts().isEmpty());
+        }
+
+        @Test
         @DisplayName("rethrows the first failure when every request fails")
         void allFailedPropagates() {
             OutboundMessage outbound = OutboundMessage.text("hi");

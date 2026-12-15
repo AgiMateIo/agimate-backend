@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.service.channel.handler.dto;
 
 import ru.agimate.controlapi.service.channel.handler.ChannelHandler;
+import ru.agimate.controlapi.service.dto.MessageError;
 
 import java.util.List;
 
@@ -14,11 +15,17 @@ import java.util.List;
  *
  * @param text  the answer's text
  * @param parts attachments (Phase 1: empty)
+ * @param error machine-readable descriptor of an ERROR message; {@code null} otherwise
  */
 public record OutboundMessage(
         String text,
-        List<Part> parts
+        List<Part> parts,
+        MessageError error
 ) {
+
+    public OutboundMessage(String text, List<Part> parts) {
+        this(text, parts, null);
+    }
 
     public static OutboundMessage text(String text) {
         return new OutboundMessage(text, List.of());
