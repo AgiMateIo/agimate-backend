@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.grpc.support;
 
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
@@ -10,11 +11,15 @@ import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.rest.error.ValidationErrorStatusException;
+import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,5 +74,29 @@ class GrpcSupportTest {
     void passthroughStatusRuntimeException() {
         StatusRuntimeException sre = Status.UNAUTHENTICATED.withDescription("no").asRuntimeException();
         assertSame(sre, mapped(sre));
+    }
+
+    @Test
+    @DisplayName("квота с дескриптором → trailers agimate-error-code и agimate-error-params")
+    void quotaCarriesErrorTrailers() {
+        QuotaExceededException e = new QuotaExceededException("лимит", UsageWindowKind.FIVE_HOURS,
+                new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS")));
+
+        StatusRuntimeException sre = (StatusRuntimeException) mapped(e);
+
+        assertEquals(Status.Code.RESOURCE_EXHAUSTED, sre.getStatus().getCode());
+        assertEquals("лимит", sre.getStatus().getDescription());
+        assertEquals("plan.quota_exceeded",
+                sre.getTrailers().get(Metadata.Key.of("agimate-error-code", Metadata.ASCII_STRING_MARSHALLER)));
+        assertEquals("{\"window\":\"FIVE_HOURS\"}",
+                sre.getTrailers().get(Metadata.Key.of("agimate-error-params", Metadata.ASCII_STRING_MARSHALLER)));
+    }
+
+    @Test
+    @DisplayName("квота без дескриптора → статус без trailers (как у прежних доменных ошибок)")
+    void quotaWithoutErrorHasNoTrailers() {
+        StatusRuntimeException sre = (StatusRuntimeException) mapped(new QuotaExceededException("лимит"));
+
+        assertNull(sre.getTrailers());
     }
 }

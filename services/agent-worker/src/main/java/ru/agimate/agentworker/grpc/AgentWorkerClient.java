@@ -128,7 +128,7 @@ public class AgentWorkerClient {
                 // RESOURCE_EXHAUSTED (the LLM quota is spent) — quietly and without a stack trace, never retried.
                 if (code == Status.Code.ABORTED || code == Status.Code.RESOURCE_EXHAUSTED) {
                     log.debug("control-api RPC {}: {}", rpc, e.getMessage());
-                    throw new ControlApiCallException(rpc, e.getStatus());
+                    throw new ControlApiCallException(rpc, e);
                 }
                 if (code == Status.Code.UNAVAILABLE && attempt < maxAttempts) {
                     log.info("control-api RPC {} unavailable (attempt {}/{}), retrying in {} ms",
@@ -137,13 +137,13 @@ public class AgentWorkerClient {
                         Thread.sleep(backoffMs);
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
-                        throw new ControlApiCallException(rpc, e.getStatus());
+                        throw new ControlApiCallException(rpc, e);
                     }
                     backoffMs *= 2;
                     continue;
                 }
                 log.warn("control-api RPC {} failed", rpc, e);
-                throw new ControlApiCallException(rpc, e.getStatus());
+                throw new ControlApiCallException(rpc, e);
             }
         }
     }

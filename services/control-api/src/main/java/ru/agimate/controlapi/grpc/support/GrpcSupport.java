@@ -2,6 +2,7 @@ package ru.agimate.controlapi.grpc.support;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Timestamp;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import lombok.experimental.UtilityClass;
@@ -28,6 +29,11 @@ import java.util.UUID;
 @Slf4j
 @UtilityClass
 public class GrpcSupport {
+
+    private static final Metadata.Key<String> ERROR_CODE_KEY =
+            Metadata.Key.of("agimate-error-code", Metadata.ASCII_STRING_MARSHALLER);
+    private static final Metadata.Key<String> ERROR_PARAMS_KEY =
+            Metadata.Key.of("agimate-error-params", Metadata.ASCII_STRING_MARSHALLER);
 
     /** A mandatory UUID argument; empty or invalid → {@code INVALID_ARGUMENT}. */
     public static UUID parseUuid(String value, String field) {
@@ -94,11 +100,27 @@ public class GrpcSupport {
         Status domain = domainStatus(e);
         if (domain != null) {
             log.debug("gRPC domain outcome {}{}: {}", domain.getCode(), ctx, e.getMessage());
-            observer.onError(domain.withDescription(e.getMessage()).asRuntimeException());
+            Metadata trailers = errorTrailers(e);
+            if (trailers != null) {
+                observer.onError(domain.withDescription(e.getMessage()).asRuntimeException(trailers));
+            } else {
+                observer.onError(domain.withDescription(e.getMessage()).asRuntimeException());
+            }
             return;
         }
         log.error("gRPC RPC failed{}", ctx, e);
         observer.onError(Status.INTERNAL.withDescription(e.getMessage()).asRuntimeException());
+    }
+
+    /** Error descriptor trailers for a refusal that carries one; {@code null} leaves the status without trailers. */
+    private static Metadata errorTrailers(Exception e) {
+        if (!(e instanceof QuotaExceededException quota) || quota.getError() == null) {
+            return null;
+        }
+        Metadata trailers = new Metadata();
+        trailers.put(ERROR_CODE_KEY, quota.getError().code());
+        trailers.put(ERROR_PARAMS_KEY, JsonUtils.writeValueAsString(quota.getError().params()));
+        return trailers;
     }
 
     /** A domain exception → the gRPC status of an expected outcome; {@code null} — an unknown error (INTERNAL). */
