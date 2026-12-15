@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Gift plan assignment (docs/decisions/plan-gift.md): an assignment may expire, remembers its
+         origin, and every plan change is appended to user_plan_changes. -->
+    <changeSet id="plan-gift-expiry-source-history" author="agimate">
+        <sql>
+            ALTER TABLE user_usage_plans ADD COLUMN expires_at TIMESTAMP;
+            ALTER TABLE user_usage_plans ADD COLUMN source TEXT NOT NULL DEFAULT 'ADMIN';
+            ALTER TABLE user_usage_plans ADD CONSTRAINT chk_user_usage_plans_source
+                CHECK (source IN ('ADMIN', 'GIFT'));
+
+            CREATE TABLE user_plan_changes (
+                id UUID PRIMARY KEY DEFAULT uuidv7(),
+                changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                user_id UUID NOT NULL,
+                from_plan_id UUID NOT NULL,
+                to_plan_id UUID NOT NULL,
+                actor_id UUID,
+                expires_at TIMESTAMP,
+                cause TEXT NOT NULL,
+                CONSTRAINT fk_user_plan_changes_from_plan FOREIGN KEY (from_plan_id)
+                    REFERENCES usage_plans (id),
+                CONSTRAINT fk_user_plan_changes_to_plan FOREIGN KEY (to_plan_id)
+                    REFERENCES usage_plans (id),
+                CONSTRAINT chk_user_plan_changes_cause CHECK
+                    (cause IN ('ADMIN_ASSIGN', 'ADMIN_UNASSIGN', 'GIFT_GRANT')),
+                CONSTRAINT chk_user_plan_changes_from_plan_id_to_plan_id CHECK
+                    (from_plan_id &lt;&gt; to_plan_id)
+            );
+
+            CREATE INDEX idx_user_plan_changes_user_id_changed_at
+                ON user_plan_changes (user_id, changed_at);
+            CREATE INDEX idx_user_plan_changes_from_plan_id
+                ON user_plan_changes (from_plan_id);
+            CREATE INDEX idx_user_plan_changes_to_plan_id
+                ON user_plan_changes (to_plan_id);
+            <!-- One gift per user ever, including after expiry. The predicate is cause, not
+                 source: an admin unassign is not a gift and must not block a later gift. -->
+            CREATE UNIQUE INDEX uq_user_plan_changes_user_id_gift
+                ON user_plan_changes (user_id) WHERE cause = 'GIFT_GRANT';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
