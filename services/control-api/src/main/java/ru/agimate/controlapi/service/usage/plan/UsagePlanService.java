@@ -82,7 +82,9 @@ public class UsagePlanService {
 
     /** The plan a user is on: the explicit assignment, otherwise the system {@code free}. */
     public PlanDefinition definition(UUID userId) {
-        Optional<UserUsagePlan> assignment = userPlanRepository.findByUserId(userId);
+        LocalDateTime now = LocalDateTime.now(clock);
+        Optional<UserUsagePlan> assignment = userPlanRepository.findByUserId(userId)
+                .filter(row -> row.getExpiresAt() == null || row.getExpiresAt().isAfter(now));
         UsagePlan plan = assignment
                 .map(row -> planRepository.findById(row.getPlanId())
                         .orElseThrow(() -> new IllegalStateException("The assigned plan is missing")))

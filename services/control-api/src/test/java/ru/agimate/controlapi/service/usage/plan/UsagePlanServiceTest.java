@@ -16,6 +16,7 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.entities.UserUsagePlan;
+import ru.agimate.controlapi.database.enums.PlanSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
@@ -541,6 +542,42 @@ class UsagePlanServiceTest {
             assertEquals(limits("250", "5000"), definition.limits());
             assertEquals(1, definition.caps().size());
             verify(planRepository, never()).findByCode(any());
+        }
+
+        @Test
+        @DisplayName("истёкший срок план не действует — пользователь на free")
+        void expiredAssignmentFallsBackToFree() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(31))
+                    .expiresAt(NOW).source(PlanSource.GIFT).build()));
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+            when(limitRepository.findAllByPlanId(FREE_ID)).thenReturn(List.of(
+                    windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5"),
+                    windowLimit(FREE_ID, UsageWindowKind.WEEK, "100")));
+
+            PlanDefinition definition = service.definition(USER_ID);
+
+            assertFalse(definition.assigned());
+            assertEquals("free", definition.plan().getCode());
+        }
+
+        @Test
+        @DisplayName("срок в будущем — назначение действует")
+        void futureExpiryIsActive() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(1))
+                    .expiresAt(NOW.plusNanos(1)).source(PlanSource.GIFT).build()));
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(limitRepository.findAllByPlanId(PRO_ID)).thenReturn(List.of(
+                    windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, UsageWindowKind.WEEK, "5000")));
+
+            PlanDefinition definition = service.definition(USER_ID);
+
+            assertTrue(definition.assigned());
+            assertEquals("pro", definition.plan().getCode());
         }
 
         @Test

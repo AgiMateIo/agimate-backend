@@ -27,6 +27,7 @@ public interface UserActivityRepository extends JpaRepository<UserActivity, UUID
                        END AS days
                   FROM user_activity a
                   LEFT JOIN user_usage_plans up ON up.user_id = a.user_id
+                      AND (up.expires_at IS NULL OR up.expires_at > cast(:now AS timestamp))
                   LEFT JOIN usage_plans p ON p.id = up.plan_id
             )
             """;
