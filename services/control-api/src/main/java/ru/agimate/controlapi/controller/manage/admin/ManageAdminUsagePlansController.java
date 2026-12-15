@@ -117,8 +117,11 @@ public class ManageAdminUsagePlansController {
     @Operation(summary = "Unassign a plan from a user",
             description = "The user returns to the system free plan")
     @DeleteMapping("/assignments/{userId}")
-    public SuccessResponse<Void> unassign(@PathVariable UUID userId) {
-        usagePlanService.unassign(userId);
+    public SuccessResponse<Void> unassign(
+            @PathVariable UUID userId,
+            @AuthenticationPrincipal AgimateUserPrincipal principal
+    ) {
+        usagePlanService.unassign(userId, UUID.fromString(principal.id()));
         return SuccessResponse.empty();
     }
 

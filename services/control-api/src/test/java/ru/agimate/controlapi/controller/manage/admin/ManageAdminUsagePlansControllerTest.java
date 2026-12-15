@@ -249,9 +249,10 @@ class ManageAdminUsagePlansControllerTest {
         @Test
         @DisplayName("снятие назначения отдаёт пустой ответ")
         void unassignReturnsEmpty() {
-            SuccessResponse<Void> result = controller.unassign(USER_ID);
+            AgimateUserPrincipal principal = new AgimateUserPrincipal(OPERATOR_ID.toString());
+            SuccessResponse<Void> result = controller.unassign(USER_ID, principal);
 
-            verify(usagePlanService).unassign(USER_ID);
+            verify(usagePlanService).unassign(USER_ID, OPERATOR_ID);
             assertNull(result.getResponse());
         }
     }

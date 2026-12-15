@@ -9,11 +9,15 @@ import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
+import ru.agimate.controlapi.database.entities.UserPlanChange;
 import ru.agimate.controlapi.database.entities.UserUsagePlan;
+import ru.agimate.controlapi.database.enums.PlanChangeCause;
+import ru.agimate.controlapi.database.enums.PlanSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
+import ru.agimate.controlapi.database.repositories.UserPlanChangeRepository;
 import ru.agimate.controlapi.database.repositories.UserUsagePlanRepository;
 
 import java.math.BigDecimal;
@@ -46,6 +50,7 @@ public class UsagePlanService {
     private final UsagePlanRepository planRepository;
     private final UsagePlanLimitRepository limitRepository;
     private final UserUsagePlanRepository userPlanRepository;
+    private final UserPlanChangeRepository changeRepository;
     private final Clock clock;
 
     /** The two independent window limits of a plan; neither is derived from the other. */
@@ -176,23 +181,84 @@ public class UsagePlanService {
         if (userPlanRepository.countByPlanId(planId) > 0) {
             throw new ConflictStatusException("The plan is assigned to users");
         }
+        if (changeRepository.existsByPlanId(planId)) {
+            throw new ConflictStatusException("The plan is referenced by plan change history");
+        }
         planRepository.delete(plan);
     }
 
     @Transactional
     public void assign(UUID userId, UUID planId, UUID assignedBy) {
-        plan(planId);
-        UserUsagePlan assignment = userPlanRepository.findByUserId(userId)
-                .orElseGet(() -> UserUsagePlan.builder().userId(userId).build());
-        assignment.setPlanId(planId);
-        assignment.setAssignedBy(assignedBy);
-        assignment.setAssignedAt(LocalDateTime.now(clock));
-        userPlanRepository.save(assignment);
+        applyChange(userId, planId, PlanSource.ADMIN, assignedBy, LocalDateTime.now(clock), null,
+                PlanChangeCause.ADMIN_ASSIGN, false);
     }
 
     @Transactional
-    public void unassign(UUID userId) {
-        userPlanRepository.findByUserId(userId).ifPresent(userPlanRepository::delete);
+    public void assignGift(UUID userId, UUID planId, LocalDateTime assignedAt,
+                           LocalDateTime expiresAt) {
+        applyChange(userId, planId, PlanSource.GIFT, null, assignedAt, expiresAt,
+                PlanChangeCause.GIFT_GRANT, true);
+    }
+
+    private void applyChange(UUID userId, UUID planId, PlanSource source, UUID actorId,
+                             LocalDateTime assignedAt, LocalDateTime expiresAt,
+                             PlanChangeCause cause, boolean flushHistory) {
+        plan(planId);
+        UserUsagePlan existing = userPlanRepository.findByUserId(userId).orElse(null);
+        UUID fromPlanId = activePlanId(existing, assignedAt);
+        UserUsagePlan assignment = existing != null
+                ? existing
+                : UserUsagePlan.builder().userId(userId).build();
+        assignment.setPlanId(planId);
+        assignment.setAssignedBy(actorId);
+        assignment.setAssignedAt(assignedAt);
+        assignment.setExpiresAt(expiresAt);
+        assignment.setSource(source);
+        userPlanRepository.save(assignment);
+        if (!fromPlanId.equals(planId)) {
+            UserPlanChange change = UserPlanChange.builder()
+                    .userId(userId)
+                    .fromPlanId(fromPlanId)
+                    .toPlanId(planId)
+                    .cause(cause)
+                    .actorId(actorId)
+                    .expiresAt(expiresAt)
+                    .changedAt(assignedAt)
+                    .build();
+            if (flushHistory) {
+                changeRepository.saveAndFlush(change);
+            } else {
+                changeRepository.save(change);
+            }
+        }
+    }
+
+    private UUID activePlanId(UserUsagePlan row, LocalDateTime now) {
+        if (row != null && (row.getExpiresAt() == null || row.getExpiresAt().isAfter(now))) {
+            return row.getPlanId();
+        }
+        return freePlan().getId();
+    }
+
+    @Transactional
+    public void unassign(UUID userId, UUID actorId) {
+        userPlanRepository.findByUserId(userId).ifPresent(row -> {
+            LocalDateTime now = LocalDateTime.now(clock);
+            if (row.getExpiresAt() == null || row.getExpiresAt().isAfter(now)) {
+                UsagePlan free = freePlan();
+                if (!row.getPlanId().equals(free.getId())) {
+                    changeRepository.save(UserPlanChange.builder()
+                            .userId(userId)
+                            .fromPlanId(row.getPlanId())
+                            .toPlanId(free.getId())
+                            .cause(PlanChangeCause.ADMIN_UNASSIGN)
+                            .actorId(actorId)
+                            .changedAt(now)
+                            .build());
+                }
+            }
+            userPlanRepository.delete(row);
+        });
     }
 
     private void validate(PlanLimits limits, List<PlanCapSpec> caps, Integer inactivityDays) {

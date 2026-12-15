@@ -15,12 +15,15 @@ import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
+import ru.agimate.controlapi.database.entities.UserPlanChange;
 import ru.agimate.controlapi.database.entities.UserUsagePlan;
+import ru.agimate.controlapi.database.enums.PlanChangeCause;
 import ru.agimate.controlapi.database.enums.PlanSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
+import ru.agimate.controlapi.database.repositories.UserPlanChangeRepository;
 import ru.agimate.controlapi.database.repositories.UserUsagePlanRepository;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCapSpec;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanCreate;
@@ -71,13 +74,15 @@ class UsagePlanServiceTest {
     private UsagePlanLimitRepository limitRepository;
     @Mock
     private UserUsagePlanRepository userPlanRepository;
+    @Mock
+    private UserPlanChangeRepository changeRepository;
 
     private UsagePlanService service;
 
     @BeforeEach
     void setUp() {
         service = new UsagePlanService(planRepository, limitRepository, userPlanRepository,
-                Clock.fixed(NOW.toInstant(UTC), UTC));
+                changeRepository, Clock.fixed(NOW.toInstant(UTC), UTC));
     }
 
     @Test
@@ -448,6 +453,8 @@ class UsagePlanServiceTest {
         void assignmentInsertsMissingRow() {
             when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
             when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
 
             service.assign(USER_ID, PRO_ID, OPERATOR_ID);
 
@@ -481,12 +488,175 @@ class UsagePlanServiceTest {
                     windowLimit(FREE_ID, UsageWindowKind.FIVE_HOURS, "5"),
                     windowLimit(FREE_ID, UsageWindowKind.WEEK, "100")));
 
-            service.unassign(USER_ID);
+            service.unassign(USER_ID, OPERATOR_ID);
 
             verify(userPlanRepository).delete(existing);
             PlanDefinition definition = service.definition(USER_ID);
             assertFalse(definition.assigned());
             assertEquals("free", definition.plan().getCode());
+        }
+
+        @Test
+        @DisplayName("план, упомянутый в истории смен, удалить нельзя — 409")
+        void planInHistoryCannotBeDeleted() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(0L);
+            when(changeRepository.existsByPlanId(PRO_ID)).thenReturn(true);
+
+            ConflictStatusException error = assertThrows(ConflictStatusException.class,
+                    () -> service.delete(PRO_ID));
+
+            assertEquals("The plan is referenced by plan change history", error.getMessage());
+            verify(planRepository, never()).delete(any());
+        }
+
+        @Test
+        @DisplayName("админское назначение пишет строку истории from=free to=plan")
+        void adminAssignWritesHistory() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            service.assign(USER_ID, PRO_ID, OPERATOR_ID);
+
+            ArgumentCaptor<UserPlanChange> change = ArgumentCaptor.forClass(UserPlanChange.class);
+            verify(changeRepository).save(change.capture());
+            assertEquals(USER_ID, change.getValue().getUserId());
+            assertEquals(FREE_ID, change.getValue().getFromPlanId());
+            assertEquals(PRO_ID, change.getValue().getToPlanId());
+            assertEquals(PlanChangeCause.ADMIN_ASSIGN, change.getValue().getCause());
+            assertEquals(OPERATOR_ID, change.getValue().getActorId());
+            assertNull(change.getValue().getExpiresAt());
+            assertEquals(NOW, change.getValue().getChangedAt());
+        }
+
+        @Test
+        @DisplayName("назначение того же активного плана историю не пишет")
+        void sameActivePlanWritesNoHistory() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(1)).build()));
+
+            service.assign(USER_ID, PRO_ID, OPERATOR_ID);
+
+            verifyNoInteractions(changeRepository);
+        }
+
+        @Test
+        @DisplayName("подарочное назначение ставит источник GIFT и срок")
+        void giftAssignSetsSourceAndExpiry() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.empty());
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+            LocalDateTime expiresAt = NOW.plusDays(30);
+
+            service.assignGift(USER_ID, PRO_ID, NOW, expiresAt);
+
+            ArgumentCaptor<UserUsagePlan> saved = ArgumentCaptor.forClass(UserUsagePlan.class);
+            verify(userPlanRepository).save(saved.capture());
+            assertEquals(PlanSource.GIFT, saved.getValue().getSource());
+            assertEquals(expiresAt, saved.getValue().getExpiresAt());
+            assertEquals(NOW, saved.getValue().getAssignedAt());
+            assertNull(saved.getValue().getAssignedBy());
+            ArgumentCaptor<UserPlanChange> change = ArgumentCaptor.forClass(UserPlanChange.class);
+            verify(changeRepository).saveAndFlush(change.capture());
+            assertEquals(PlanChangeCause.GIFT_GRANT, change.getValue().getCause());
+            assertNull(change.getValue().getActorId());
+            assertEquals(expiresAt, change.getValue().getExpiresAt());
+            assertEquals(NOW, change.getValue().getChangedAt());
+        }
+
+        @Test
+        @DisplayName("админское назначение поверх истёкшего подарка сбрасывает срок и источник")
+        void adminAssignOverExpiredGiftClearsExpiryAndSource() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(FREE_ID).assignedAt(NOW.minusDays(31))
+                    .assignedBy(OPERATOR_ID).expiresAt(NOW.minusDays(1)).source(PlanSource.GIFT).build()));
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            service.assign(USER_ID, PRO_ID, OPERATOR_ID);
+
+            ArgumentCaptor<UserUsagePlan> saved = ArgumentCaptor.forClass(UserUsagePlan.class);
+            verify(userPlanRepository).save(saved.capture());
+            assertEquals(PlanSource.ADMIN, saved.getValue().getSource());
+            assertNull(saved.getValue().getExpiresAt());
+            assertEquals(OPERATOR_ID, saved.getValue().getAssignedBy());
+        }
+
+        @Test
+        @DisplayName("подарок поверх истёкшего админского назначения сбрасывает assignedBy")
+        void giftOverExpiredAdminAssignmentClearsActor() {
+            when(planRepository.findById(PRO_ID))
+                    .thenReturn(Optional.of(plan(PRO_ID, "pro", "Pro", false)));
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(FREE_ID).assignedAt(NOW.minusDays(31))
+                    .assignedBy(OPERATOR_ID).expiresAt(NOW.minusDays(1)).source(PlanSource.ADMIN).build()));
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            service.assignGift(USER_ID, PRO_ID, NOW, NOW.plusDays(30));
+
+            ArgumentCaptor<UserUsagePlan> saved = ArgumentCaptor.forClass(UserUsagePlan.class);
+            verify(userPlanRepository).save(saved.capture());
+            assertEquals(PlanSource.GIFT, saved.getValue().getSource());
+            assertNull(saved.getValue().getAssignedBy());
+            assertEquals(NOW.plusDays(30), saved.getValue().getExpiresAt());
+        }
+
+        @Test
+        @DisplayName("снятие действующего плана пишет историю в free с актором")
+        void unassignWritesHistory() {
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(1)).build()));
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            service.unassign(USER_ID, OPERATOR_ID);
+
+            ArgumentCaptor<UserPlanChange> change = ArgumentCaptor.forClass(UserPlanChange.class);
+            verify(changeRepository).save(change.capture());
+            assertEquals(PRO_ID, change.getValue().getFromPlanId());
+            assertEquals(FREE_ID, change.getValue().getToPlanId());
+            assertEquals(PlanChangeCause.ADMIN_UNASSIGN, change.getValue().getCause());
+            assertEquals(OPERATOR_ID, change.getValue().getActorId());
+        }
+
+        @Test
+        @DisplayName("снятие истёкшего назначения историю не пишет")
+        void unassignExpiredWritesNoHistory() {
+            UserUsagePlan expired = UserUsagePlan.builder()
+                    .userId(USER_ID).planId(PRO_ID).assignedAt(NOW.minusDays(31))
+                    .expiresAt(NOW).source(PlanSource.GIFT).build();
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(expired));
+
+            service.unassign(USER_ID, OPERATOR_ID);
+
+            verify(userPlanRepository).delete(expired);
+            verifyNoInteractions(changeRepository);
+        }
+
+        @Test
+        @DisplayName("снятие явного назначения free историю не пишет")
+        void unassignExplicitFreeWritesNoHistory() {
+            UserUsagePlan freeRow = UserUsagePlan.builder()
+                    .userId(USER_ID).planId(FREE_ID).assignedAt(NOW.minusDays(1)).build();
+            when(userPlanRepository.findByUserId(USER_ID)).thenReturn(Optional.of(freeRow));
+            when(planRepository.findByCode("free"))
+                    .thenReturn(Optional.of(plan(FREE_ID, "free", "Free", true)));
+
+            service.unassign(USER_ID, OPERATOR_ID);
+
+            verify(userPlanRepository).delete(freeRow);
+            verifyNoInteractions(changeRepository);
         }
 
         @Test
