@@ -20,7 +20,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -159,7 +159,7 @@ public class PlanQuotaEnforcer {
     }
 
     private static MessageError capError(UsagePlanLimit cap, LocalDateTime resetsAt) {
-        Map<String, String> params = new LinkedHashMap<>();
+        Map<String, String> params = new HashMap<>();
         params.put("window", cap.getWindow().name());
         params.put("scope", "CAP");
         params.put("resetsAt", resetsAt.toInstant(ZoneOffset.UTC).toString());

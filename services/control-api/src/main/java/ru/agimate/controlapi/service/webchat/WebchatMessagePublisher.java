@@ -71,17 +71,18 @@ public class WebchatMessagePublisher {
                        List<Part> parts, List<String> toolCallIds, MessageError error) {
         List<Map<String, Object>> storedParts = storedParts(parts);
         List<String> storedToolCalls = toolCallIds == null || toolCallIds.isEmpty() ? null : toolCallIds;
+        MessageError storedError = "error".equals(stream) ? error : null;
         int inserted = webchatMessageRepository.insertIgnoreConflict(
                 userId, agentId, channelId, sessionId, direction.name(), stream, messageId, text,
                 storedParts == null ? null : JsonUtils.writeValueAsString(storedParts),
                 storedToolCalls == null ? null : JsonUtils.writeValueAsString(storedToolCalls),
-                error == null ? null : JsonUtils.writeValueAsString(error));
+                storedError == null ? null : JsonUtils.writeValueAsString(storedError));
         if (inserted == 0) {
             log.debug("Webchat message {} already recorded in session {} (replay) - republishing event",
                     messageId, sessionId);
         }
         realtime.publish(new WebchatMessageRecorded(userId, agentId, channelId, sessionId, messageId,
-                direction.name(), stream, text, storedParts, storedToolCalls, error, Instant.now().toString()));
+                direction.name(), stream, text, storedParts, storedToolCalls, storedError, Instant.now().toString()));
 
         if (!STREAM_PROGRESS.equals(stream)) {
             // The preview moves whoever spoke: one's own message sent from another device included.

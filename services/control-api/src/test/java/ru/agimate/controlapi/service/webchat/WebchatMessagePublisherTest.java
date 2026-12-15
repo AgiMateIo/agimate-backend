@@ -163,6 +163,24 @@ class WebchatMessagePublisherTest {
                 pushEvent.getValue());
     }
 
+    @Test
+    @DisplayName("дескриптор ошибки у не-error потока отбрасывается: в строке и событии null")
+    void errorIgnoredForNonErrorStream() {
+        MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+
+        publisher.record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
+                WebchatMessageDirection.AGENT, "answer", "m7", "готово", null, null, error);
+
+        verify(webchatMessageRepository).insertIgnoreConflict(eq(USER_ID), eq(AGENT_ID), eq(CHANNEL_ID),
+                eq(SESSION_ID), eq("AGENT"), eq("answer"), eq("m7"), eq("готово"),
+                isNull(), isNull(), isNull());
+        assertNull(capturedEvent().error());
+
+        var pushEvent = ArgumentCaptor.forClass(WebchatAgentMessageEvent.class);
+        verify(eventPublisher).publishEvent(pushEvent.capture());
+        assertEquals("m7", pushEvent.getValue().messageId());
+    }
+
     private WebchatMessageRecorded capturedEvent() {
         ArgumentCaptor<WebchatMessageRecorded> event = ArgumentCaptor.forClass(WebchatMessageRecorded.class);
         verify(realtime).publish(event.capture());

@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -178,6 +179,37 @@ class LlmCallDispatcherTest {
             LlmCallError e = assertThrows(LlmCallError.class,
                     () -> dispatcher.call(List.of(AgentChatMessage.user("hi")), List.of()));
             assertEquals(notice, e.error());
+        }
+
+        @Test
+        @DisplayName("старый чекпоинт без error читается в новую форму: error = null, остальные поля на месте")
+        void oldCheckpointWithoutErrorDeserializes() {
+            LlmCallDispatcher.Checkpoint ok = LlmCallDispatcher.Checkpoint.ok("run-1-0", 4, META, USAGE, null);
+            String current = DBOSJavaSerializer.INSTANCE.serialize(ok);
+            assertTrue(current.contains("\"error\""), "serializer must write the nullable component");
+
+            String old = current.replaceAll(",\\s*\"error\"\\s*:\\s*null", "")
+                    .replaceAll("\"error\"\\s*:\\s*null\\s*,", "");
+            assertFalse(old.contains("\"error\""), "pre-change shape has no error field");
+
+            LlmCallDispatcher.Checkpoint restored =
+                    (LlmCallDispatcher.Checkpoint) DBOSJavaSerializer.INSTANCE.deserialize(old);
+            assertNull(restored.error());
+            assertEquals(ok, restored);
+        }
+
+        @Test
+        @DisplayName("неизвестное поле в JSON чекпоинта игнорируется: JSON из будущей версии читается")
+        void unknownCheckpointFieldIsIgnored() {
+            LlmCallDispatcher.Checkpoint ok = LlmCallDispatcher.Checkpoint.ok("run-1-0", 4, META, USAGE, null);
+            String json = DBOSJavaSerializer.INSTANCE.serialize(ok);
+            int brace = json.indexOf('{');
+            assertTrue(brace >= 0);
+            String withExtra = json.substring(0, brace + 1) + "\"futureField\":\"ignored\"," + json.substring(brace + 1);
+
+            LlmCallDispatcher.Checkpoint restored =
+                    (LlmCallDispatcher.Checkpoint) DBOSJavaSerializer.INSTANCE.deserialize(withExtra);
+            assertEquals(ok, restored);
         }
 
         @Test
