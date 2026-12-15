@@ -1,9 +1,13 @@
 package ru.agimate.controlapi.service.channel.handler;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import ru.agimate.common.util.JsonUtils;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.controller.agent.dto.ToolCallRequest;
 import ru.agimate.controlapi.service.channel.handler.dto.*;
+import ru.agimate.controlapi.service.dto.MessageErrorCodes;
+import ru.agimate.controlapi.service.seed.ChannelTexts;
 import ru.agimate.controlapi.service.trigger.Trigger;
 
 import java.util.ArrayList;
@@ -26,7 +30,9 @@ import java.util.Optional;
 public class TelegramChannelHandler implements ChannelHandler {
 
     public static final String NAME = "telegram";
+    public static final String PLANS_PATH = "/plans";
     private static final String CONNECTOR_CODE = "telegram";
+    private static final String STREAM_ERROR = "error";
 
     private static final String TRIGGER_MESSAGE = "message_received";
     private static final String TRIGGER_PHOTO = "photo_received";
@@ -39,6 +45,15 @@ public class TelegramChannelHandler implements ChannelHandler {
     private static final String TOOL_SEND_DOCUMENT = "send_document";
     private static final String CFG_ALLOWED_CHAT_IDS = "allowedChatIds";
     private static final String CFG_DEFAULT_CHAT_ID = "defaultChatId";
+
+    private final String frontendBaseUrl;
+    private final ChannelTexts channelTexts;
+
+    public TelegramChannelHandler(@Value("${app.frontend.base-url}") String frontendBaseUrl,
+                                  ChannelTexts channelTexts) {
+        this.frontendBaseUrl = stripTrailingSlash(frontendBaseUrl);
+        this.channelTexts = channelTexts;
+    }
 
     @Override
     public String name() {
@@ -159,6 +174,10 @@ public class TelegramChannelHandler implements ChannelHandler {
             Map<String, Object> args = new LinkedHashMap<>();
             args.put("chatId", chatId.toString());
             args.put("text", outbound.text());
+            if (STREAM_ERROR.equals(dispatch.stream()) && outbound.error() != null
+                    && MessageErrorCodes.PLAN_QUOTA_EXCEEDED.equals(outbound.error().code())) {
+                args.put("replyMarkup", plansButton());
+            }
             requests.add(request(config, dispatch.messageId(), TOOL_SEND_MESSAGE, args));
         }
         // Attachments go as separate messages (not as a caption): a delivery failure for one does not sink the
@@ -174,6 +193,20 @@ public class TelegramChannelHandler implements ChannelHandler {
             requests.add(request(config, dispatch.messageId() + ":" + part.storageRef(), tool.name(), args));
         }
         return requests;
+    }
+
+    private String plansButton() {
+        return JsonUtils.writeValueAsString(Map.of("inline_keyboard", List.of(List.of(Map.of(
+                "text", channelTexts.get(ChannelTexts.PLANS_ACTION, "Plans and limits"),
+                "url", frontendBaseUrl + PLANS_PATH)))));
+    }
+
+    private static String stripTrailingSlash(String value) {
+        String trimmed = value.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
     }
 
     private record MediaTool(String name, String param) {}

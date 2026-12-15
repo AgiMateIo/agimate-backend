@@ -1,11 +1,14 @@
 package ru.agimate.controlapi.service.channel.handler;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.common.util.JsonUtils;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.controller.agent.dto.ToolCallRequest;
 import ru.agimate.controlapi.service.channel.handler.dto.ChannelConfig;
@@ -13,6 +16,9 @@ import ru.agimate.controlapi.service.channel.handler.dto.OutboundDispatch;
 import ru.agimate.controlapi.service.channel.handler.dto.OutboundMessage;
 import ru.agimate.controlapi.service.channel.handler.dto.Part;
 import ru.agimate.controlapi.service.channel.handler.dto.ToolDefinition;
+import ru.agimate.controlapi.service.dto.MessageError;
+import ru.agimate.controlapi.service.dto.MessageErrorCodes;
+import ru.agimate.controlapi.service.seed.ChannelTexts;
 import ru.agimate.controlapi.service.trigger.Trigger;
 
 import java.util.List;
@@ -23,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("TelegramChannelHandler")
@@ -31,12 +38,15 @@ class TelegramChannelHandlerTest {
     private static final UUID AGENT_ID = UUID.randomUUID();
     private static final String IDENTITY = "bot-creds-1";
 
+    @Mock
+    private ChannelTexts channelTexts;
+
     private TelegramChannelHandler handler;
     private ChannelConfig config;
 
     @BeforeEach
     void setUp() {
-        handler = new TelegramChannelHandler();
+        handler = new TelegramChannelHandler("https://app.example.test", channelTexts);
         config = new ChannelConfig(AGENT_ID, "telegram", IDENTITY, Map.of());
     }
 
@@ -276,6 +286,40 @@ class TelegramChannelHandlerTest {
         @DisplayName("supportsOutboundAttachments = true")
         void supportsAttachments() {
             assertTrue(handler.supportsOutboundAttachments());
+        }
+
+        @Test
+        @DisplayName("plan.quota_exceeded в error-стриме → inline-кнопка на экран тарифов")
+        void quotaErrorGetsPlansButton() throws Exception {
+            when(channelTexts.get(ChannelTexts.PLANS_ACTION, "Plans and limits")).thenReturn("Тарифы и лимиты");
+            OutboundMessage outbound = new OutboundMessage("Пятичасовой лимит исчерпан.",
+                    List.of(), new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED,
+                            Map.of("window", "FIVE_HOURS")));
+            OutboundDispatch dispatch = new OutboundDispatch("call-err", "error", null, null, null,
+                    Map.of("chatId", 42));
+
+            ToolCallRequest r = handler.handleOutput(config, outbound, dispatch).get(0);
+
+            JsonNode markup = JsonUtils.MAPPER.readTree((String) r.getInput().get("replyMarkup"));
+            assertEquals("Тарифы и лимиты", markup.at("/inline_keyboard/0/0/text").asText());
+            assertEquals("https://app.example.test/plans", markup.at("/inline_keyboard/0/0/url").asText());
+            assertEquals("Пятичасовой лимит исчерпан.", r.getInput().get("text"));
+        }
+
+        @Test
+        @DisplayName("чужой код или обычный ответ — replyMarkup не добавляется")
+        void noButtonForUnknownCodeOrAnswer() {
+            OutboundMessage unknown = new OutboundMessage("ошибка", List.of(),
+                    new MessageError("llm.call_failed", Map.of()));
+            OutboundDispatch errorDispatch = new OutboundDispatch("c1", "error", null, null, null,
+                    Map.of("chatId", 42));
+            assertNull(handler.handleOutput(config, unknown, errorDispatch).get(0).getInput().get("replyMarkup"));
+
+            OutboundMessage quota = new OutboundMessage("лимит", List.of(),
+                    new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, Map.of("window", "WEEK")));
+            OutboundDispatch answerDispatch = new OutboundDispatch("c2", "answer", null, null, null,
+                    Map.of("chatId", 42));
+            assertNull(handler.handleOutput(config, quota, answerDispatch).get(0).getInput().get("replyMarkup"));
         }
 
         @Test

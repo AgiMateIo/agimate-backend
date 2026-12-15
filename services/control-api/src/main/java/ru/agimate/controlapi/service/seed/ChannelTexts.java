@@ -21,6 +21,9 @@ public class ChannelTexts {
     /** Answer to a stop command when there was no live run to stop. */
     public static final String NOTHING_TO_STOP = "channel.nothing-to-stop";
 
+    /** Label of the button that leads from a quota refusal to the plans screen. */
+    public static final String PLANS_ACTION = "channel.plans-action";
+
     private final Properties texts;
 
     public ChannelTexts(ContentProperties contentProperties) {

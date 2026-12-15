@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("ChannelTexts — переводы служебных реплик в канале")
 class ChannelTextsTest {
 
-    private static final List<String> KEYS = List.of(ChannelTexts.NOTHING_TO_STOP);
+    private static final List<String> KEYS = List.of(ChannelTexts.NOTHING_TO_STOP, ChannelTexts.PLANS_ACTION);
 
     static Stream<Arguments> languageAndKey() {
         return Stream.of(ContentLanguage.values())
