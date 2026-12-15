@@ -8,6 +8,7 @@ import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.service.usage.UsageResetService;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 /**
@@ -30,6 +31,18 @@ public class UsagePlanAssignmentService {
         if (isUpgrade(before, after)) {
             resetService.grant(userId, UsageWindowKind.FIVE_HOURS, ResetReason.UPGRADE, actorId);
             resetService.grant(userId, UsageWindowKind.WEEK, ResetReason.UPGRADE, actorId);
+        }
+    }
+
+    @Transactional
+    public void assignGift(UUID userId, UUID planId, LocalDateTime assignedAt,
+                           LocalDateTime expiresAt) {
+        PlanLimits before = planService.definition(userId).limits();
+        planService.assignGift(userId, planId, assignedAt, expiresAt);
+        PlanLimits after = planService.definition(userId).limits();
+        if (isUpgrade(before, after)) {
+            resetService.grant(userId, UsageWindowKind.FIVE_HOURS, ResetReason.UPGRADE, null);
+            resetService.grant(userId, UsageWindowKind.WEEK, ResetReason.UPGRADE, null);
         }
     }
 

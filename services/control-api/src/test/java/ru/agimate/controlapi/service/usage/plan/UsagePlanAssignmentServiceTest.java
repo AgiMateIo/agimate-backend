@@ -14,6 +14,7 @@ import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanDefinition;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService.PlanLimits;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -78,6 +79,36 @@ class UsagePlanAssignmentServiceTest {
             verify(resetService).grant(USER_ID, UsageWindowKind.WEEK, ResetReason.UPGRADE,
                     ACTOR_ID);
         }
+    }
+
+    @Test
+    @DisplayName("подарок с повышением лимитов сбрасывает оба окна без актора")
+    void giftUpgradeResetsBothWindows() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 15, 10, 0);
+        LocalDateTime expiresAt = now.plusDays(30);
+        when(planService.definition(USER_ID)).thenReturn(
+                definition("5", "100"), definition("250", "5000"));
+
+        service.assignGift(USER_ID, PLAN_ID, now, expiresAt);
+
+        verify(planService).assignGift(USER_ID, PLAN_ID, now, expiresAt);
+        verify(resetService).grant(USER_ID, UsageWindowKind.FIVE_HOURS,
+                ResetReason.UPGRADE, null);
+        verify(resetService).grant(USER_ID, UsageWindowKind.WEEK, ResetReason.UPGRADE, null);
+    }
+
+    @Test
+    @DisplayName("подарок с понижением лимитов окна не сбрасывает")
+    void giftDowngradeResetsNothing() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 15, 10, 0);
+        LocalDateTime expiresAt = now.plusDays(30);
+        when(planService.definition(USER_ID)).thenReturn(
+                definition("250", "5000"), definition("5", "100"));
+
+        service.assignGift(USER_ID, PLAN_ID, now, expiresAt);
+
+        verify(planService).assignGift(USER_ID, PLAN_ID, now, expiresAt);
+        verifyNoInteractions(resetService);
     }
 
     @Nested
