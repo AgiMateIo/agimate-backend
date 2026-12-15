@@ -8,6 +8,7 @@ import ru.agimate.controlapi.database.enums.ChannelSessionMessageKind;
 import ru.agimate.controlapi.realtime.RealtimeEvent.SessionToolCallUpdated;
 import ru.agimate.controlapi.realtime.RealtimePublisher;
 import ru.agimate.controlapi.service.channel.handler.dto.OutboundMessage;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.dto.ToolTurnRecord;
 import ru.agimate.controlapi.service.trigger.ChannelInfo;
 import ru.agimate.controlapi.service.trigger.Channels;
@@ -51,7 +52,7 @@ public class MessageLogService {
 
     public SaveResult save(UUID agentId, UUID triggerId, int seq, ChannelSessionMessageKind kind,
                            String progressType, String text) {
-        return save(agentId, triggerId, seq, kind, progressType, text, null);
+        return save(agentId, triggerId, seq, kind, progressType, text, null, null);
     }
 
     /**
@@ -61,8 +62,17 @@ public class MessageLogService {
      */
     public SaveResult save(UUID agentId, UUID triggerId, int seq, ChannelSessionMessageKind kind,
                            String progressType, String text, ToolTurnRecord toolTurn) {
+        return save(agentId, triggerId, seq, kind, progressType, text, toolTurn, null);
+    }
+
+    /**
+     * @param error machine-readable descriptor of an ERROR message; ignored for every other kind
+     */
+    public SaveResult save(UUID agentId, UUID triggerId, int seq, ChannelSessionMessageKind kind,
+                           String progressType, String text, ToolTurnRecord toolTurn, MessageError error) {
+        error = kind == ChannelSessionMessageKind.ERROR ? error : null;
         MessageLogPersistence.Persisted persisted = persistence.persist(
-                agentId, triggerId, seq, kind, progressType, text, toolTurn);
+                agentId, triggerId, seq, kind, progressType, text, toolTurn, error);
         deliverBestEffort(triggerId, agentId, persisted.channels(), kind, progressType, text, seq, toolTurn);
         signalToolCalls(agentId, persisted, kind, progressType, toolTurn);
         return new SaveResult(persisted.duplicate(), persisted.cancelRequested(), persisted.steered());

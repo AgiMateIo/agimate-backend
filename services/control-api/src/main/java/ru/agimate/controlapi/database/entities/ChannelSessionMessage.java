@@ -8,6 +8,7 @@ import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.ChannelSessionMessageKind;
+import ru.agimate.controlapi.service.dto.MessageError;
 
 import java.util.List;
 import java.util.Map;
@@ -70,4 +71,9 @@ public class ChannelSessionMessage extends BaseEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "tool_call_ids", columnDefinition = "JSONB")
     private List<String> toolCallIds;
+
+    /** Machine-readable error descriptor of an ERROR line; null for every other kind and old rows. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "error", columnDefinition = "JSONB")
+    private MessageError error;
 }

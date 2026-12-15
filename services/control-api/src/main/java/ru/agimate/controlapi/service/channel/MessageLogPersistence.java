@@ -17,6 +17,7 @@ import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.service.AgentRunTurnService;
 import ru.agimate.controlapi.service.channel.handler.ChannelMessageLog;
 import ru.agimate.controlapi.service.channel.handler.ChannelMessageLogResolver;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.dto.ToolTurnRecord;
 import ru.agimate.controlapi.service.trigger.Channels;
 import ru.agimate.controlapi.service.trigger.ChannelsCodec;
@@ -68,7 +69,7 @@ public class MessageLogPersistence {
 
     @Transactional
     public Persisted persist(UUID agentId, UUID triggerId, int seq, ChannelSessionMessageKind kind,
-                             String progressType, String text, ToolTurnRecord toolTurn) {
+                             String progressType, String text, ToolTurnRecord toolTurn, MessageError error) {
         AgentRun run = agentRunRepository.findById(triggerId)
                 .orElseThrow(() -> new NotFoundStatusException("Run not found: " + triggerId));
         if (!run.getAgent().getId().equals(agentId)) {
@@ -121,7 +122,8 @@ public class MessageLogPersistence {
                         : null;
                 int inserted = messageRepository.insertIgnoreConflict(
                         sessionId, agentId, triggerId, seq, kind.name(), progressType, message,
-                        triggerInput, toolCallIdsJson(kind, progressType, toolTurn));
+                        triggerInput, toolCallIdsJson(kind, progressType, toolTurn),
+                        error == null ? null : JsonUtils.writeValueAsString(error));
                 duplicate = inserted == 0;
             }
             if (kind == ChannelSessionMessageKind.ANSWER && run.getStatus() == RunStatus.DONE) {

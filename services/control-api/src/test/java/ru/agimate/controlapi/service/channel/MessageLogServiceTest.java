@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import ru.agimate.controlapi.realtime.RealtimeEvent.SessionToolCallUpdated;
 import ru.agimate.controlapi.realtime.RealtimePublisher;
 import ru.agimate.controlapi.service.view.SessionToolCallService;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.dto.ToolTurnRecord;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 
@@ -129,14 +130,14 @@ class MessageLogServiceTest {
             run(SESSION_ID, dialogueChannels());
             when(inboundTextResolver.resolveText(eq(PROMPT_CHANNEL), any())).thenReturn(Optional.of("hi"));
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), isNull(), anyString(), anyString(), isNull())).thenReturn(1);
+                    anyString(), isNull(), anyString(), anyString(), isNull(), isNull())).thenReturn(1);
 
             var result = service.save(AGENT_ID, TRIGGER_ID, 0,
                     ChannelSessionMessageKind.INBOUND, null, "");
 
             assertFalse(result.duplicate());
             verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID),
-                    eq(0), eq("INBOUND"), isNull(), eq("hi"), contains("\"text\""), isNull());
+                    eq(0), eq("INBOUND"), isNull(), eq("hi"), contains("\"text\""), isNull(), isNull());
             verifyNoInteractions(outboundService);
         }
 
@@ -145,12 +146,12 @@ class MessageLogServiceTest {
         void eventInboundKeepsNoTriggerInput() {
             run(SESSION_ID, new Channels(null, null, new ChannelInfo(PROMPT_CHANNEL, SESSION_ID, null)));
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), isNull(), anyString(), isNull(), isNull())).thenReturn(1);
+                    anyString(), isNull(), anyString(), isNull(), isNull(), isNull())).thenReturn(1);
 
             service.save(AGENT_ID, TRIGGER_ID, 0, ChannelSessionMessageKind.INBOUND, null, "");
 
             verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID),
-                    eq(0), eq("INBOUND"), isNull(), contains("\"text\""), isNull(), isNull());
+                    eq(0), eq("INBOUND"), isNull(), contains("\"text\""), isNull(), isNull(), isNull());
         }
 
         @Test
@@ -158,7 +159,7 @@ class MessageLogServiceTest {
         void duplicate() {
             run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), anyString(), anyString(), isNull(), isNull())).thenReturn(0);
+                    anyString(), anyString(), anyString(), isNull(), isNull(), isNull())).thenReturn(0);
 
             var result = service.save(AGENT_ID, TRIGGER_ID, 3,
                     ChannelSessionMessageKind.PROGRESS, "TOOL_CALL", "🔧 get_tasks");
@@ -173,7 +174,7 @@ class MessageLogServiceTest {
         void answerCompletesRun() {
             AgentRun run = run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), isNull(), anyString(), isNull(), isNull())).thenReturn(1);
+                    anyString(), isNull(), anyString(), isNull(), isNull(), isNull())).thenReturn(1);
 
             service.save(AGENT_ID, TRIGGER_ID, 5, ChannelSessionMessageKind.ANSWER, null, "done");
 
@@ -189,7 +190,7 @@ class MessageLogServiceTest {
         void toolCallIdsProjected() {
             run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(), anyString(), anyString(),
-                    anyString(), any(), anyString())).thenReturn(1);
+                    anyString(), any(), anyString(), any())).thenReturn(1);
 
             service.save(AGENT_ID, TRIGGER_ID, 2, ChannelSessionMessageKind.PROGRESS, "TOOL_CALL",
                     "\uD83D\uDD27 get_memory",
@@ -197,7 +198,7 @@ class MessageLogServiceTest {
 
             var idsJson = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID), eq(2),
-                    eq("PROGRESS"), eq("TOOL_CALL"), eq("\uD83D\uDD27 get_memory"), isNull(), idsJson.capture());
+                    eq("PROGRESS"), eq("TOOL_CALL"), eq("\uD83D\uDD27 get_memory"), isNull(), idsJson.capture(), isNull());
             assertEquals("[\"c1\"]", idsJson.getValue());
         }
 
@@ -242,7 +243,7 @@ class MessageLogServiceTest {
         void toolCallIsNotASignal() {
             run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(), anyString(), anyString(),
-                    anyString(), any(), anyString())).thenReturn(1);
+                    anyString(), any(), anyString(), any())).thenReturn(1);
 
             service.save(AGENT_ID, TRIGGER_ID, 2, ChannelSessionMessageKind.PROGRESS, "TOOL_CALL",
                     "🔧 get_memory",
@@ -322,7 +323,7 @@ class MessageLogServiceTest {
         void answerStampsLedgerVerdict() {
             AgentRun run = run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), isNull(), anyString(), isNull(), isNull())).thenReturn(1);
+                    anyString(), isNull(), anyString(), isNull(), isNull(), isNull())).thenReturn(1);
             when(turnService.isLedgerIntact(TRIGGER_ID)).thenReturn(false);
 
             service.save(AGENT_ID, TRIGGER_ID, 5, ChannelSessionMessageKind.ANSWER, null, "done");
@@ -335,11 +336,42 @@ class MessageLogServiceTest {
         void channelErrorRecordsOnRun() {
             AgentRun run = run(SESSION_ID, dialogueChannels());
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), isNull(), anyString(), isNull(), isNull())).thenReturn(1);
+                    anyString(), isNull(), anyString(), isNull(), isNull(), isNull())).thenReturn(1);
 
             service.save(AGENT_ID, TRIGGER_ID, 6, ChannelSessionMessageKind.ERROR, null, "boom");
 
             assertEquals("boom", run.getError());
+        }
+
+        @Test
+        @DisplayName("ERROR с дескриптором: JSON ошибки пишется в проекцию")
+        void errorProjected() {
+            run(SESSION_ID, dialogueChannels());
+            when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(), anyString(), isNull(),
+                    anyString(), isNull(), isNull(), anyString())).thenReturn(1);
+            MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+
+            service.save(AGENT_ID, TRIGGER_ID, 4, ChannelSessionMessageKind.ERROR, null, "лимит", null, error);
+
+            var errorJson = org.mockito.ArgumentCaptor.forClass(String.class);
+            verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID), eq(4),
+                    eq("ERROR"), isNull(), eq("лимит"), isNull(), isNull(), errorJson.capture());
+            assertTrue(errorJson.getValue().contains("\"code\":\"plan.quota_exceeded\""));
+            assertTrue(errorJson.getValue().contains("\"window\":\"FIVE_HOURS\""));
+        }
+
+        @Test
+        @DisplayName("не-ERROR вид игнорирует дескриптор: в проекцию и доставку он не попадает")
+        void nonErrorKindIgnoresDescriptor() {
+            run(SESSION_ID, dialogueChannels());
+            when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(), anyString(), isNull(),
+                    anyString(), isNull(), isNull(), isNull())).thenReturn(1);
+
+            service.save(AGENT_ID, TRIGGER_ID, 5, ChannelSessionMessageKind.ANSWER, null, "ответ", null,
+                    new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS")));
+
+            verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID), eq(5),
+                    eq("ANSWER"), isNull(), eq("ответ"), isNull(), isNull(), isNull());
         }
 
         @Test
@@ -367,7 +399,7 @@ class MessageLogServiceTest {
         @BeforeEach
         void stubInsert() {
             when(messageRepository.insertIgnoreConflict(any(), any(), any(), anyInt(),
-                    anyString(), any(), anyString(), any(), any())).thenReturn(1);
+                    anyString(), any(), anyString(), any(), any(), any())).thenReturn(1);
         }
 
         @Test
@@ -434,7 +466,7 @@ class MessageLogServiceTest {
 
             assertFalse(result.duplicate());
             verify(messageRepository).insertIgnoreConflict(eq(SESSION_ID), eq(AGENT_ID), eq(TRIGGER_ID),
-                    eq(4), eq("ANSWER"), isNull(), eq("done"), isNull(), isNull());
+                    eq(4), eq("ANSWER"), isNull(), eq("done"), isNull(), isNull(), isNull());
         }
     }
 
@@ -445,7 +477,7 @@ class MessageLogServiceTest {
         @BeforeEach
         void stubInsert() {
             org.mockito.Mockito.lenient().when(messageRepository.insertIgnoreConflict(any(), any(), any(),
-                    anyInt(), anyString(), any(), anyString(), any(), any())).thenReturn(1);
+                    anyInt(), anyString(), any(), anyString(), any(), any(), any())).thenReturn(1);
         }
 
         @Test

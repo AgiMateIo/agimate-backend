@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Machine-readable error descriptor of a message (docs/decisions/message-error-codes.md):
+         {"code": "...", "params": {...}}. Null for non-error rows; webchat writes its own store. -->
+    <changeSet id="add-message-error" author="agimate">
+        <addColumn tableName="webchat_messages">
+            <column name="error" type="JSONB"/>
+        </addColumn>
+        <addColumn tableName="channel_session_messages">
+            <column name="error" type="JSONB"/>
+        </addColumn>
+    </changeSet>
+
+</databaseChangeLog>

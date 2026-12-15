@@ -12,6 +12,7 @@ import ru.agimate.controlapi.grpc.mapper.MessageKindMapper;
 import ru.agimate.controlapi.service.AgentRunPromptService;
 import ru.agimate.controlapi.service.AgentRunTurnService;
 import ru.agimate.controlapi.service.channel.MessageLogService;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.dto.ToolTurnRecord;
 import ru.agimate.agentworker.GetTurnRequest;
 import ru.agimate.controlapi.grpc.mapper.ContextMaterialMapper;
@@ -63,8 +64,9 @@ public class MessageLogGrpcService extends MessageLogGrpc.MessageLogImplBase {
             // link a delivered TOOL_CALL line to tool_call_logs, which is what an inline view reads
             // (docs/decisions/connector-views.md, docs/decisions/message-stores.md).
             ToolTurnRecord toolTurn = request.hasToolTurn() ? toDomain(request.getToolTurn()) : null;
+            MessageError error = errorOf(request, kind);
             MessageLogService.SaveResult result = messageLogService.save(
-                    agentId, runId, request.getSeq(), kind, progressType, request.getText(), toolTurn);
+                    agentId, runId, request.getSeq(), kind, progressType, request.getText(), toolTurn, error);
 
             responseObserver.onNext(SaveMessageResponse.newBuilder()
                     .setDuplicate(result.duplicate())
@@ -142,6 +144,15 @@ public class MessageLogGrpcService extends MessageLogGrpc.MessageLogImplBase {
             handleError(e, responseObserver, "SavePrompt agent=" + request.getAgentId()
                     + " run=" + request.getRunId());
         }
+    }
+
+    /** The descriptor is meaningful only for an ERROR message; a blank code is a malformed descriptor. */
+    static MessageError errorOf(SaveMessageRequest request, ChannelSessionMessageKind kind) {
+        if (kind != ChannelSessionMessageKind.ERROR || !request.hasError()
+                || request.getError().getCode().isBlank()) {
+            return null;
+        }
+        return new MessageError(request.getError().getCode(), request.getError().getParamsMap());
     }
 
     private static ToolTurnRecord toDomain(ToolTurn turn) {
