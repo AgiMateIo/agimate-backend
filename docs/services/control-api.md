@@ -18,7 +18,7 @@ Control API for connector registration, tool delivery, trigger submission, and A
 | **Connector Auth** | `X-App-Auth-Key: <key>` | `/app/**` — connected-app endpoints |
 | **API Key** | `X-Api-Key: <key>` | `/agent/**` — agent API endpoints |
 | **JWT** | `Authorization: Bearer <jwt>` | `/manage/**` — management endpoints (`/manage/admin/**` — ADMIN only, see [Админский раздел](#админский-раздел-manageadmin)) |
-| **Public** | — | `/`, `/webhook/**`, `/oauth/**`, `/.well-known/**`, `/files/**` (HMAC в query), `/docs/**`, `/actuator/health/**`, `/error`, `/favicon.ico`, `/public/catalog/**` — каталог пресетов агентов и навыков для сайта, только описания ([decisions/public-catalog.md](../decisions/public-catalog.md)) |
+| **Public** | — | `/`, `/webhook/**`, `/oauth/**`, `/.well-known/**`, `/files/**` (HMAC в query), `/docs/**`, `/actuator/health/**`, `/error`, `/favicon.ico`, `/public/catalog/**` — каталог пресетов агентов и навыков для сайта, только описания ([decisions/public-catalog.md](../decisions/public-catalog.md)), `/public/plans/**` — тарифные планы для страницы цен, лимиты и потолки без цен ([decisions/plan-gift.md](../decisions/plan-gift.md)) |
 
 Цепочки матчатся по порядку: `@Order(1)` JWT (`/manage/**`, `/admin/**`), `@Order(2)` app key,
 `@Order(3)` agent key (`/agent/**`, `/acp`, `/mcp`), `@Order(4)` public — и замыкающий

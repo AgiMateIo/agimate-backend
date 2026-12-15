@@ -56,6 +56,7 @@ import ru.agimate.controlapi.controller.manage.ManageWebhookDeliveryLogsControll
 import ru.agimate.controlapi.controller.manage.admin.ManageAdminPaths;
 import ru.agimate.controlapi.controller.mcp.McpController;
 import ru.agimate.controlapi.controller.catalog.PublicCatalogController;
+import ru.agimate.controlapi.controller.plan.PublicUsagePlanController;
 import ru.agimate.controlapi.controller.files.FileDownloadController;
 import ru.agimate.controlapi.controller.webhook.ConnectionWebhookController;
 import ru.agimate.controlapi.security.AgentAuthFilter;
@@ -260,7 +261,9 @@ public class SecurityConfig {
                         // Authentication is the HMAC signature in the query (exp+sig), not Spring Security.
                         FileDownloadController.PATH + "/**",
                         // The site's catalogue pages: descriptions only, see PublicCatalogService.
-                        PublicCatalogController.PATH + "/**"
+                        PublicCatalogController.PATH + "/**",
+                        // The tariff plans shown to anonymous visitors on the pricing page.
+                        PublicUsagePlanController.PATH + "/**"
                 ).permitAll()
                 .anyRequest().authenticated()
         );
