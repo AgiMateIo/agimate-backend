@@ -9,6 +9,8 @@ import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.service.dto.MessageError;
+import ru.agimate.controlapi.service.dto.MessageErrorCodes;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.QuotaTexts;
 import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
@@ -16,8 +18,11 @@ import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -60,8 +65,10 @@ public class PlanQuotaEnforcer {
 
         UsageWindowKind general = exhaustedGeneral(definition.limits(), totals);
         if (general != null && totals.state(general).active()) {
+            LocalDateTime resetsAt = totals.state(general).resetsAt();
             throw refuse(userId, definition.plan(), general,
-                    generalMessage(general, definition.plan(), totals.state(general).resetsAt(), now));
+                    generalMessage(general, definition.plan(), resetsAt, now),
+                    generalError(general, resetsAt));
         }
         // An exhausted general window that is inactive contributes zero spend; fall through to the
         // caps instead of returning, or an exhausted cap with an active window would be skipped.
@@ -79,7 +86,8 @@ public class PlanQuotaEnforcer {
             }
             throw refuse(userId, definition.plan(), cap.getWindow(),
                     capMessage(cap.getWindow(), definition.plan(), target(cap),
-                            state.resetsAt(), now));
+                            state.resetsAt(), now),
+                    capError(cap, state.resetsAt()));
         }
     }
 
@@ -143,9 +151,34 @@ public class PlanQuotaEnforcer {
                 + QuotaTexts.resetMoment(resetsAt, now);
     }
 
+    private static MessageError generalError(UsageWindowKind window, LocalDateTime resetsAt) {
+        return new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, Map.of(
+                "window", window.name(),
+                "scope", "PLAN",
+                "resetsAt", resetsAt.toInstant(ZoneOffset.UTC).toString()));
+    }
+
+    private static MessageError capError(UsagePlanLimit cap, LocalDateTime resetsAt) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("window", cap.getWindow().name());
+        params.put("scope", "CAP");
+        params.put("resetsAt", resetsAt.toInstant(ZoneOffset.UTC).toString());
+        params.put("resource", cap.getResource().name());
+        if (!PlanCaps.isGroup(cap)) {
+            switch (cap.getResource()) {
+                case LLM -> params.put("purpose", cap.getModelPurpose());
+                case TOOL -> {
+                    params.put("connectorCode", cap.getConnectorCode());
+                    params.put("toolName", cap.getToolName());
+                }
+            }
+        }
+        return new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, params);
+    }
+
     private static QuotaExceededException refuse(UUID userId, UsagePlan plan, UsageWindowKind window,
-                                                 String message) {
+                                                 String message, MessageError error) {
         log.info("Plan quota exceeded plan={} window={} user={}", plan.getCode(), window, userId);
-        return new QuotaExceededException(message, window);
+        return new QuotaExceededException(message, window, error);
     }
 }

@@ -12,6 +12,8 @@ import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.UsageResource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.service.dto.MessageError;
+import ru.agimate.controlapi.service.dto.MessageErrorCodes;
 import ru.agimate.controlapi.service.llm.QuotaExceededException;
 import ru.agimate.controlapi.service.usage.UsageWindowService.WindowState;
 import ru.agimate.controlapi.service.usage.plan.PlanTotalsService.PlanUsage;
@@ -141,6 +143,19 @@ class PlanQuotaEnforcerTest {
         }
 
         @Test
+        @DisplayName("отказ несёт plan.quota_exceeded: окно, область PLAN и момент сброса")
+        void generalRefusalCarriesError() {
+            given(definition(plan("free", "Free"), true, "100", "1000"), totals("100", "50"));
+
+            QuotaExceededException e = assertThrows(QuotaExceededException.class,
+                    () -> enforcer.checkLlm(USER_ID, LlmPurpose.CHAT));
+
+            assertEquals(new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, Map.of(
+                    "window", "FIVE_HOURS", "scope", "PLAN",
+                    "resetsAt", "2026-12-08T14:00:00Z")), e.getError());
+        }
+
+        @Test
         @DisplayName("исчерпаны оба окна — отказ называет недельное и его момент сброса")
         void bothWindowsRefusedNamesWeek() {
             given(definition(plan("free", "Free"), true, "100", "1000"), totals("100", "1000"));
@@ -151,6 +166,9 @@ class PlanQuotaEnforcerTest {
             assertTrue(e.getMessage().contains("Недельный"), e.getMessage());
             assertTrue(e.getMessage().contains(WEEK_RESET_TEXT), e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
+            assertEquals(new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, Map.of(
+                    "window", "WEEK", "scope", "PLAN",
+                    "resetsAt", "2026-12-11T12:00:00Z")), e.getError());
         }
 
         @Test
@@ -235,6 +253,10 @@ class PlanQuotaEnforcerTest {
             assertEquals("Недельный лимит плана «Pro» на инструмент «web.web_search» исчерпан."
                     + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
+            assertEquals(new MessageError(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, Map.of(
+                    "window", "WEEK", "scope", "CAP", "resetsAt", "2026-12-11T12:00:00Z",
+                    "resource", "TOOL", "connectorCode", WEB, "toolName", WEB_SEARCH)),
+                    e.getError());
         }
 
         @Test
@@ -250,6 +272,11 @@ class PlanQuotaEnforcerTest {
             assertEquals("Недельный лимит плана «Pro» на инструменты исчерпан."
                     + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
+            MessageError error = e.getError();
+            assertEquals(MessageErrorCodes.PLAN_QUOTA_EXCEEDED, error.code());
+            assertEquals("TOOL", error.params().get("resource"));
+            assertFalse(error.params().containsKey("connectorCode"));
+            assertFalse(error.params().containsKey("toolName"));
         }
 
         @Test
@@ -322,6 +349,10 @@ class PlanQuotaEnforcerTest {
             assertEquals("Недельный лимит плана «Pro» на модели для изображений исчерпан."
                     + " Остальная часть плана доступна. " + WEEK_RESET_TEXT, e.getMessage());
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
+            MessageError error = e.getError();
+            assertEquals("LLM", error.params().get("resource"));
+            assertEquals("IMAGE", error.params().get("purpose"));
+            assertFalse(error.params().containsKey("connectorCode"));
         }
 
         @Test
@@ -337,6 +368,9 @@ class PlanQuotaEnforcerTest {
             assertTrue(e.getMessage().contains("на модели"), e.getMessage());
             assertTrue(e.getMessage().contains(FIVE_RESET_TEXT), e.getMessage());
             assertEquals(UsageWindowKind.FIVE_HOURS, e.getWindow());
+            MessageError error = e.getError();
+            assertEquals("LLM", error.params().get("resource"));
+            assertFalse(error.params().containsKey("purpose"));
         }
 
         @Test

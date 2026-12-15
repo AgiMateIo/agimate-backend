@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.service.llm;
 
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.service.dto.MessageError;
 
 /**
  * The user's plan is exhausted: its window limit or a cap on one of its slices. A domain exception
@@ -11,14 +12,20 @@ import ru.agimate.controlapi.database.enums.UsageWindowKind;
 public class QuotaExceededException extends RuntimeException {
 
     private final UsageWindowKind window;
+    private final MessageError error;
 
     public QuotaExceededException(String message) {
-        this(message, null);
+        this(message, null, null);
     }
 
     public QuotaExceededException(String message, UsageWindowKind window) {
+        this(message, window, null);
+    }
+
+    public QuotaExceededException(String message, UsageWindowKind window, MessageError error) {
         super(message);
         this.window = window;
+        this.error = error;
     }
 
     /**
@@ -27,5 +34,10 @@ public class QuotaExceededException extends RuntimeException {
      */
     public UsageWindowKind getWindow() {
         return window;
+    }
+
+    /** The machine-readable descriptor of the refusal, or {@code null} when none was attached. */
+    public MessageError getError() {
+        return error;
     }
 }
