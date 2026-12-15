@@ -25,6 +25,7 @@ import ru.agimate.agentworker.GetTurnRequest;
 import ru.agimate.agentworker.GetTurnResponse;
 import ru.agimate.agentworker.GetToolResultResponse;
 import ru.agimate.agentworker.LlmCredentials;
+import ru.agimate.agentworker.MessageError;
 import ru.agimate.agentworker.MessageKind;
 import ru.agimate.agentworker.ToolTurn;
 import ru.agimate.agentworker.MessageLogGrpc;
@@ -45,6 +46,7 @@ import ru.agimate.agentworker.TurnRole;
 import ru.agimate.agentworker.ToolGatewayGrpc;
 import ru.agimate.agentworker.WorkerControlGrpc;
 import ru.agimate.agentworker.WorkerMessageType;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.config.AgentProperties;
 
 import java.io.ByteArrayOutputStream;
@@ -238,11 +240,12 @@ public class AgentWorkerClient {
     /**
      * Records a dialogue event; idempotent by (run_id, seq) — persistence and delivery happen on the
      * backend. {@code toolTurn} (nullable) is the structural record of a tool turn under a
-     * PROGRESS line.
+     * PROGRESS line. {@code error} (nullable) is the descriptor of a user-facing error, for
+     * {@code MESSAGE_KIND_ERROR} only.
      */
     public SaveMessageResponse saveMessage(String agentId, String runId, int seq,
                                            MessageKind kind, ProgressType progressType, String text,
-                                           ToolTurn toolTurn) {
+                                           ToolTurn toolTurn, ErrorNotice error) {
         return call("SaveMessage", () -> {
             SaveMessageRequest.Builder request = SaveMessageRequest.newBuilder()
                     .setAgentId(agentId)
@@ -253,6 +256,12 @@ public class AgentWorkerClient {
                     .setText(text == null ? "" : text);
             if (toolTurn != null) {
                 request.setToolTurn(toolTurn);
+            }
+            if (error != null) {
+                request.setError(MessageError.newBuilder()
+                        .setCode(error.code())
+                        .putAllParams(error.params())
+                        .build());
             }
             return messageLog.withDeadlineAfter(timeoutMs(), TimeUnit.MILLISECONDS)
                     .saveMessage(request.build());

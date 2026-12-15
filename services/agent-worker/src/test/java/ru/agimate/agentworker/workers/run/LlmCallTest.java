@@ -8,6 +8,7 @@ import com.openai.errors.OpenAIIoException;
 import com.openai.errors.RateLimitException;
 import com.openai.errors.UnauthorizedException;
 import com.sun.net.httpserver.HttpServer;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -24,6 +25,7 @@ import ru.agimate.agentworker.LlmCredentials;
 import ru.agimate.agentworker.agent.AgiMateAgent;
 import ru.agimate.agentworker.agent.ResponseTemplates;
 import ru.agimate.agentworker.agent.TestTemplates;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
 import ru.agimate.agentworker.agent.model.LlmUsage;
@@ -44,6 +46,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -176,8 +179,31 @@ class LlmCallTest {
         }
 
         @Test
-        @DisplayName("RESOURCE_EXHAUSTED (квота): message сервера отдаётся дословно как userFacing")
+        @DisplayName("RESOURCE_EXHAUSTED (квота): message сервера отдаётся дословно как userFacing, дескриптор — на Reply")
         void quotaSurfacedAsUserError() {
+            String quota = "Дневной лимит токенов провайдера «Openrouter» исчерпан.";
+            Metadata trailers = new Metadata();
+            trailers.put(Metadata.Key.of("agimate-error-code", Metadata.ASCII_STRING_MARSHALLER),
+                    "plan.quota_exceeded");
+            trailers.put(Metadata.Key.of("agimate-error-params", Metadata.ASCII_STRING_MARSHALLER),
+                    "{\"window\":\"FIVE_HOURS\"}");
+            when(client.getLlmCredentials("agent-1")).thenThrow(new ControlApiCallException(
+                    "GetLlmCredentials",
+                    Status.RESOURCE_EXHAUSTED.withDescription(quota).asRuntimeException(trailers)));
+
+            LlmCall.Reply result = llmCall.call(List.of(), List.of(), "agent-1", "run-1-0");
+
+            assertTrue(result.failed());
+            assertTrue(result.userFacing());
+            assertEquals(quota, result.message());
+            assertEquals(new ErrorNotice("plan.quota_exceeded", Map.of("window", "FIVE_HOURS")),
+                    result.error());
+            verify(modelFactory, never()).build(any());
+        }
+
+        @Test
+        @DisplayName("RESOURCE_EXHAUSTED без trailers (старый control-api): userFacing, дескриптора нет")
+        void quotaWithoutTrailersHasNoDescriptor() {
             String quota = "Дневной лимит токенов провайдера «Openrouter» исчерпан.";
             when(client.getLlmCredentials("agent-1")).thenThrow(new ControlApiCallException(
                     "GetLlmCredentials", Status.RESOURCE_EXHAUSTED.withDescription(quota)));
@@ -187,6 +213,7 @@ class LlmCallTest {
             assertTrue(result.failed());
             assertTrue(result.userFacing());
             assertEquals(quota, result.message());
+            assertNull(result.error());
             verify(modelFactory, never()).build(any());
         }
 

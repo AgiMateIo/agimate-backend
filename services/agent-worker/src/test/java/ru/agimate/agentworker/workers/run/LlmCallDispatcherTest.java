@@ -12,6 +12,7 @@ import ru.agimate.agentworker.SaveTurnResponse;
 import ru.agimate.agentworker.ToolCallRec;
 import ru.agimate.agentworker.TurnRole;
 import ru.agimate.agentworker.agent.AgiMateAgent;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmCallError;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
@@ -20,6 +21,7 @@ import ru.agimate.agentworker.agent.model.LlmUsage;
 import ru.agimate.agentworker.grpc.AgentWorkerClient;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -158,6 +160,24 @@ class LlmCallDispatcherTest {
             assertEquals(USAGE, reply.usage());
             verifyNoInteractions(llmCall);
             assertEquals(5, turnLog.record(AgentChatMessage.toolResults(List.of()), null));
+        }
+
+        @Test
+        @DisplayName("ошибка в чекпоинте переживает DBOS-сериализацию и доходит до LlmCallError")
+        void errorSurvivesCheckpointAndReplay() throws Exception {
+            ErrorNotice notice = new ErrorNotice("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+            LlmCallDispatcher.Checkpoint checkpoint = new LlmCallDispatcher.Checkpoint(
+                    true, null, "лимит", true, "run-1-0", -1, null, null, null, null, notice);
+
+            String json = DBOSJavaSerializer.INSTANCE.serialize(checkpoint);
+            LlmCallDispatcher.Checkpoint restored =
+                    (LlmCallDispatcher.Checkpoint) DBOSJavaSerializer.INSTANCE.deserialize(json);
+            assertEquals(checkpoint, restored);
+
+            stepReplays(restored);
+            LlmCallError e = assertThrows(LlmCallError.class,
+                    () -> dispatcher.call(List.of(AgentChatMessage.user("hi")), List.of()));
+            assertEquals(notice, e.error());
         }
 
         @Test

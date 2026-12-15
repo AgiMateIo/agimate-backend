@@ -203,7 +203,8 @@ public class AgentRunner implements AgentRunWorkflow {
     private AgentRunAborted llmCallAbort(LlmCallError e, String context) {
         // The call already produced a ready user notice (a quota text, «no model configured») — verbatim.
         if (e.userFacing()) {
-            return new AgentRunAborted(e.getMessage(), "LLM call aborted " + context + ": " + e.getMessage());
+            return new AgentRunAborted(e.getMessage(), "LLM call aborted " + context + ": " + e.getMessage(),
+                    e.error());
         }
         Integer status = e.statusCode();
         if (status != null && (status == 401 || status == 403)) {
@@ -246,7 +247,7 @@ public class AgentRunner implements AgentRunWorkflow {
         // Best-effort: the channel may be unreachable, but the system report below must go out regardless.
         if (exc.userNotice() != null && !exc.userNotice().isEmpty()) {
             try {
-                channelLog.error(exc.userNotice());
+                channelLog.error(exc.userNotice(), exc.error());
             } catch (Exception e) {
                 log.warn("failed to send abort notice to the channel: {}", e.getMessage());
             }

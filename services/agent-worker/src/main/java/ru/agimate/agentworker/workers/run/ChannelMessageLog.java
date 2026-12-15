@@ -7,6 +7,7 @@ import ru.agimate.agentworker.MessageKind;
 import ru.agimate.agentworker.ProgressType;
 import ru.agimate.agentworker.ToolTurn;
 import ru.agimate.agentworker.agent.MessageCodec;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.grpc.AgentWorkerClient;
 import ru.agimate.agentworker.grpc.ControlApiCallException;
 
@@ -43,20 +44,24 @@ public class ChannelMessageLog {
 
     /** The «agent received it» ack (seq 0, before the context fetch): no text is sent, the backend takes the canonical form itself. */
     public void inbound() {
-        send(MessageKind.MESSAGE_KIND_INBOUND, ProgressType.PROGRESS_TYPE_UNSPECIFIED, "", null);
+        send(MessageKind.MESSAGE_KIND_INBOUND, ProgressType.PROGRESS_TYPE_UNSPECIFIED, "", null, null);
     }
 
     /** A progress line; a tool turn's lines also carry its structural record — control-api no longer stores it. */
     public void progress(MessageCodec.ProgressLine line) {
-        send(MessageKind.MESSAGE_KIND_PROGRESS, line.type(), line.text(), line.toolTurn());
+        send(MessageKind.MESSAGE_KIND_PROGRESS, line.type(), line.text(), line.toolTurn(), null);
     }
 
     public void answer(String text) {
-        send(MessageKind.MESSAGE_KIND_ANSWER, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null);
+        send(MessageKind.MESSAGE_KIND_ANSWER, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null, null);
     }
 
     public void error(String text) {
-        send(MessageKind.MESSAGE_KIND_ERROR, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null);
+        error(text, null);
+    }
+
+    public void error(String text, ErrorNotice error) {
+        send(MessageKind.MESSAGE_KIND_ERROR, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null, error);
     }
 
     /**
@@ -77,11 +82,13 @@ public class ChannelMessageLog {
         return steered;
     }
 
-    private void send(MessageKind kind, ProgressType progressType, String text, ToolTurn toolTurn) {
+    private void send(MessageKind kind, ProgressType progressType, String text, ToolTurn toolTurn,
+                      ErrorNotice error) {
         int n = seq++;
         SaveOutcome outcome = dbos.runStep(
                 () -> {
-                    var response = client.saveMessage(agentId, runId, n, kind, progressType, text, toolTurn);
+                    var response = client.saveMessage(agentId, runId, n, kind, progressType, text,
+                            toolTurn, error);
                     return new SaveOutcome(response.getDuplicate(), response.getCancelled(),
                             response.getSteered());
                 },

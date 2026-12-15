@@ -9,15 +9,21 @@ package ru.agimate.agentworker.agent.error;
 public class LlmCallError extends RuntimeException {
     private final Integer statusCode;
     private final boolean userFacing;
+    private final ErrorNotice error;
 
     public LlmCallError(Integer statusCode, String message) {
         this(statusCode, message, false);
     }
 
     public LlmCallError(Integer statusCode, String message, boolean userFacing) {
+        this(statusCode, message, userFacing, null);
+    }
+
+    public LlmCallError(Integer statusCode, String message, boolean userFacing, ErrorNotice error) {
         super(message);
         this.statusCode = statusCode;
         this.userFacing = userFacing;
+        this.error = error;
     }
 
     public Integer statusCode() {
@@ -27,5 +33,10 @@ public class LlmCallError extends RuntimeException {
     /** {@code message} is a server-authored user notice (e.g. a quota message) — surface verbatim. */
     public boolean userFacing() {
         return userFacing;
+    }
+
+    /** Machine-readable descriptor of a user-facing failure; {@code null} when there is none. */
+    public ErrorNotice error() {
+        return error;
     }
 }

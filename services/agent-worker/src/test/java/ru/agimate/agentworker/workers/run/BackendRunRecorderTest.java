@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -58,7 +59,7 @@ class RunRecorderTest {
         DBOS dbos = mock(DBOS.class);
         when(dbos.runStep(any(ThrowingSupplier.class), any(StepOptions.class)))
                 .thenAnswer(inv -> inv.getArgument(0, ThrowingSupplier.class).execute());
-        when(client.saveMessage(anyString(), anyString(), anyInt(), any(), any(), any(), any()))
+        when(client.saveMessage(anyString(), anyString(), anyInt(), any(), any(), any(), any(), any()))
                 .thenReturn(SaveMessageResponse.newBuilder().build());
         when(client.saveTurn(anyString(), anyString(), anyInt(), any(), any(), any(), any(), any(),
                 any(), any(), any()))
@@ -96,7 +97,7 @@ class RunRecorderTest {
 
         InOrder order = inOrder(client);
         order.verify(client).saveMessage(eq("agent-1"), eq("run-1"), eq(0),
-                eq(MessageKind.MESSAGE_KIND_INBOUND), any(), any(), any());
+                eq(MessageKind.MESSAGE_KIND_INBOUND), any(), any(), any(), isNull());
         order.verify(client).saveTurn(eq("agent-1"), eq("run-1"), eq(0), eq(TurnRole.TURN_ROLE_USER),
                 eq("weather in Berlin?"), any(), any(), any(), any(), any(), any());
         order.verify(client).saveTurn(eq("agent-1"), eq("run-1"), eq(1), eq(TurnRole.TURN_ROLE_ASSISTANT),
@@ -105,15 +106,15 @@ class RunRecorderTest {
         ArgumentCaptor<ToolTurn> callsTurn = ArgumentCaptor.forClass(ToolTurn.class);
         order.verify(client).saveMessage(eq("agent-1"), eq("run-1"), eq(1),
                 eq(MessageKind.MESSAGE_KIND_PROGRESS), eq(ProgressType.PROGRESS_TYPE_TEXT),
-                eq("looking it up"), any());
+                eq("looking it up"), any(), isNull());
         order.verify(client).saveMessage(eq("agent-1"), eq("run-1"), eq(2),
                 eq(MessageKind.MESSAGE_KIND_PROGRESS), eq(ProgressType.PROGRESS_TYPE_TOOL_CALL),
-                eq("🔧 get_weather"), callsTurn.capture());
+                eq("🔧 get_weather"), callsTurn.capture(), isNull());
         order.verify(client).saveTurn(eq("agent-1"), eq("run-1"), eq(2), eq(TurnRole.TURN_ROLE_TOOL),
                 any(), any(), any(), any(), any(), any(), any());
         order.verify(client).saveMessage(eq("agent-1"), eq("run-1"), eq(3),
                 eq(MessageKind.MESSAGE_KIND_PROGRESS), eq(ProgressType.PROGRESS_TYPE_TOOL_RESULT),
-                eq(""), any());
+                eq(""), any(), isNull());
         assertEquals(1, callsTurn.getValue().getCallsCount());
         assertEquals(0, callsTurn.getValue().getResultsCount());
         // The recorder never writes the assistant turn itself: one ledger row for it, from the step.
@@ -155,7 +156,7 @@ class RunRecorderTest {
     @Test
     @DisplayName("отмена читается с ответов SaveMessage и залипает")
     void cancellationIsReadOffTheWrites() {
-        when(client.saveMessage(anyString(), anyString(), anyInt(), any(), any(), any(), any()))
+        when(client.saveMessage(anyString(), anyString(), anyInt(), any(), any(), any(), any(), any()))
                 .thenReturn(SaveMessageResponse.newBuilder().setCancelled(true).build())
                 .thenReturn(SaveMessageResponse.newBuilder().build());
 

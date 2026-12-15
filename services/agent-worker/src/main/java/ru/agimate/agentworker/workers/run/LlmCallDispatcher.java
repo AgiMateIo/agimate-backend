@@ -4,6 +4,7 @@ import dev.dbos.transact.DBOS;
 import lombok.extern.slf4j.Slf4j;
 import ru.agimate.agentworker.agent.AgiMateAgent;
 import ru.agimate.agentworker.agent.MessageCodec;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmCallError;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
@@ -35,17 +36,17 @@ class LlmCallDispatcher implements AgiMateAgent.LlmCaller {
      */
     record Checkpoint(boolean failed, Integer statusCode, String message, boolean userFacing,
                       String callId, int turnIndex, String finishReason, String model, LlmUsage usage,
-                      LlmResponseIncomplete.Reason incomplete) {
+                      LlmResponseIncomplete.Reason incomplete, ErrorNotice error) {
 
         static Checkpoint ok(String callId, int turnIndex, LlmMeta meta, LlmUsage usage,
                              LlmResponseIncomplete.Reason incomplete) {
             return new Checkpoint(false, null, null, false, callId, turnIndex,
-                    meta.finishReason(), meta.model(), usage, incomplete);
+                    meta.finishReason(), meta.model(), usage, incomplete, null);
         }
 
         static Checkpoint failure(LlmCall.Reply reply, String callId) {
             return new Checkpoint(true, reply.statusCode(), reply.message(), reply.userFacing(),
-                    callId, -1, null, null, null, null);
+                    callId, -1, null, null, null, null, reply.error());
         }
     }
 
@@ -88,7 +89,8 @@ class LlmCallDispatcher implements AgiMateAgent.LlmCaller {
         // stream is the exception: the counts ride the tail chunk that never came, so its usage is null
         // and the provider's bill for the partial generation goes unrecorded.
         if (checkpoint.failed()) {
-            throw new LlmCallError(checkpoint.statusCode(), checkpoint.message(), checkpoint.userFacing());
+            throw new LlmCallError(checkpoint.statusCode(), checkpoint.message(),
+                    checkpoint.userFacing(), checkpoint.error());
         }
         AgentChatMessage assistant;
         LlmMeta meta;

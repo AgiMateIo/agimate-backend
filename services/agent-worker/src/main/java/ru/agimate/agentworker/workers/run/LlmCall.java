@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import ru.agimate.agentworker.LlmCredentials;
 import ru.agimate.agentworker.agent.ResponseTemplates;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
 import ru.agimate.agentworker.agent.model.FilePartRef;
@@ -67,22 +68,29 @@ public class LlmCall {
      * @param message    the failure text
      * @param userFacing {@code message} is already a notice for the user (a quota text, «no model
      *                   configured») and must be surfaced verbatim
+     * @param error      machine-readable descriptor of a user-facing failure from control-api;
+     *                   {@code null} when the server sent none
      */
     public record Reply(AgentChatMessage assistant, LlmMeta meta, LlmUsage usage,
                         LlmResponseIncomplete.Reason incomplete,
-                        boolean failed, Integer statusCode, String message, boolean userFacing) {
+                        boolean failed, Integer statusCode, String message, boolean userFacing,
+                        ErrorNotice error) {
 
         static Reply ok(AgentChatMessage assistant, LlmMeta meta, LlmUsage usage,
                         LlmResponseIncomplete.Reason incomplete) {
-            return new Reply(assistant, meta, usage, incomplete, false, null, null, false);
+            return new Reply(assistant, meta, usage, incomplete, false, null, null, false, null);
         }
 
         static Reply failure(Integer statusCode, String message) {
-            return new Reply(null, null, null, null, true, statusCode, message, false);
+            return new Reply(null, null, null, null, true, statusCode, message, false, null);
         }
 
         static Reply userError(String message) {
-            return new Reply(null, null, null, null, true, null, message, true);
+            return userError(message, null);
+        }
+
+        static Reply userError(String message, ErrorNotice error) {
+            return new Reply(null, null, null, null, true, null, message, true, error);
         }
     }
 
@@ -116,7 +124,7 @@ public class LlmCall {
             if (e.code() == Status.Code.RESOURCE_EXHAUSTED
                     && e.description() != null && !e.description().isBlank()) {
                 log.info("LLM quota exceeded: {}", e.description());
-                return Reply.userError(e.description());
+                return Reply.userError(e.description(), e.error());
             }
             // NOT_FOUND (no binding / the bound model is gone) and FAILED_PRECONDITION (the provider is
             // switched off) are all «the agent has no model», which the owner fixes in settings — a generic

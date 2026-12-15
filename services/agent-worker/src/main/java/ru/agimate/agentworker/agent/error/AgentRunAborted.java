@@ -11,11 +11,17 @@ package ru.agimate.agentworker.agent.error;
 public class AgentRunAborted extends RuntimeException {
     private final String userNotice;
     private final String systemDetail;
+    private final ErrorNotice error;
 
     public AgentRunAborted(String userNotice, String systemDetail) {
+        this(userNotice, systemDetail, null);
+    }
+
+    public AgentRunAborted(String userNotice, String systemDetail, ErrorNotice error) {
         super(systemDetail);
         this.userNotice = userNotice;
         this.systemDetail = systemDetail;
+        this.error = error;
     }
 
     public String userNotice() {
@@ -24,5 +30,10 @@ public class AgentRunAborted extends RuntimeException {
 
     public String systemDetail() {
         return systemDetail;
+    }
+
+    /** Machine-readable descriptor of the user notice; {@code null} when there is none. */
+    public ErrorNotice error() {
+        return error;
     }
 }

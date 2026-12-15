@@ -60,6 +60,13 @@ message SaveMessageRequest {
   // calls' ids with the delivered message — they link it to tool_call_logs for an inline view; the
   // history of later runs comes from the canonical turn ledger (agent_run_turns).
   ToolTurn tool_turn = 7;
+  // User-facing error descriptor; only for MESSAGE_KIND_ERROR.
+  MessageError error = 8;
+}
+
+message MessageError {
+  string code = 1;
+  map<string, string> params = 2;
 }
 
 message SaveMessageResponse {
