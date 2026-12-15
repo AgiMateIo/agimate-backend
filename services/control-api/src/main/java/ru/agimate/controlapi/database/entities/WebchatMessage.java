@@ -18,6 +18,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 import ru.agimate.common.persistence.BaseEntity;
 import ru.agimate.controlapi.database.enums.WebchatMessageDirection;
+import ru.agimate.controlapi.service.dto.MessageError;
 
 import java.util.List;
 import java.util.Map;
@@ -86,4 +87,9 @@ public class WebchatMessage extends BaseEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "tool_call_ids", columnDefinition = "JSONB")
     private List<String> toolCallIds;
+
+    /** Machine-readable error descriptor of an ERROR line; null for every other stream and old rows. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "error", columnDefinition = "JSONB")
+    private MessageError error;
 }

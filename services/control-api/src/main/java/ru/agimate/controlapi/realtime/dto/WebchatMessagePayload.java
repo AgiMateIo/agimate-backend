@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.realtime.dto;
 
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.webchat.WebchatAttachment;
 
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.UUID;
  * @param toolCallIds ids of the tool calls a {@code TOOL_CALL} progress line names; null on other
  *                    lines. The inline view for a call is resolved when its result signal arrives
  *                    ({@code session.tool_call})
+ * @param error       machine-readable descriptor of an ERROR line; null otherwise
  */
 public record WebchatMessagePayload(
         UUID sessionId,
@@ -28,6 +30,7 @@ public record WebchatMessagePayload(
         String text,
         List<WebchatAttachment> parts,
         List<String> toolCallIds,
+        MessageError error,
         String createdAt
 ) {
 }

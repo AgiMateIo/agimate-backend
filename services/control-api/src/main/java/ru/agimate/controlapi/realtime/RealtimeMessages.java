@@ -104,7 +104,7 @@ public class RealtimeMessages {
         WebchatMessagePayload payload = new WebchatMessagePayload(e.sessionId(), e.channelId(), e.agentId(),
                 e.messageId(), e.direction(), e.stream(), e.text(),
                 WebchatAttachment.fromStored(e.parts(), e.userId(), signedFileUrlService::issue),
-                e.toolCallIds(), e.createdAt());
+                e.toolCallIds(), e.error(), e.createdAt());
         return List.of(Message.of(RealtimeChannels.user(e.userId()), WEBCHAT_MESSAGE, payload,
                 Map.of("entity", "webchat.message",
                         "agentId", e.agentId().toString(), "sessionId", e.sessionId().toString())));

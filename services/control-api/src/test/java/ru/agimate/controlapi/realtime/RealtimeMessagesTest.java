@@ -26,6 +26,7 @@ import ru.agimate.controlapi.realtime.dto.ToolCallPayload;
 import ru.agimate.controlapi.realtime.dto.WebchatMessagePayload;
 import ru.agimate.controlapi.controller.manage.dto.agentrequest.AgentRequestResponse;
 import ru.agimate.controlapi.service.dto.AgentMessage;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.session.SessionRows;
 import ru.agimate.controlapi.service.team.AgentRequestQueryService;
 import ru.agimate.controlapi.service.team.AgentRequestQueryService.TeamRequest;
@@ -146,7 +147,7 @@ class RealtimeMessagesTest {
         private WebchatMessageRecorded message(String direction, String stream, String text,
                                                List<Map<String, Object>> parts) {
             return new WebchatMessageRecorded(USER_ID, AGENT_ID, UUID.randomUUID(), SESSION_ID, "m1",
-                    direction, stream, text, parts, null, "2026-09-22T10:00:00Z");
+                    direction, stream, text, parts, null, null, "2026-09-22T10:00:00Z");
         }
 
         @Test
@@ -176,6 +177,20 @@ class RealtimeMessagesTest {
 
             WebchatMessagePayload payload = (WebchatMessagePayload) payload(out.get(0));
             assertEquals("/files/agf_x?sig=s", payload.parts().get(0).url());
+        }
+
+        @Test
+        @DisplayName("payload несёт дескриптор ошибки")
+        void carriesError() {
+            MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+            WebchatMessageRecorded event = new WebchatMessageRecorded(USER_ID, AGENT_ID, UUID.randomUUID(),
+                    SESSION_ID, "m1", "AGENT", "error", "лимит исчерпан", null, null, error,
+                    "2026-09-22T10:00:00Z");
+
+            List<Message> out = messages.render(event);
+
+            WebchatMessagePayload payload = (WebchatMessagePayload) payload(out.get(0));
+            assertEquals(error, payload.error());
         }
     }
 

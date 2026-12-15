@@ -3,6 +3,7 @@ package ru.agimate.controlapi.realtime;
 import ru.agimate.controlapi.controller.manage.dto.session.ToolCallDescriptor;
 import ru.agimate.controlapi.realtime.dto.ToolCallPayload;
 import ru.agimate.controlapi.service.dto.AgentMessage;
+import ru.agimate.controlapi.service.dto.MessageError;
 
 import java.util.List;
 import java.util.Map;
@@ -32,11 +33,12 @@ public sealed interface RealtimeEvent {
      *
      * @param parts       the stored attachments; the links to them are signed when the event is sent
      * @param toolCallIds ids of the tool calls a {@code TOOL_CALL} line names; null on other lines
+     * @param error       machine-readable descriptor of an ERROR line; null otherwise
      */
     record WebchatMessageRecorded(UUID userId, UUID agentId, UUID channelId, UUID sessionId,
                                   String messageId, String direction, String stream, String text,
                                   List<Map<String, Object>> parts, List<String> toolCallIds,
-                                  String createdAt) implements RealtimeEvent {
+                                  MessageError error, String createdAt) implements RealtimeEvent {
     }
 
     /**

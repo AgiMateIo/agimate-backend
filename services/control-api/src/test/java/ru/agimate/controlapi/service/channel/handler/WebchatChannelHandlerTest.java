@@ -20,6 +20,7 @@ import ru.agimate.controlapi.service.channel.handler.dto.InboundMessage;
 import ru.agimate.controlapi.service.channel.handler.dto.OutboundDispatch;
 import ru.agimate.controlapi.service.channel.handler.dto.OutboundMessage;
 import ru.agimate.controlapi.service.channel.handler.dto.Part;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.trigger.Trigger;
 import ru.agimate.controlapi.service.webchat.WebchatMessagePublisher;
 import ru.agimate.controlapi.storage.SignedFileUrlService;
@@ -204,7 +205,7 @@ class WebchatChannelHandlerTest {
             assertTrue(handler.handleOutput(config, OutboundMessage.text("готово"), dispatch).isEmpty());
 
             verify(webchatMessagePublisher).record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
-                    WebchatMessageDirection.AGENT, "answer", "msg-1", "готово", List.of(), List.of());
+                    WebchatMessageDirection.AGENT, "answer", "msg-1", "готово", List.of(), List.of(), null);
         }
 
         @Test
@@ -217,7 +218,7 @@ class WebchatChannelHandlerTest {
             handler.handleOutput(config, new OutboundMessage("вот скриншот", parts), dispatch);
 
             verify(webchatMessagePublisher).record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
-                    WebchatMessageDirection.AGENT, "answer", "msg-4", "вот скриншот", parts, List.of());
+                    WebchatMessageDirection.AGENT, "answer", "msg-4", "вот скриншот", parts, List.of(), null);
         }
 
         @Test
@@ -229,7 +230,20 @@ class WebchatChannelHandlerTest {
             handler.handleOutput(config, OutboundMessage.text("думаю..."), dispatch);
 
             verify(webchatMessagePublisher).record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
-                    WebchatMessageDirection.AGENT, "progress", "msg-2", "думаю...", List.of(), List.of());
+                    WebchatMessageDirection.AGENT, "progress", "msg-2", "думаю...", List.of(), List.of(), null);
+        }
+
+        @Test
+        @DisplayName("дескриптор ошибки прокидывается в publisher")
+        void passesErrorThrough() {
+            when(channelRepository.findByIdAndDeletedAtIsNull(CHANNEL_ID)).thenReturn(Optional.of(channel));
+            OutboundDispatch dispatch = new OutboundDispatch("msg-5", "error", null, CHANNEL_ID, SESSION_ID, Map.of());
+            MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+
+            handler.handleOutput(config, new OutboundMessage("лимит исчерпан", List.of(), error), dispatch);
+
+            verify(webchatMessagePublisher).record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
+                    WebchatMessageDirection.AGENT, "error", "msg-5", "лимит исчерпан", List.of(), List.of(), error);
         }
 
         @Test

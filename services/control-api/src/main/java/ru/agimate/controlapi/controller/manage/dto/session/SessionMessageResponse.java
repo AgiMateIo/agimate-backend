@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import ru.agimate.controlapi.database.entities.ChannelSessionMessage;
 import ru.agimate.controlapi.database.entities.WebchatMessage;
 import ru.agimate.controlapi.database.enums.ChannelSessionMessageKind;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.webchat.WebchatAttachment;
 
 import java.time.LocalDateTime;
@@ -46,6 +47,9 @@ public record SessionMessageResponse(
                 + "only for ids the journal knows; null when the row was not resolved")
         List<ToolCallDescriptor> toolCalls,
 
+        @Schema(nullable = true, description = "Machine-readable descriptor of an ERROR message; null otherwise")
+        MessageError error,
+
         @Schema(description = "Creation timestamp")
         LocalDateTime createdAt
 ) {
@@ -63,6 +67,7 @@ public record SessionMessageResponse(
                 parts,
                 message.getToolCallIds(),
                 null,
+                message.getError(),
                 message.getCreatedAt());
     }
 
@@ -77,12 +82,13 @@ public record SessionMessageResponse(
                 null,
                 message.getToolCallIds(),
                 null,
+                message.getError(),
                 message.getCreatedAt());
     }
 
     /** The same row with its calls resolved; {@code null} — the resolution did not happen. */
     public SessionMessageResponse withToolCalls(List<ToolCallDescriptor> toolCalls) {
         return new SessionMessageResponse(id, messageId, direction, stream, text, parts, toolCallIds,
-                toolCalls, createdAt);
+                toolCalls, error, createdAt);
     }
 }

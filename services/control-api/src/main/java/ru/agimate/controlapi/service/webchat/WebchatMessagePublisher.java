@@ -11,6 +11,7 @@ import ru.agimate.controlapi.database.repositories.WebchatMessageRepository;
 import ru.agimate.controlapi.realtime.RealtimeEvent.WebchatMessageRecorded;
 import ru.agimate.controlapi.realtime.RealtimePublisher;
 import ru.agimate.controlapi.service.channel.handler.dto.Part;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.session.AgentSessionService;
 
 import java.time.Instant;
@@ -60,18 +61,27 @@ public class WebchatMessagePublisher {
     public void record(UUID userId, UUID agentId, UUID channelId, UUID sessionId,
                        WebchatMessageDirection direction, String stream, String messageId, String text,
                        List<Part> parts, List<String> toolCallIds) {
+        record(userId, agentId, channelId, sessionId, direction, stream, messageId, text,
+                parts, toolCallIds, null);
+    }
+
+    @Transactional
+    public void record(UUID userId, UUID agentId, UUID channelId, UUID sessionId,
+                       WebchatMessageDirection direction, String stream, String messageId, String text,
+                       List<Part> parts, List<String> toolCallIds, MessageError error) {
         List<Map<String, Object>> storedParts = storedParts(parts);
         List<String> storedToolCalls = toolCallIds == null || toolCallIds.isEmpty() ? null : toolCallIds;
         int inserted = webchatMessageRepository.insertIgnoreConflict(
                 userId, agentId, channelId, sessionId, direction.name(), stream, messageId, text,
                 storedParts == null ? null : JsonUtils.writeValueAsString(storedParts),
-                storedToolCalls == null ? null : JsonUtils.writeValueAsString(storedToolCalls));
+                storedToolCalls == null ? null : JsonUtils.writeValueAsString(storedToolCalls),
+                error == null ? null : JsonUtils.writeValueAsString(error));
         if (inserted == 0) {
             log.debug("Webchat message {} already recorded in session {} (replay) - republishing event",
                     messageId, sessionId);
         }
         realtime.publish(new WebchatMessageRecorded(userId, agentId, channelId, sessionId, messageId,
-                direction.name(), stream, text, storedParts, storedToolCalls, Instant.now().toString()));
+                direction.name(), stream, text, storedParts, storedToolCalls, error, Instant.now().toString()));
 
         if (!STREAM_PROGRESS.equals(stream)) {
             // The preview moves whoever spoke: one's own message sent from another device included.

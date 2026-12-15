@@ -27,10 +27,11 @@ public interface WebchatMessageRepository extends JpaRepository<WebchatMessage, 
     @Query(value = """
             INSERT INTO webchat_messages
                 (user_id, agent_id, channel_id, session_id, direction, stream, message_id, text,
-                 parts, tool_call_ids, created_at, updated_at)
+                 parts, tool_call_ids, error, created_at, updated_at)
             VALUES
                 (:userId, :agentId, :channelId, :sessionId, :direction, :stream, :messageId, :text,
-                 CAST(:partsJson AS jsonb), CAST(:toolCallIdsJson AS jsonb), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                 CAST(:partsJson AS jsonb), CAST(:toolCallIdsJson AS jsonb), CAST(:errorJson AS jsonb),
+                 CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT (session_id, message_id) DO NOTHING
             """, nativeQuery = true)
     int insertIgnoreConflict(@Param("userId") UUID userId,
@@ -42,7 +43,8 @@ public interface WebchatMessageRepository extends JpaRepository<WebchatMessage, 
                              @Param("messageId") String messageId,
                              @Param("text") String text,
                              @Param("partsJson") String partsJson,
-                             @Param("toolCallIdsJson") String toolCallIdsJson);
+                             @Param("toolCallIdsJson") String toolCallIdsJson,
+                             @Param("errorJson") String errorJson);
 
     Page<WebchatMessage> findBySessionId(UUID sessionId, Pageable pageable);
 

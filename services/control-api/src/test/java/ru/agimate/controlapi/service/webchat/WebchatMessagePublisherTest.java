@@ -13,6 +13,7 @@ import ru.agimate.controlapi.database.repositories.WebchatMessageRepository;
 import ru.agimate.controlapi.realtime.RealtimeEvent.WebchatMessageRecorded;
 import ru.agimate.controlapi.realtime.RealtimePublisher;
 import ru.agimate.controlapi.service.channel.handler.dto.Part;
+import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.session.AgentSessionService;
 import ru.agimate.controlapi.storage.FileIds;
 
@@ -87,7 +88,7 @@ class WebchatMessagePublisherTest {
                 WebchatMessageDirection.USER, null, "m1", "привет", null);
 
         verify(webchatMessageRepository).insertIgnoreConflict(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
-                "USER", null, "m1", "привет", null, null);
+                "USER", null, "m1", "привет", null, null, null);
         assertNull(capturedEvent().parts());
         assertNull(capturedEvent().toolCallIds());
     }
@@ -104,7 +105,7 @@ class WebchatMessagePublisherTest {
         ArgumentCaptor<String> partsJson = ArgumentCaptor.forClass(String.class);
         verify(webchatMessageRepository).insertIgnoreConflict(eq(USER_ID), eq(AGENT_ID), eq(CHANNEL_ID),
                 eq(SESSION_ID), eq("AGENT"), eq("answer"), eq("m2"), eq("вот скриншот"),
-                partsJson.capture(), isNull());
+                partsJson.capture(), isNull(), isNull());
         assertTrue(partsJson.getValue().contains("\"fileId\":\"" + fileId + "\""));
         assertFalse(partsJson.getValue().contains("url"));
 
@@ -118,7 +119,7 @@ class WebchatMessagePublisherTest {
     @DisplayName("повтор доставки (строка уже есть) — событие публикуется снова, клиент уберёт дубль")
     void replayRepublishes() {
         when(webchatMessageRepository.insertIgnoreConflict(any(), any(), any(), any(), anyString(), any(),
-                anyString(), any(), any(), any())).thenReturn(0);
+                anyString(), any(), any(), any(), any())).thenReturn(0);
 
         publisher.record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
                 WebchatMessageDirection.AGENT, "answer", "m3", "готово", null);
@@ -136,9 +137,30 @@ class WebchatMessagePublisherTest {
         ArgumentCaptor<String> idsJson = ArgumentCaptor.forClass(String.class);
         verify(webchatMessageRepository).insertIgnoreConflict(eq(USER_ID), eq(AGENT_ID), eq(CHANNEL_ID),
                 eq(SESSION_ID), eq("AGENT"), eq("progress"), eq("m5"), eq("\uD83D\uDD27 get_memory"),
-                isNull(), idsJson.capture());
+                isNull(), idsJson.capture(), isNull());
         assertEquals("[\"c1\",\"c2\"]", idsJson.getValue());
         assertEquals(List.of("c1", "c2"), capturedEvent().toolCallIds());
+    }
+
+    @Test
+    @DisplayName("\u0434\u0435\u0441\u043A\u0440\u0438\u043F\u0442\u043E\u0440 \u043E\u0448\u0438\u0431\u043A\u0438 \u043F\u0438\u0448\u0435\u0442\u0441\u044F JSON \u0432 \u0441\u0442\u0440\u043E\u043A\u0443 \u0438 \u0435\u0434\u0435\u0442 \u0432 \u0441\u043E\u0431\u044B\u0442\u0438\u0435; \u043F\u0443\u0448-\u0441\u043E\u0431\u044B\u0442\u0438\u0435 \u2014 \u0442\u043E\u043B\u044C\u043A\u043E \u0442\u0435\u043A\u0441\u0442")
+    void errorStoredAndPublished() {
+        MessageError error = new MessageError("plan.quota_exceeded", Map.of("window", "FIVE_HOURS"));
+
+        publisher.record(USER_ID, AGENT_ID, CHANNEL_ID, SESSION_ID,
+                WebchatMessageDirection.AGENT, "error", "m6", "\u043B\u0438\u043C\u0438\u0442 \u0438\u0441\u0447\u0435\u0440\u043F\u0430\u043D", null, null, error);
+
+        ArgumentCaptor<String> errorJson = ArgumentCaptor.forClass(String.class);
+        verify(webchatMessageRepository).insertIgnoreConflict(eq(USER_ID), eq(AGENT_ID), eq(CHANNEL_ID),
+                eq(SESSION_ID), eq("AGENT"), eq("error"), eq("m6"), eq("\u043B\u0438\u043C\u0438\u0442 \u0438\u0441\u0447\u0435\u0440\u043F\u0430\u043D"),
+                isNull(), isNull(), errorJson.capture());
+        assertTrue(errorJson.getValue().contains("\"code\":\"plan.quota_exceeded\""));
+        assertEquals(error, capturedEvent().error());
+
+        var pushEvent = ArgumentCaptor.forClass(WebchatAgentMessageEvent.class);
+        verify(eventPublisher).publishEvent(pushEvent.capture());
+        assertEquals(new WebchatAgentMessageEvent(USER_ID, AGENT_ID, SESSION_ID, "m6", "\u043B\u0438\u043C\u0438\u0442 \u0438\u0441\u0447\u0435\u0440\u043F\u0430\u043D"),
+                pushEvent.getValue());
     }
 
     private WebchatMessageRecorded capturedEvent() {
