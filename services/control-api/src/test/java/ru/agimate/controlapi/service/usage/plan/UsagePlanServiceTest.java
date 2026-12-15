@@ -342,7 +342,7 @@ class UsagePlanServiceTest {
             when(limitRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
 
             PlanView view = service.update(PRO_ID,
-                    new PlanUpdate("Pro", limits("5", "100"), List.of(), null));
+                    new PlanUpdate("Pro", limits("5", "100"), List.of(), null, null));
 
             assertNull(view.plan().getInactivityDays());
         }
@@ -402,6 +402,37 @@ class UsagePlanServiceTest {
         }
 
         @Test
+        @DisplayName("обновление отключает план, а null в enabled оставляет как было")
+        void updateTogglesEnabled() {
+            UsagePlan pro = plan(PRO_ID, "pro", "Pro", false);
+            when(planRepository.findById(PRO_ID)).thenReturn(Optional.of(pro));
+            when(planRepository.save(pro)).thenReturn(pro);
+            when(limitRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.update(PRO_ID, new PlanUpdate("Pro", limits("250", "5000"), List.of(), null,
+                    false));
+            assertFalse(pro.isEnabled());
+
+            service.update(PRO_ID, new PlanUpdate("Pro", limits("250", "5000"), List.of(), null,
+                    null));
+            assertFalse(pro.isEnabled());
+        }
+
+        @Test
+        @DisplayName("системный план отключить нельзя — 400")
+        void systemPlanCannotBeDisabled() {
+            UsagePlan free = plan(FREE_ID, "free", "Free", true);
+            when(planRepository.findById(FREE_ID)).thenReturn(Optional.of(free));
+
+            BadRequestStatusException error = assertThrows(BadRequestStatusException.class,
+                    () -> service.update(FREE_ID,
+                            new PlanUpdate("Free", limits("5", "100"), List.of(), null, false)));
+
+            assertEquals("The system plan cannot be disabled", error.getMessage());
+            verify(planRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("изменение заменяет лимиты и потолки целиком, код не меняется")
         void updateReplacesTheWholeSet() {
             UsagePlan pro = plan(PRO_ID, "pro", "Pro", false);
@@ -412,7 +443,7 @@ class UsagePlanServiceTest {
 
             PlanView view = service.update(PRO_ID, new PlanUpdate("Pro Plus", limits("250", "5000"),
                     List.of(new PlanCapSpec(UsageWindowKind.WEEK, new BigDecimal("1500"),
-                            UsageResource.TOOL, null, null, null)), null));
+                            UsageResource.TOOL, null, null, null)), null, null));
 
             InOrder order = inOrder(limitRepository);
             order.verify(limitRepository).deleteAllByPlanId(PRO_ID);

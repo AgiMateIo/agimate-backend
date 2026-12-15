@@ -20,6 +20,9 @@ public record UsagePlanResponse(
         @Schema(description = "Whether the plan is a system plan; a system plan cannot be deleted")
         boolean system,
 
+        @Schema(description = "Whether the plan is offered publicly and can be gifted")
+        boolean enabled,
+
         @Schema(description = "The two window limits")
         PlanLimitsResponse limits,
 
@@ -39,6 +42,7 @@ public record UsagePlanResponse(
                 view.plan().getCode(),
                 view.plan().getName(),
                 view.plan().isSystem(),
+                view.plan().isEnabled(),
                 PlanLimitsResponse.from(view.limits()),
                 view.caps().stream().map(PlanCapResponse::from).toList(),
                 view.assignments(),

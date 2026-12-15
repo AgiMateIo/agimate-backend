@@ -61,4 +61,24 @@ class PublicUsagePlanControllerTest {
         assertEquals(1, plan.caps().size());
         assertTrue(response.getHeaders().getCacheControl().contains("max-age=300"));
     }
+
+    @Test
+    @DisplayName("отключённые планы и системные планы с другим кодом не отдаются")
+    void excludesDisabledAndSystemPlans() {
+        UsagePlan disabled = UsagePlan.builder()
+                .id(UUID.randomUUID()).code("start").name("Start").isSystem(false)
+                .enabled(false).build();
+        UsagePlan system = UsagePlan.builder()
+                .id(UUID.randomUUID()).code("internal").name("Internal").isSystem(true).build();
+        when(usagePlanService.list()).thenReturn(List.of(
+                new PlanView(disabled, new PlanLimits(new BigDecimal("5"), new BigDecimal("100")),
+                        List.of(), 0),
+                new PlanView(system, new PlanLimits(new BigDecimal("5"), new BigDecimal("100")),
+                        List.of(), 0)));
+
+        ResponseEntity<SuccessResponse<List<PublicUsagePlanResponse>>> response =
+                controller.list();
+
+        assertTrue(response.getBody().getResponse().isEmpty());
+    }
 }

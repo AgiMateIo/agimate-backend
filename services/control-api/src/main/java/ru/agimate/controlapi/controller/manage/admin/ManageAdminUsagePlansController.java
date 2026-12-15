@@ -83,7 +83,8 @@ public class ManageAdminUsagePlansController {
 
     @Operation(summary = "Update a plan",
             description = "Replaces the name, both window limits, the whole cap set and the "
-                    + "inactivity threshold; the code and the system flag do not change")
+                    + "inactivity threshold; enabled toggles availability (null keeps it); the code "
+                    + "and system flag do not change")
     @PatchMapping("/{planId}")
     public SuccessResponse<UsagePlanResponse> update(
             @PathVariable UUID planId,
@@ -91,7 +92,7 @@ public class ManageAdminUsagePlansController {
     ) {
         return SuccessResponse.ok(UsagePlanResponse.from(usagePlanService.update(planId,
                 new PlanUpdate(request.name(), request.limits().toPlanLimits(),
-                        caps(request.caps()), request.inactivityDays()))));
+                        caps(request.caps()), request.inactivityDays(), request.enabled()))));
     }
 
     @Operation(summary = "Delete a plan",

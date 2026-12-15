@@ -28,6 +28,10 @@ public record UpdateUsagePlanRequest(
 
         @Schema(description = "Days without an authorized call before jobs and triggers are "
                 + "suspended; null disables")
-        Integer inactivityDays
+        Integer inactivityDays,
+
+        @Schema(description = "Whether the plan is enabled for the public list and gifts; "
+                + "null leaves it unchanged")
+        Boolean enabled
 ) {
 }

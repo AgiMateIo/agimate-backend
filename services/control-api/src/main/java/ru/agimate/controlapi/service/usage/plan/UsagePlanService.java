@@ -74,7 +74,7 @@ public class UsagePlanService {
     }
 
     public record PlanUpdate(String name, PlanLimits limits, List<PlanCapSpec> caps,
-                             Integer inactivityDays) {
+                             Integer inactivityDays, Boolean enabled) {
     }
 
     public record PlanDefinition(UsagePlan plan, boolean assigned, PlanLimits limits,
@@ -158,6 +158,9 @@ public class UsagePlanService {
     @Transactional
     public PlanView update(UUID planId, PlanUpdate spec) {
         UsagePlan plan = plan(planId);
+        if (plan.isSystem() && Boolean.FALSE.equals(spec.enabled())) {
+            throw new BadRequestStatusException("The system plan cannot be disabled");
+        }
         validate(spec.limits(), spec.caps(), spec.inactivityDays());
         // The bulk delete runs now; a derived one would flush after the replacement inserts and
         // collide with uq_usage_plan_limits_key.
@@ -168,6 +171,9 @@ public class UsagePlanService {
         limitRepository.saveAll(rows);
         plan.setName(spec.name());
         plan.setInactivityDays(spec.inactivityDays());
+        if (spec.enabled() != null) {
+            plan.setEnabled(spec.enabled());
+        }
         planRepository.save(plan);
         return new PlanView(plan, spec.limits(), caps, userPlanRepository.countByPlanId(planId));
     }

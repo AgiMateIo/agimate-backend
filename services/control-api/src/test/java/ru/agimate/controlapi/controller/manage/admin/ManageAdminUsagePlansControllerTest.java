@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -114,6 +115,7 @@ class ManageAdminUsagePlansControllerTest {
         assertEquals(PLAN_ID, plan.id());
         assertEquals("pro", plan.code());
         assertEquals("Pro", plan.name());
+        assertTrue(plan.enabled());
         assertEquals(new BigDecimal("1000"), plan.limits().fiveHours());
         assertEquals(new BigDecimal("5000"), plan.limits().week());
         assertEquals(1, plan.caps().size());
@@ -167,7 +169,7 @@ class ManageAdminUsagePlansControllerTest {
     @DisplayName("изменение передаёт в сервис имя, лимиты и потолки")
     void updatesPlan() {
         UpdateUsagePlanRequest request = new UpdateUsagePlanRequest("Pro", limitsRequest(),
-                List.of(capRequest()), null);
+                List.of(capRequest()), null, false);
         when(usagePlanService.update(eq(PLAN_ID), any())).thenReturn(view());
 
         controller.update(PLAN_ID, request);
@@ -179,6 +181,7 @@ class ManageAdminUsagePlansControllerTest {
         assertEquals(new BigDecimal("1000"), spec.limits().fiveHours());
         assertEquals(new BigDecimal("5000"), spec.limits().week());
         assertEquals(1, spec.caps().size());
+        assertEquals(false, spec.enabled());
     }
 
     @Test
@@ -198,7 +201,7 @@ class ManageAdminUsagePlansControllerTest {
 
         assertThrows(NotFoundStatusException.class,
                 () -> controller.update(PLAN_ID,
-                        new UpdateUsagePlanRequest("Pro", limitsRequest(), List.of(), null)));
+                        new UpdateUsagePlanRequest("Pro", limitsRequest(), List.of(), null, null)));
     }
 
     @Test

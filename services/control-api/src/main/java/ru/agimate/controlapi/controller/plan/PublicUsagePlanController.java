@@ -35,7 +35,7 @@ public class PublicUsagePlanController {
     @GetMapping("/")
     public ResponseEntity<SuccessResponse<List<PublicUsagePlanResponse>>> list() {
         List<PublicUsagePlanResponse> plans = usagePlanService.list().stream()
-                .filter(view -> !view.plan().isSystem())
+                .filter(view -> !view.plan().isSystem() && view.plan().isEnabled())
                 .map(PublicUsagePlanResponse::from)
                 .toList();
         return ResponseEntity.ok().cacheControl(CACHE).body(SuccessResponse.ok(plans));

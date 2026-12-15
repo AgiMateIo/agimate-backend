@@ -37,6 +37,9 @@ public class PlanGiftService {
         if (plan.isSystem()) {
             throw new BadRequestStatusException("A system plan cannot be gifted");
         }
+        if (!plan.isEnabled()) {
+            throw new ConflictStatusException("The plan is disabled");
+        }
         if (changeRepository.existsByUserIdAndCause(userId, PlanChangeCause.GIFT_GRANT)) {
             throw new ConflictStatusException("The gift was already granted");
         }

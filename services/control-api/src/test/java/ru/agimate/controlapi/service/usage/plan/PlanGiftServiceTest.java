@@ -81,6 +81,19 @@ class PlanGiftServiceTest {
     }
 
     @Test
+    @DisplayName("отключённый план подарить нельзя — 409")
+    void disabledPlanIsRejected() {
+        when(usagePlanService.plan(PLAN_ID)).thenReturn(UsagePlan.builder()
+                .id(PLAN_ID).code("pro").isSystem(false).enabled(false).build());
+
+        ConflictStatusException error = assertThrows(ConflictStatusException.class,
+                () -> service.grant(USER_ID, PLAN_ID));
+
+        assertEquals("The plan is disabled", error.getMessage());
+        verifyNoInteractions(assignmentService, changeRepository);
+    }
+
+    @Test
     @DisplayName("повторный подарок — 409, даже после истечения срока")
     void secondGiftIsRejected() {
         when(usagePlanService.plan(PLAN_ID)).thenReturn(plan(PLAN_ID, "pro", false));
