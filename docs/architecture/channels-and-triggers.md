@@ -209,6 +209,13 @@ workflow id), на него опирается и доставка, и реес�
    эффектов внутри хендлера нет намеренно: это рвёт цикл бинов с входящим роутером и держит диспатч
    вне транзакций.
 
+`OutboundMessage` несёт, кроме текста и вложений, необязательный дескриптор ошибки `error` —
+`{code, params}` из `SaveMessage.error` для `ERROR`-сообщения; у остальных сообщений он `null`.
+Дескриптор переживает пересборку сообщения парсером вложений и отбрасывание вложений. Как его
+показать, решает канал: Telegram для `plan.quota_exceeded` добавляет к `send_message` inline-кнопку
+на экран тарифов, веб-чат пишет `error` в строку истории и событие `webchat.message` (ссылку строит
+фронт), остальные показывают `text` ([decisions/message-error-codes.md](../decisions/message-error-codes.md)).
+
 ---
 
 ## 6. Хендлеры
@@ -216,8 +223,8 @@ workflow id), на него опирается и доставка, и реес�
 | Хендлер | Чем отличается |
 |---|---|
 | `generic` | data-driven: всё поведение из `config`. Покрывает динамические коннекторы (`app`), где триггеры и тулы объявляет само приложение и хендлер в коде написать нельзя |
-| `telegram` | `supportsOutboundAttachments` — ответ может нести файлы |
-| `webchat` | `deliverProgress` + `supportsOutboundAttachments` + `ChannelMessageLog`: промежуточный вывод стримится в чат, а `webchat_messages` — собственное хранилище сообщений канала |
+| `telegram` | `supportsOutboundAttachments` — ответ может нести файлы; для `error.code = plan.quota_exceeded` рисует inline-кнопку на экран тарифов |
+| `webchat` | `deliverProgress` + `supportsOutboundAttachments` + `ChannelMessageLog`: промежуточный вывод стримится в чат, а `webchat_messages` — собственное хранилище сообщений канала (вместе с `error`) |
 | `acp` | `deliverProgress` + `contributesPromptTools` — канал приносит в контекст тулы своего коннектора мимо гейта скиллов: пока разговор идёт из IDE, агент получает fs/terminal без ручной настройки навыка |
 
 Хендлер объявляет `listOfTriggers`/`listOfTools`, чтобы создание канала могло сгенерировать

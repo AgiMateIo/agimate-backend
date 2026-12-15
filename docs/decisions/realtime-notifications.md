@@ -1,7 +1,7 @@
 ---
 status: implemented
 created: 2026-09-22
-updated: 2026-10-15
+updated: 2026-12-15
 ---
 
 # Уведомления через Centrifugo — в одном месте и только после коммита
@@ -113,6 +113,10 @@ realtime/
 - **Переход живёт в одной ветке `switch`.** Пока клиенты не обновились, `WebchatMessageRecorded`
   рендерится в `webchat.message` для `user:`, в `webchat_message` для `webchat:{id}` и, для ответа
   агента, в `webchat_activity`; удаление старого — удаление двух строк.
+- **Дескриптор ошибки в payload.** У `webchat.message` есть nullable-поле `error` — `{code, params}`
+  у сообщения с `stream = "error"`, иначе `null` (в том числе у старых строк и сообщений без кода).
+  Форма и каталог кодов — [message-error-codes.md](message-error-codes.md); как оформить ошибку,
+  решает фронт, `text` остаётся запасным отображением.
 
 ## Ревью: KISS, DRY, SOLID
 

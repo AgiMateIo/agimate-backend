@@ -113,8 +113,10 @@ PlanQuotaEnforcer
 - Веб-чат отдаёт `error` в событии `webchat.message` и в истории (`SessionMessageResponse`); пуш
   `WebchatAgentMessageEvent` не меняется.
 - Telegram строит из `error.code = plan.quota_exceeded` inline-кнопку-ссылку на экран тарифов
-  через существующий `replyMarkup`; адрес — `app.frontend.base-url` + путь экрана, подпись — ключ в
-  `ChannelTexts`. Текст сообщения остаётся тем, что пришёл в `text`.
+  через существующий `replyMarkup`; адрес — `app.frontend.base-url` + `/plans`
+  (`TelegramChannelHandler.PLANS_PATH`), подпись — `ChannelTexts.PLANS_ACTION`
+  (`channel.plans-action`, ru: «Тарифы и лимиты», fallback «Plans and limits»). Текст сообщения
+  остаётся тем, что пришёл в `text`.
 
 ## Совместимость и выкатка
 
@@ -128,23 +130,23 @@ PlanQuotaEnforcer
 
 ## Фазы
 
-- **Фаза 1 (в работе).** Механизм целиком и его наполнение для `plan.quota_exceeded` с параметрами.
-- **Фаза 2.** Воркер заполняет коды своих уведомлений (строки «2» в каталоге). Механизм фазы 1 не
-  меняется — только наполнение `error` в местах формирования и, по необходимости, реакция
-  каналов/фронта на новые коды.
+- **Фаза 1 (сделана).** Механизм целиком и его наполнение для `plan.quota_exceeded` с параметрами.
+- **Фаза 2.** Воркер заполняет коды своих уведомлений (строки «2» в каталоге). До неё уведомления
+  самого воркера уходят без `error` — только с текстом. Механизм фазы 1 не меняется — только
+  наполнение `error` в местах формирования и, по необходимости, реакция каналов/фронта на новые коды.
 
 ## План
 
 - [x] control-api: `MessageError`, `MessageErrorCodes`, `error` в `QuotaExceededException` и
       заполнение `plan.quota_exceeded` в `PlanQuotaEnforcer`
-- [ ] control-api: trailers `agimate-error-code` / `agimate-error-params` у `RESOURCE_EXHAUSTED`;
+- [x] control-api: trailers `agimate-error-code` / `agimate-error-params` у `RESOURCE_EXHAUSTED`;
       воркер читает их в `ControlApiCallException.error`
-- [ ] воркер: перенос `ErrorNotice` через `Reply` → `LlmCallError` → `AgentRunAborted` →
+- [x] воркер: перенос `ErrorNotice` через `Reply` → `LlmCallError` → `AgentRunAborted` →
       `ChannelMessageLog` в `SaveMessageRequest.error`
-- [ ] control-api: JSONB-колонка `error` в `webchat_messages` и `channel_session_messages`;
+- [x] control-api: JSONB-колонка `error` в `webchat_messages` и `channel_session_messages`;
       `OutboundMessage.error` и его доставка без потерь
-- [ ] веб-чат: поле `error` в событии `webchat.message` и истории `SessionMessageResponse`
-- [ ] Telegram: кнопка-ссылка для `plan.quota_exceeded`
-- [ ] документация: `worker-protocol.md`, `channels-and-triggers.md`, `realtime-notifications.md`,
+- [x] веб-чат: поле `error` в событии `webchat.message` и истории `SessionMessageResponse`
+- [x] Telegram: кнопка-ссылка для `plan.quota_exceeded`
+- [x] документация: `worker-protocol.md`, `channels-and-triggers.md`, `realtime-notifications.md`,
       `message-stores.md`
 - [ ] фаза 2: коды и параметры уведомлений воркера

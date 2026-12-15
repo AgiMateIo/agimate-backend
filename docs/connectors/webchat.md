@@ -41,8 +41,13 @@ progress-роль `Channels` тем же каналом, и worker шлёт и �
                "direction": "AGENT", "stream": "answer", "text": "...",
                "parts": [ { "type": "image", "fileId": "agf_…", "mime": "image/png",
                             "size": 384211, "url": "/files/agf_…?exp=…&sig=…" } ],
+               "error": null,
                "createdAt": "..." } }
 ```
+
+Поле `error` — nullable машинный дескриптор ошибки `{code, params}` у сообщения с
+`stream = "error"`; у остальных и у старых строк — `null`. Как оформить ошибку, решает фронт,
+`text` остаётся запасным отображением ([decisions/message-error-codes.md](../decisions/message-error-codes.md)).
 
 События — at-least-once (replay переиздаёт), фронт дедуплицирует по `messageId`. Echo сообщений
 пользователя публикуется тем же типом с `direction=USER` (синхронизация вкладок). Неймспейс `user`

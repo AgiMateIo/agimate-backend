@@ -77,6 +77,11 @@ implemented: 2026-11-09
   `GET /manage/sessions/{id}/tool-calls/{toolCallId}`. Хранилище — то же, что у сообщения:
   `webchat_messages` у webchat, проекция у внешних. Фронт — по
   [../tmpspec/connector-views-inline-frontend.md](../tmpspec/connector-views-inline-frontend.md).
+- **`error` — nullable JSONB в обеих таблицах истории** (миграция `12/15-01-message-error`):
+  `webchat_messages.error` и `channel_session_messages.error` хранят машинный дескриптор
+  `{"code": "...", "params": {...}}` у `ERROR`-сообщения и `null` у остальных видов и старых строк.
+  Это факт сообщения, а не копия: по нему канал и фронт решают, как оформить ошибку
+  ([message-error-codes.md](message-error-codes.md)).
 
 ## Что осталось
 

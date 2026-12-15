@@ -209,6 +209,20 @@ XML-тегом у рендерера, пустой `name` — сырой тек�
 положительный, — сборка контекста остаётся чистым чтением. Подробнее —
 [../decisions/history-from-turn-ledger.md](../decisions/history-from-turn-ledger.md).
 
+## `GetLlmCredentials`
+
+`GetLlmCredentials(workflow_id, agent_id)` → `LlmCredentials{provider_type, base_url, api_key, model,
+provider_id, extra_body_json, input_modalities}`. Вызывается внутри каждого шага `llm_call`, вне
+чекпоинта: ключ не попадает в DBOS-чекпоинт и не переживает ход — повёрнутый ключ действует со
+следующего хода.
+
+Исчерпанный тарифный план отдаётся статусом `RESOURCE_EXHAUSTED`: `description` несёт готовый для
+человека текст отказа, а в trailers статуса едет машинный дескриптор ошибки — `agimate-error-code`
+(стабильный код, например `plan.quota_exceeded`) и `agimate-error-params` (компактный JSON-объект
+`params` в ASCII). Воркер переносит его в `SaveMessage.error` сообщения об ошибке, не
+интерпретируя; без trailers (старый control-api) дескриптора нет. Форма, каталог кодов и политика
+параметров — [../decisions/message-error-codes.md](../decisions/message-error-codes.md).
+
 ## `GetFile`
 
 `GetFile(file_id, agent_id, version)` → `stream FileChunk{data, mime, total_size}` — содержимое
@@ -239,6 +253,14 @@ XML-тегом у рендерера, пустой `name` — сырой тек�
 `SaveMessage(agent_id, run_id, seq, kind, progress_type, text)`. Идемпотентность — UNIQUE
 `(run_id, seq)` с `ON CONFLICT DO NOTHING`; доставка дедуплицируется детерминированным `message_id`
 от `(run_id, seq)`.
+
+Необязательное поле `error` (`MessageError { code, params }`) — машинный дескриптор пользовательской
+ошибки; значимо только для `ERROR`, у остальных видов игнорируется. `code` — стабильная точечная
+строка (`plan.quota_exceeded` и далее), `params` — плоский словарь строк-идентификаторов и меток
+времени; `text` остаётся готовым для человека текстом и запасным отображением. Дескриптор едет до
+канала как есть, но как его показать, решает канал — форма, каталог кодов и политика параметров —
+[../decisions/message-error-codes.md](../decisions/message-error-codes.md). Пустое поле (старый
+воркер или уведомление без кода) даёт `null` в истории.
 
 Поле `tool_turn` на проводе остаётся, и control-api берёт из него **только идентификаторы вызовов**:
 на `TOOL_CALL` они ложатся в хранилище сообщения канала (`webchat_messages.tool_call_ids` или
