@@ -34,6 +34,10 @@ import ru.agimate.common.security.SecurityUtils;
 import ru.agimate.common.util.JsonUtils;
 import ru.agimate.userapi.controller.AuthController;
 import ru.agimate.userapi.controller.LoginMethodController;
+import ru.agimate.userapi.controller.OAuthController;
+import ru.agimate.userapi.controller.PushSubscriptionController;
+import ru.agimate.userapi.controller.SessionController;
+import ru.agimate.userapi.controller.UserController;
 import ru.agimate.userapi.controller.admin.AdminPaths;
 import ru.agimate.userapi.security.jwt.JwtDbAuthenticationFilter;
 import ru.agimate.userapi.security.InternalAuthFilter;
@@ -166,7 +170,7 @@ public class SecurityConfig {
                                 .accessDeniedHandler(accessDeniedHandler()) // For authorization failures
                 )
                 .authorizeHttpRequests(authz -> authz
-                        .requestMatchers("/", "/oauth2/**").permitAll()
+                        .requestMatchers("/", OAuthController.PATH + "/**").permitAll()
                         // Signing in with a password and asking for one by mail happen before there
                         // is anything to authenticate with. Changing a password does not: it sits
                         // under the rule below, where a session is required.
@@ -195,11 +199,11 @@ public class SecurityConfig {
                         // Its own rule because the path sits outside /user/**, where the default
                         // for anything unlisted is USER or ADMIN. Managing one's own devices is
                         // open to GUEST as well.
-                        .requestMatchers("/sessions/**").hasAnyRole("USER", "ADMIN", "GUEST")
+                        .requestMatchers(SessionController.PATH + "/**").hasAnyRole("USER", "ADMIN", "GUEST")
                         // Подписка на пуши — про то же устройство, что и сессия, и открыта тем же,
                         // кому открыт список устройств.
-                        .requestMatchers("/push/**").hasAnyRole("USER", "ADMIN", "GUEST")
-                        .requestMatchers("/user/**").hasAnyRole("USER", "ADMIN", "GUEST")
+                        .requestMatchers(PushSubscriptionController.PATH + "/**").hasAnyRole("USER", "ADMIN", "GUEST")
+                        .requestMatchers(UserController.PATH + "/**").hasAnyRole("USER", "ADMIN", "GUEST")
                         .anyRequest().hasAnyRole("USER", "ADMIN")
                 )
                 .userDetailsService(new InMemoryUserDetailsManager())

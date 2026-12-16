@@ -4,7 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogConnectorPresetResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogConnectorPresetResponse;
 import ru.agimate.controlapi.controller.manage.dto.ConnectorPresetCard;
 import ru.agimate.controlapi.controller.manage.dto.ConnectorPresetConnection;
 import ru.agimate.controlapi.controller.manage.dto.ConnectorPresetResponse;

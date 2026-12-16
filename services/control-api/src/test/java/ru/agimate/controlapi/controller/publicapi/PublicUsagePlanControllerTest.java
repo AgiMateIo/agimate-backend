@@ -1,4 +1,4 @@
-package ru.agimate.controlapi.controller.plan;
+package ru.agimate.controlapi.controller.publicapi;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,7 +8,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.ResponseEntity;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.plan.dto.PublicUsagePlanResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.PublicUsagePlanResponse;
 import ru.agimate.controlapi.database.entities.UsagePlan;
 import ru.agimate.controlapi.database.entities.UsagePlanLimit;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;

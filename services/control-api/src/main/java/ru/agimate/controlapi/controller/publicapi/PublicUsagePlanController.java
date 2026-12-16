@@ -1,4 +1,4 @@
-package ru.agimate.controlapi.controller.plan;
+package ru.agimate.controlapi.controller.publicapi;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.plan.dto.PublicUsagePlanResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.PublicUsagePlanResponse;
 import ru.agimate.controlapi.service.usage.plan.UsagePlanService;
 
 import java.time.Duration;

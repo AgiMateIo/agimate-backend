@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.files;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.InputStreamResource;
@@ -25,6 +26,7 @@ import ru.agimate.controlapi.storage.SignedFileUrlService;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(FileDownloadController.PATH)
+@Tag(name = "Files", description = "Signed file downloads")
 public class FileDownloadController {
 
     public static final String PATH = "/files";

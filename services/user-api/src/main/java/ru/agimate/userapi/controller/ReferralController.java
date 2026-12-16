@@ -21,10 +21,12 @@ import java.util.UUID;
  * waiting for approval cannot hand out invitations of its own.
  */
 @RestController
-@RequestMapping("/referral")
+@RequestMapping(ReferralController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Referral", description = "The caller's referral code and how many people it brought")
 public class ReferralController {
+
+    public static final String PATH = "/referral";
 
     private final UserService userService;
 

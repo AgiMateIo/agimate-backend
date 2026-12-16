@@ -25,10 +25,12 @@ import java.util.UUID;
  * to a sign-in, and this is the service that owns sign-ins.
  */
 @RestController
-@RequestMapping("/push")
+@RequestMapping(PushSubscriptionController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Push", description = "Push subscriptions of the current user's devices")
 public class PushSubscriptionController {
+
+    public static final String PATH = "/push";
 
     private final PushSubscriptionService pushSubscriptionService;
 

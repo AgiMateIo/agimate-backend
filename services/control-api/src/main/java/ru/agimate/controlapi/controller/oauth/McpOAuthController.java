@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.oauth;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -40,6 +41,7 @@ import java.util.UUID;
  */
 @RestController
 @RequiredArgsConstructor
+@Tag(name = "MCP OAuth server", description = "Authorization server for external MCP clients")
 public class McpOAuthController {
 
     private static final CacheControl METADATA_CACHE = CacheControl.maxAge(Duration.ofHours(1)).cachePublic();

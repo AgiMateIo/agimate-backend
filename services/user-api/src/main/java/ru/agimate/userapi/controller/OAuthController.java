@@ -39,10 +39,12 @@ import ru.agimate.userapi.service.auth.NativeAuthService;
  * application, which has no cookie jar the login could have written to, says so explicitly.
  */
 @RestController
-@RequestMapping("/oauth2")
+@RequestMapping(OAuthController.PATH)
 @RequiredArgsConstructor
 @Slf4j
 public class OAuthController {
+
+    public static final String PATH = "/oauth2";
 
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;

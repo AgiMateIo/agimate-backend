@@ -7,7 +7,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogConnectorPresetResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogConnectorPresetResponse;
 import ru.agimate.controlapi.controller.manage.dto.ConnectorPresetForm;
 import ru.agimate.controlapi.controller.manage.dto.ConnectorPresetResponse;
 import ru.agimate.controlapi.database.entities.ConnectorPreset;

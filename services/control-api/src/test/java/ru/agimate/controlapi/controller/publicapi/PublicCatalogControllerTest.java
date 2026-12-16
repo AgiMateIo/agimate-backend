@@ -1,4 +1,4 @@
-package ru.agimate.controlapi.controller.catalog;
+package ru.agimate.controlapi.controller.publicapi;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -8,7 +8,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.ResponseEntity;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogConnectorPresetResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogConnectorPresetResponse;
 import ru.agimate.controlapi.database.enums.ConnectorPresetAuth;
 import ru.agimate.controlapi.database.enums.ConnectorPresetAvailability;
 import ru.agimate.controlapi.database.enums.ContentCategory;

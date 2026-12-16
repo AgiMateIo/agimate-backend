@@ -17,7 +17,7 @@ import ru.agimate.controlapi.service.AgentSkillService;
 @Tag(name = "Agent Skills", description = "Agent access to skills via API Key")
 public class AgentSkillController {
 
-    public static final String PATH = "/agent/skills";
+    public static final String PATH = AgentController.PATH + "/skills";
 
     private final AgentSkillService agentSkillService;
 

@@ -31,10 +31,12 @@ import java.util.UUID;
  * approval that lost a phone has the most reason to be here.
  */
 @RestController
-@RequestMapping("/sessions")
+@RequestMapping(SessionController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "Sessions", description = "Signed-in devices of the current user")
 public class SessionController {
+
+    public static final String PATH = "/sessions";
 
     private final AuthSessionService authSessionService;
     private final PushSubscriptionService pushSubscriptionService;

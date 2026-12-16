@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.controller.app;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +22,7 @@ import ru.agimate.controlapi.service.trigger.TriggerRouterService;
 @RestController
 @RequestMapping(AppTriggerController.PATH)
 @RequiredArgsConstructor
+@Tag(name = "App Triggers", description = "Triggers submitted by apps")
 public class AppTriggerController {
 
     public static final String PATH = AppRegistrationController.PATH + "/trigger";

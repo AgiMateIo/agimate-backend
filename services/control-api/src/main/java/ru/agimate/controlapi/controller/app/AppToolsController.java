@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.app;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +20,7 @@ import ru.agimate.controlapi.service.tool.ToolCallLogService;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(AppToolsController.PATH)
+@Tag(name = "App Tools", description = "Tool results submitted by apps")
 public class AppToolsController {
 
     public static final String PATH = AppRegistrationController.PATH + "/tools";

@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.app;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.InputStreamResource;
@@ -32,6 +33,7 @@ import java.io.InputStream;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(AppFilesController.PATH)
+@Tag(name = "App Files", description = "File exchange for connected apps")
 public class AppFilesController {
 
     public static final String PATH = AppRegistrationController.PATH + "/files";

@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.controller.app;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +17,7 @@ import ru.agimate.controlapi.service.AppService;
 @RestController
 @RequestMapping(AppRegistrationController.PATH)
 @RequiredArgsConstructor
+@Tag(name = "App API", description = "Connector apps via App Key")
 public class AppRegistrationController {
 
     public static final String PATH = "/app";

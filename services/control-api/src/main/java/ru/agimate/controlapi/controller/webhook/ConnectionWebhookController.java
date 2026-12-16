@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.webhook;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +21,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping(ConnectionWebhookController.PATH)
 @RequiredArgsConstructor
+@Tag(name = "Webhooks", description = "Inbound connector webhooks")
 public class ConnectionWebhookController {
 
     public static final String PATH = "/webhook";

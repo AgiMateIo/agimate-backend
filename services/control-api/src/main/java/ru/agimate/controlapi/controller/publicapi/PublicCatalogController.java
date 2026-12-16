@@ -1,4 +1,4 @@
-package ru.agimate.controlapi.controller.catalog;
+package ru.agimate.controlapi.controller.publicapi;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -11,10 +11,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.SuccessResponse;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogConnectorPresetResponse;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogConnectorRef;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogPresetResponse;
-import ru.agimate.controlapi.controller.catalog.dto.CatalogSkillResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogConnectorPresetResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogConnectorRef;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogPresetResponse;
+import ru.agimate.controlapi.controller.publicapi.dto.CatalogSkillResponse;
 import ru.agimate.controlapi.controller.manage.dto.TaxonomyResponse;
 import ru.agimate.controlapi.database.enums.ContentCategory;
 import ru.agimate.controlapi.service.ConnectorPresetQueryService;

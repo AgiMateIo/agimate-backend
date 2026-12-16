@@ -1,5 +1,6 @@
 package ru.agimate.controlapi.controller.mcp;
 
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -36,6 +37,7 @@ import java.util.Map;
 @RestController
 @RequestMapping(McpController.PATH)
 @RequiredArgsConstructor
+@Tag(name = "MCP", description = "MCP server endpoint for external agents")
 public class McpController {
 
     public static final String PATH = "/mcp";

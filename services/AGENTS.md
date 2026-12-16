@@ -67,8 +67,8 @@ Shared package layout: `controller` → `service` → `database/{repositories,en
 
 - **user-api:** DTOs in `controller/dto/{request,response}`, entity↔DTO mapping in `mappers/`.
 - **control-api:** controllers are grouped by audience — `controller/agent/`, `app/`, `manage/`,
-  `webhook/` — and DTOs live per area (`controller/<area>/dto/…`); there is no central `mappers`
-  package. Extra packages: `abac`, `acp`, `connectors`, `grpc`, `realtime`, `storage`, `util`.
+  `publicapi/` (unauthenticated `/public/**` endpoints), `webhook/`, `files/`, `mcp/`, `oauth/` — and
+  DTOs live per area (`controller/<area>/dto/…`); there is no central `mappers` package. Extra packages: `abac`, `acp`, `connectors`, `grpc`, `realtime`, `storage`, `util`.
 - **agent-worker:** pure logic in `agent/`, `dto/`, `llm/`; the DBOS surface in `workers/` and
   `config/DbosRuntime`; the gRPC client to `control-api` in `grpc/`.
 - **libs/agentworker-proto:** edit the `.proto` files, never the generated classes. Both services

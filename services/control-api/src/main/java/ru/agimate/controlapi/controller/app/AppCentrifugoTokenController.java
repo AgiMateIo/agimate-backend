@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.controller.app;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import ru.agimate.controlapi.realtime.RealtimeChannels;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping(AppCentrifugoTokenController.PATH)
+@Tag(name = "App Centrifugo", description = "Centrifugo tokens for apps")
 public class AppCentrifugoTokenController {
 
     public static final String PATH = AppRegistrationController.PATH + "/centrifugo";

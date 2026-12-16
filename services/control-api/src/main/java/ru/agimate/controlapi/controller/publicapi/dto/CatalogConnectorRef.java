@@ -1,4 +1,4 @@
-package ru.agimate.controlapi.controller.catalog.dto;
+package ru.agimate.controlapi.controller.publicapi.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 

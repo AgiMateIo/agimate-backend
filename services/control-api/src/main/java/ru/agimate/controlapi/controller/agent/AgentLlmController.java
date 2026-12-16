@@ -22,7 +22,7 @@ import java.util.List;
 @Tag(name = "Agent LLM runtime", description = "Returns the LLM binding of the authenticated agent")
 public class AgentLlmController {
 
-    public static final String PATH = "/agent/llm";
+    public static final String PATH = AgentController.PATH + "/llm";
 
     private final AgentLlmService agentLlmService;
 

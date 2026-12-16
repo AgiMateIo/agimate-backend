@@ -22,10 +22,12 @@ import ru.agimate.userapi.service.auth.AuthSessionService;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/user")
+@RequestMapping(UserController.PATH)
 @RequiredArgsConstructor
 @Tag(name = "User", description = "User management endpoints")
 public class UserController {
+
+    public static final String PATH = "/user";
 
     private final UserService userService;
     private final AuthSessionService authSessionService;

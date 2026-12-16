@@ -36,8 +36,9 @@
 `controller` → `service` → `database/{repositories,entities}`, плюс `config`, `security`, `util`.
 
 - `user-api`: DTO в `controller/dto/{request,response}`, преобразование сущность↔DTO — в `mappers/`.
-- `control-api`: контроллеры по аудитории — `agent/`, `app/`, `manage/`, `webhook/`; DTO живут
-  рядом с областью (`controller/<area>/dto/…`), центрального `mappers` нет. Дополнительные
+- `control-api`: контроллеры по аудитории — `agent/`, `app/`, `manage/`, `publicapi/` (пути `/public/**`
+  без аутентификации), `webhook/`, `files/`, `mcp/`, `oauth/`; DTO живут рядом с областью
+  (`controller/<area>/dto/…`), центрального `mappers` нет. Дополнительные
   пакеты: `abac`, `acp`, `connectors`, `grpc`, `realtime`, `storage`.
 - `agent-worker`: чистая логика в `agent/`, `dto/`, `llm/`; поверхность DBOS — в `workers/` и
   `config/DbosRuntime`; gRPC-клиент к control-api — в `grpc/`.
