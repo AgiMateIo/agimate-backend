@@ -10,10 +10,12 @@ import ru.agimate.agentworker.agent.*;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
 import ru.agimate.agentworker.agent.error.AgentRunAborted;
 import ru.agimate.agentworker.agent.error.EmptyAnswerExhausted;
+import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmCallError;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
 import ru.agimate.agentworker.agent.error.MaxTurnsExceeded;
 import ru.agimate.agentworker.agent.error.RunCancelled;
+import ru.agimate.agentworker.agent.error.WorkerErrorCodes;
 import ru.agimate.agentworker.agent.context.ContextBuilder;
 import ru.agimate.agentworker.agent.context.PreparedContext;
 import ru.agimate.agentworker.dto.AgentMessage;
@@ -23,6 +25,7 @@ import ru.agimate.agentworker.workers.Queues;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The worker's only workflow, and the whole run lifecycle behind it. Its queue partition is the
@@ -180,21 +183,28 @@ public class AgentRunner implements AgentRunWorkflow {
     }
 
     /** The user notice for each terminal loop failure; the system detail keeps the loop's own message. */
-    private AgentRunAborted abortFor(RuntimeException e, String context) {
+    AgentRunAborted abortFor(RuntimeException e, String context) {
         return switch (e) {
             case MaxTurnsExceeded ex -> new AgentRunAborted(templates.maxTurns(),
-                    "agent loop hit max_turns " + context + ": " + ex.getMessage());
+                    "agent loop hit max_turns " + context + ": " + ex.getMessage(),
+                    new ErrorNotice(WorkerErrorCodes.AGENT_STEP_LIMIT_EXCEEDED,
+                            Map.of("limit", String.valueOf(maxTurns))));
             case EmptyAnswerExhausted ex -> new AgentRunAborted(templates.emptyAnswer(),
-                    "model returned an empty answer " + context + ": " + ex.getMessage());
-            case LlmResponseIncomplete ex -> new AgentRunAborted(
-                    switch (ex.reason()) {
-                        // BROKEN shares the notice with LENGTH on purpose: to the user both are one
-                        // thing — the answer stops mid-sentence — and only the log needs to know
-                        // whether the model ran out of tokens or the stream died under it.
-                        case LENGTH, BROKEN -> templates.truncated();
-                        case CONTENT_FILTER -> templates.filtered();
-                    },
-                    "llm response incomplete (" + ex.reason() + ") " + context + ": " + ex.getMessage());
+                    "model returned an empty answer " + context + ": " + ex.getMessage(),
+                    new ErrorNotice(WorkerErrorCodes.LLM_EMPTY_RESPONSE, Map.of()));
+            case LlmResponseIncomplete ex -> {
+                String detail = "llm response incomplete (" + ex.reason() + ") " + context + ": " + ex.getMessage();
+                yield switch (ex.reason()) {
+                    // BROKEN shares the notice with LENGTH on purpose: to the user both are one
+                    // thing — the answer stops mid-sentence — and only the log needs to know
+                    // whether the model ran out of tokens or the stream died under it.
+                    case LENGTH, BROKEN -> new AgentRunAborted(templates.truncated(), detail,
+                            new ErrorNotice(WorkerErrorCodes.LLM_RESPONSE_TRUNCATED,
+                                    Map.of("reason", ex.reason().name())));
+                    case CONTENT_FILTER -> new AgentRunAborted(templates.filtered(), detail,
+                            new ErrorNotice(WorkerErrorCodes.LLM_RESPONSE_FILTERED, Map.of()));
+                };
+            }
             case LlmCallError ex -> llmCallAbort(ex, context);
             default -> throw e;
         };
@@ -209,10 +219,14 @@ public class AgentRunner implements AgentRunWorkflow {
         Integer status = e.statusCode();
         if (status != null && (status == 401 || status == 403)) {
             return new AgentRunAborted(templates.authError(),
-                    "LLM auth error (HTTP " + status + ") " + context + ": " + e.getMessage());
+                    "LLM auth error (HTTP " + status + ") " + context + ": " + e.getMessage(),
+                    new ErrorNotice(WorkerErrorCodes.LLM_AUTH_FAILED,
+                            Map.of("httpStatus", String.valueOf(status))));
         }
         String prefix = status != null ? "LLM HTTP error (HTTP " + status + ")" : "LLM API error";
-        return new AgentRunAborted(templates.modelError(), prefix + " " + context + ": " + e.getMessage());
+        ErrorNotice error = new ErrorNotice(WorkerErrorCodes.LLM_CALL_FAILED,
+                status != null ? Map.of("httpStatus", String.valueOf(status)) : Map.of());
+        return new AgentRunAborted(templates.modelError(), prefix + " " + context + ": " + e.getMessage(), error);
     }
 
     /** The receipt: composed here because only the loop knows what ran, and without a model call. */
@@ -260,9 +274,9 @@ public class AgentRunner implements AgentRunWorkflow {
      * so either send may fail too — both are swallowed so the original exception, rethrown by the
      * caller, stays the recorded failure.
      */
-    private void reportInfraFailure(ChannelMessageLog channelLog, String systemDetail) {
+    void reportInfraFailure(ChannelMessageLog channelLog, String systemDetail) {
         try {
-            channelLog.error(templates.infraError());
+            channelLog.error(templates.infraError(), new ErrorNotice(WorkerErrorCodes.INTERNAL_ERROR, Map.of()));
         } catch (Exception e) {
             log.warn("failed to send infra-error notice to the channel: {}", e.getMessage());
         }

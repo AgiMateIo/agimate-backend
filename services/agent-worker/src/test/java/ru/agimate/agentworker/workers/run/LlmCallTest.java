@@ -218,14 +218,15 @@ class LlmCallTest {
         }
 
         @Test
-        @DisplayName("NOT_FOUND/FAILED_PRECONDITION (нет модели) → нотис «настрой модель», не generic")
+        @DisplayName("NOT_FOUND/FAILED_PRECONDITION (нет модели) → нотис «настрой модель» и llm.model_unavailable с reason")
         void missingModelSurfacedAsSetupNotice() {
             when(templates.noModel()).thenReturn("Настрой модель агенту.");
-            for (Status status : List.of(
-                    Status.NOT_FOUND.withDescription("No LLM binding for agent 019f…"),
-                    Status.FAILED_PRECONDITION.withDescription("LLM provider disabled"))) {
+            Map<Status, String> cases = Map.of(
+                    Status.NOT_FOUND.withDescription("No LLM binding for agent 019f…"), "not_configured",
+                    Status.FAILED_PRECONDITION.withDescription("LLM provider disabled"), "unavailable");
+            for (var entry : cases.entrySet()) {
                 // doThrow, не when(...): повторный when() на уже бросающем стабе сам получил бы исключение.
-                doThrow(new ControlApiCallException("GetLlmCredentials", status))
+                doThrow(new ControlApiCallException("GetLlmCredentials", entry.getKey()))
                         .when(client).getLlmCredentials("agent-1");
 
                 LlmCall.Reply result = llmCall.call(List.of(), List.of(), "agent-1", "run-1-0");
@@ -234,6 +235,8 @@ class LlmCallTest {
                 assertTrue(result.userFacing());
                 // Текст сервера («No LLM binding for agent <uuid>») пользователю не показываем.
                 assertEquals("Настрой модель агенту.", result.message());
+                assertEquals(new ErrorNotice("llm.model_unavailable",
+                        Map.of("reason", entry.getValue())), result.error());
             }
             verify(modelFactory, never()).build(any());
         }

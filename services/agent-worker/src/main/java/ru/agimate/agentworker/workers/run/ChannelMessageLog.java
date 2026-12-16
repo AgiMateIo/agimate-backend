@@ -56,10 +56,6 @@ public class ChannelMessageLog {
         send(MessageKind.MESSAGE_KIND_ANSWER, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null, null);
     }
 
-    public void error(String text) {
-        error(text, null);
-    }
-
     public void error(String text, ErrorNotice error) {
         send(MessageKind.MESSAGE_KIND_ERROR, ProgressType.PROGRESS_TYPE_UNSPECIFIED, text, null, error);
     }

@@ -13,10 +13,6 @@ public class AgentRunAborted extends RuntimeException {
     private final String systemDetail;
     private final ErrorNotice error;
 
-    public AgentRunAborted(String userNotice, String systemDetail) {
-        this(userNotice, systemDetail, null);
-    }
-
     public AgentRunAborted(String userNotice, String systemDetail, ErrorNotice error) {
         super(systemDetail);
         this.userNotice = userNotice;

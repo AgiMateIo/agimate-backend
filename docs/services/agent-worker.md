@@ -218,6 +218,12 @@ Guidance системного промпта здесь **не** живёт во
 (uuid'ы агента и провайдера), поэтому воркер подменяет его нотисом `notice.no-model`, который зовёт
 владельца в настройки, вместо общего «ошибка при обращении к модели, попробуй ещё раз».
 
+Уведомления, которые формулирует сам воркер (`abortFor`, `reportInfraFailure`, `LlmCall` с
+`notice.no-model`), несут машинный дескриптор из `WorkerErrorCodes` — `agent.step_limit_exceeded`,
+`llm.model_unavailable`, `llm.auth_failed`, `llm.call_failed`, `llm.empty_response`,
+`llm.response_truncated`, `llm.response_filtered`, `internal.error` — с параметрами по каталогу
+[decisions/message-error-codes.md](../decisions/message-error-codes.md).
+
 ### DBOS retention
 `DbosRetentionJob` периодически (раз в 6 часов, батчами по 5000) удаляет завершённые воркфлоу
 старше `agent.dbos.retention` (дефолт 7d) через public admin API библиотеки

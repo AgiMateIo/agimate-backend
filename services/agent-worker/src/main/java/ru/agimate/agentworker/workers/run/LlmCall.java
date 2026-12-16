@@ -16,6 +16,7 @@ import ru.agimate.agentworker.LlmCredentials;
 import ru.agimate.agentworker.agent.ResponseTemplates;
 import ru.agimate.agentworker.agent.error.ErrorNotice;
 import ru.agimate.agentworker.agent.error.LlmResponseIncomplete;
+import ru.agimate.agentworker.agent.error.WorkerErrorCodes;
 import ru.agimate.agentworker.agent.model.AgentChatMessage;
 import ru.agimate.agentworker.agent.model.FilePartRef;
 import ru.agimate.agentworker.agent.model.LlmMeta;
@@ -85,10 +86,6 @@ public class LlmCall {
             return new Reply(null, null, null, null, true, statusCode, message, false, null);
         }
 
-        static Reply userError(String message) {
-            return userError(message, null);
-        }
-
         static Reply userError(String message, ErrorNotice error) {
             return new Reply(null, null, null, null, true, null, message, true, error);
         }
@@ -132,7 +129,9 @@ public class LlmCall {
             // (agent uuids, provider internals), so the notice is authored here instead of passed through.
             if (e.code() == Status.Code.NOT_FOUND || e.code() == Status.Code.FAILED_PRECONDITION) {
                 log.warn("no usable chat model for agent {}: {}", agentId, e.getMessage());
-                return Reply.userError(templates.noModel());
+                String reason = e.code() == Status.Code.NOT_FOUND ? "not_configured" : "unavailable";
+                return Reply.userError(templates.noModel(),
+                        new ErrorNotice(WorkerErrorCodes.LLM_MODEL_UNAVAILABLE, Map.of("reason", reason)));
             }
             log.warn("LLM credentials unavailable: {}", e.getMessage());
             return Reply.failure(null, e.getMessage());
