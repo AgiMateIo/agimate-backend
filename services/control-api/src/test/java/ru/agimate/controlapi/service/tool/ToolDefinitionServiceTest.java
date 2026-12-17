@@ -23,6 +23,7 @@ import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -104,6 +105,52 @@ class ToolDefinitionServiceTest {
         void channelConnectorIsEmpty() {
             assertTrue(service.getTools(connection("webchat"), ConnectorEnvFactory.listing(CONNECTION_ID), ToolAudience.ALL).isEmpty());
         }
+    }
+
+    @Test
+    @DisplayName("activeToolsByConnection группирует DYNAMIC-тулы по connectionId и префилит пустые")
+    void activeToolsAreGroupedByConnection() {
+        UUID secondConnectionId = UUID.randomUUID();
+        UUID emptyConnectionId = UUID.randomUUID();
+        when(connectionToolRepository.findActiveByConnectionIdIn(
+                List.of(CONNECTION_ID, secondConnectionId, emptyConnectionId)))
+                .thenReturn(List.of(
+                        ConnectionTool.builder().connectionId(CONNECTION_ID).name("search").build(),
+                        ConnectionTool.builder().connectionId(secondConnectionId).name("create").build()));
+
+        Map<UUID, Map<String, ConnectorToolSpec>> batch = service.activeToolsByConnection(
+                List.of(CONNECTION_ID, secondConnectionId, emptyConnectionId));
+
+        assertEquals(Set.of("search"), batch.get(CONNECTION_ID).keySet());
+        assertEquals(Set.of("create"), batch.get(secondConnectionId).keySet());
+        assertTrue(batch.get(emptyConnectionId).isEmpty());
+        verify(connectionToolRepository).findActiveByConnectionIdIn(
+                List.of(CONNECTION_ID, secondConnectionId, emptyConnectionId));
+        verify(connectionToolRepository, never()).findActiveByConnectionId(any());
+    }
+
+    @Test
+    @DisplayName("activeToolsByConnection без связей не ходит в репозиторий")
+    void activeToolsOfNoConnectionsSkipsQuery() {
+        assertTrue(service.activeToolsByConnection(List.of()).isEmpty());
+        verify(connectionToolRepository, never()).findActiveByConnectionIdIn(any());
+    }
+
+    @Test
+    @DisplayName("перегрузка с уже загруженными коннектором и DYNAMIC-тулами не читает репозитории")
+    void overloadUsesHeldConnectorAndDynamicTools() {
+        Connector dynamic = new Connector();
+        dynamic.setCode("mcp");
+        dynamic.setDefinitionBinding(DefinitionBinding.DYNAMIC);
+        Map<String, ConnectorToolSpec> batch = Map.of("search",
+                new ConnectorToolSpec("search", null, null, null, null, null, null, null));
+
+        Map<String, ConnectorToolSpec> tools = service.getTools(connection("mcp"), dynamic,
+                ConnectorEnvFactory.listing(CONNECTION_ID), ToolAudience.ALL, batch);
+
+        assertEquals(Set.of("search"), tools.keySet());
+        verify(connectionToolRepository, never()).findActiveByConnectionId(any());
+        verify(connectionToolRepository, never()).findActiveByConnectionIdIn(any());
     }
 
     @Test

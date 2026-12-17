@@ -30,6 +30,7 @@ import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import ru.agimate.controlapi.service.tool.ToolDefinitionService;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,8 +42,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -85,13 +88,23 @@ class McpToolCatalogTest {
     void setUp() {
         when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
                 AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build()));
-        when(connectionRepository.findByIdNotDeleted(CONNECTION_ID)).thenReturn(Optional.of(connection));
-        when(connectorRepository.findById("mcp")).thenReturn(Optional.of(Connector.builder()
-                .code("mcp")
-                .definitionBinding(DefinitionBinding.DYNAMIC)
-                .build()));
-        when(accessEvaluator.evaluate(eq(AGENT_ID), any(UUID.class), eq(PolicyKind.TOOL), any()))
-                .thenReturn(AccessDecision.allow(null));
+        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(connection));
+        when(connectorRepository.findAllById(any())).thenReturn(List.of(mcpConnector(DefinitionBinding.DYNAMIC)));
+        when(toolDefinitionService.activeToolsByConnection(any())).thenReturn(Map.of());
+        when(accessEvaluator.evaluateAll(eq(AGENT_ID), any(UUID.class), eq(PolicyKind.TOOL), anyCollection()))
+                .thenAnswer(inv -> allowAll(inv.getArgument(3)));
+    }
+
+    private static Connector mcpConnector(DefinitionBinding binding) {
+        return Connector.builder().code("mcp").definitionBinding(binding).build();
+    }
+
+    private static Map<String, AccessDecision> allowAll(Collection<String> names) {
+        Map<String, AccessDecision> decisions = new LinkedHashMap<>();
+        for (String name : names) {
+            decisions.put(name, AccessDecision.allow(null));
+        }
+        return decisions;
     }
 
     private static ConnectorToolSpec spec(String name) {
@@ -103,7 +116,8 @@ class McpToolCatalogTest {
         for (String name : names) {
             tools.put(name, spec(name));
         }
-        when(toolDefinitionService.getTools(USER_ID, "mcp", CONNECTION_ID, ToolAudience.MODEL)).thenReturn(tools);
+        when(toolDefinitionService.getTools(eq(connection), any(Connector.class), any(),
+                eq(ToolAudience.MODEL), any())).thenReturn(tools);
     }
 
     @Test
@@ -120,11 +134,35 @@ class McpToolCatalogTest {
     }
 
     @Test
+    @DisplayName("DYNAMIC-тулы передаются в getTools из батч-карты по connectionId")
+    void dynamicToolsComeFromBatchMap() {
+        Map<String, ConnectorToolSpec> batch = Map.of("resolve-library-id", spec("resolve-library-id"));
+        when(toolDefinitionService.activeToolsByConnection(List.of(CONNECTION_ID)))
+                .thenReturn(Map.of(CONNECTION_ID, batch));
+        when(toolDefinitionService.getTools(eq(connection), any(Connector.class), any(),
+                eq(ToolAudience.MODEL), eq(batch))).thenReturn(batch);
+
+        Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
+
+        assertTrue(result.containsKey("mcp_context7__resolve-library-id"));
+        verify(toolDefinitionService).activeToolsByConnection(List.of(CONNECTION_ID));
+        verify(toolDefinitionService).getTools(eq(connection), any(Connector.class), any(),
+                eq(ToolAudience.MODEL), eq(batch));
+    }
+
+    @Test
     @DisplayName("тул под DENY в каталог не попадает")
     void deniedToolIsNotListed() {
         connectionTools("get-docs", "delete-everything");
-        when(accessEvaluator.evaluate(AGENT_ID, CONNECTION_ID, PolicyKind.TOOL, "delete-everything"))
-                .thenReturn(AccessDecision.deny("nope"));
+        when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(CONNECTION_ID), eq(PolicyKind.TOOL), anyCollection()))
+                .thenAnswer(inv -> {
+                    Map<String, AccessDecision> decisions = new LinkedHashMap<>();
+                    for (String name : inv.<Collection<String>>getArgument(3)) {
+                        decisions.put(name, "delete-everything".equals(name)
+                                ? AccessDecision.deny("nope") : AccessDecision.allow(null));
+                    }
+                    return decisions;
+                });
 
         Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
 
@@ -167,20 +205,18 @@ class McpToolCatalogTest {
         when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
                 AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
                 AgentConnection.builder().agentId(AGENT_ID).connectionId(platformConnectionId).build()));
-        when(connectionRepository.findByIdNotDeleted(platformConnectionId))
-                .thenReturn(Optional.of(platformConnection));
-        when(connectorRepository.findById("platform")).thenReturn(Optional.of(Connector.builder()
-                .code("platform")
-                .definitionBinding(DefinitionBinding.STATIC)
-                .build()));
+        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(connection, platformConnection));
+        when(connectorRepository.findAllById(any())).thenReturn(List.of(
+                mcpConnector(DefinitionBinding.DYNAMIC),
+                Connector.builder().code("platform").definitionBinding(DefinitionBinding.STATIC).build()));
         when(connectorRegistry.findHandler("platform"))
                 .thenReturn(Optional.of(mock(InternalConnectorHandler.class)));
         Map<String, ConnectorToolSpec> platformTools = new LinkedHashMap<>();
         for (String name : List.of("delete_agent", "create_channel", "list_llm_providers", "list_runs")) {
             platformTools.put(name, spec(name));
         }
-        when(toolDefinitionService.getTools(USER_ID, "platform", platformConnectionId, ToolAudience.MODEL))
-                .thenReturn(platformTools);
+        when(toolDefinitionService.getTools(eq(platformConnection), any(Connector.class), any(),
+                eq(ToolAudience.MODEL), any())).thenReturn(platformTools);
 
         Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
 
@@ -197,7 +233,7 @@ class McpToolCatalogTest {
     @Test
     @DisplayName("ось disclosure MCP-каталога не касается: у LAZY-коннектора схемы отдаются целиком")
     void lazyAxisDoesNotReachMcpClients() {
-        when(connectorRepository.findById("mcp")).thenReturn(Optional.of(Connector.builder()
+        when(connectorRepository.findAllById(any())).thenReturn(List.of(Connector.builder()
                 .code("mcp")
                 .definitionBinding(DefinitionBinding.DYNAMIC)
                 .disclosure(ru.agimate.controlapi.database.enums.Disclosure.LAZY)
@@ -216,25 +252,27 @@ class McpToolCatalogTest {
         private static final UUID SSH_ID = UUID.randomUUID();
 
         private void sshBinding() {
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(SSH_ID).build()));
-            when(connectionRepository.findByIdNotDeleted(SSH_ID)).thenReturn(Optional.of(Connection.builder()
+            Connection sshConnection = Connection.builder()
                     .id(SSH_ID)
                     .connectorCode("ssh")
                     .fullCode("ssh_box")
                     .userId(USER_ID)
                     .enabled(true)
-                    .build()));
-            when(connectorRepository.findById("ssh")).thenReturn(Optional.of(Connector.builder()
-                    .code("ssh")
-                    .definitionBinding(DefinitionBinding.STATIC)
-                    .build()));
+                    .build();
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(SSH_ID).build()));
+            when(connectionRepository.findByIdInNotDeleted(any()))
+                    .thenReturn(List.of(connection, sshConnection));
+            when(connectorRepository.findAllById(any())).thenReturn(List.of(
+                    mcpConnector(DefinitionBinding.DYNAMIC),
+                    Connector.builder().code("ssh").definitionBinding(DefinitionBinding.STATIC).build()));
             Map<String, ConnectorToolSpec> tools = new LinkedHashMap<>();
             tools.put("run_command", spec("run_command"));
             tools.put("download_file", new ConnectorToolSpec("download_file", null, null, JsonSchema.any(null),
                     null, null, null, null, null, null, "files"));
-            when(toolDefinitionService.getTools(USER_ID, "ssh", SSH_ID, ToolAudience.MODEL)).thenReturn(tools);
+            when(toolDefinitionService.getTools(eq(sshConnection), any(Connector.class), any(),
+                    eq(ToolAudience.MODEL), any())).thenReturn(tools);
         }
 
         @Test

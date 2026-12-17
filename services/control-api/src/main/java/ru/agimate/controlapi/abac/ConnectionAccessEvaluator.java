@@ -12,7 +12,11 @@ import ru.agimate.controlapi.database.repositories.AgentConnectionPolicyReposito
 import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -58,6 +62,58 @@ public class ConnectionAccessEvaluator {
         return evaluate(agentId, connectionId, kind, name);
     }
 
+    /**
+     * Decisions for many names of one binding: cached entries are reused, the rest are resolved from
+     * one binding read and one policies read instead of two selects per tool.
+     */
+    public Map<String, AccessDecision> evaluateAll(UUID agentId, UUID connectionId, PolicyKind kind,
+                                                   Collection<String> names) {
+        if (names.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, AccessDecision> result = new HashMap<>();
+        List<String> missing = new ArrayList<>();
+        for (String name : names) {
+            AccessDecision cached = cache.getIfPresent(new CacheKey(agentId, connectionId, kind, name));
+            if (cached != null) {
+                result.put(name, cached);
+            } else {
+                missing.add(name);
+            }
+        }
+        if (missing.isEmpty()) {
+            return result;
+        }
+        AgentConnection binding = agentConnectionRepository.findActiveBinding(agentId, connectionId).orElse(null);
+        if (binding == null) {
+            AccessDecision deny = AccessDecision.deny("Connector instance is not bound to the agent");
+            for (String name : missing) {
+                cache.put(new CacheKey(agentId, connectionId, kind, name), deny);
+                result.put(name, deny);
+            }
+            return result;
+        }
+        Map<NameKey, AgentConnectionPolicy> exact = new HashMap<>();
+        Map<PolicyKind, AgentConnectionPolicy> wildcard = new HashMap<>();
+        for (AgentConnectionPolicy policy : policyRepository.findActiveByAgentConnectionId(binding.getId())) {
+            if (policy.getName() == null) {
+                wildcard.putIfAbsent(policy.getKind(), policy);
+            } else {
+                exact.putIfAbsent(new NameKey(policy.getKind(), policy.getName()), policy);
+            }
+        }
+        for (String name : missing) {
+            AgentConnectionPolicy winner = exact.get(new NameKey(kind, name));
+            if (winner == null) {
+                winner = wildcard.get(kind);
+            }
+            AccessDecision decision = decisionFor(winner);
+            cache.put(new CacheKey(agentId, connectionId, kind, name), decision);
+            result.put(name, decision);
+        }
+        return result;
+    }
+
     public void invalidateByAgent(UUID agentId) {
         cache.asMap().keySet().removeIf(key -> key.agentId().equals(agentId));
     }
@@ -66,6 +122,8 @@ public class ConnectionAccessEvaluator {
         cache.asMap().keySet().removeIf(key -> key.connectionId().equals(connectionId));
     }
 
+    private record NameKey(PolicyKind kind, String name) {}
+
     private AccessDecision doEvaluate(UUID agentId, UUID connectionId, PolicyKind kind, String name) {
         AgentConnection binding = agentConnectionRepository.findActiveBinding(agentId, connectionId).orElse(null);
         if (binding == null) {
@@ -73,11 +131,13 @@ public class ConnectionAccessEvaluator {
         }
 
         List<AgentConnectionPolicy> resolved = policyRepository.resolve(binding.getId(), kind, name);
-        if (resolved.isEmpty()) {
+        return decisionFor(resolved.isEmpty() ? null : resolved.get(0));
+    }
+
+    private static AccessDecision decisionFor(AgentConnectionPolicy winner) {
+        if (winner == null) {
             return AccessDecision.allow(null); // default-allow once a binding exists
         }
-
-        AgentConnectionPolicy winner = resolved.get(0); // an exact name beats a wildcard (see resolve)
         if (winner.getEffect() == AccessEffect.DENY) {
             return AccessDecision.deny(
                     "Denied by policy (" + (winner.isBindingWide() ? "binding-wide" : winner.getName()) + ")",

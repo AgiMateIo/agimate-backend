@@ -21,6 +21,7 @@ import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionToolRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -28,9 +29,11 @@ import java.util.UUID;
 /**
  * The single place that lists an instance's tools — the source is decided by {@code definitionBinding}:
  * STATIC → the handler's {@link ToolProvider}; DYNAMIC → {@code connection_tools} by connectionId. Every
- * listing goes through {@link #getTools(Connection, ConnectorEnv, ToolAudience)}: the run context, the MCP
- * surface, the agent's available names, channel validation and the HTTP listings, so the branching and the
- * cache read live here once.
+ * listing goes through {@link #getTools(Connection, ConnectorEnv, ToolAudience)} or, for callers that
+ * already hold the connector and batch-loaded dynamic tools,
+ * {@link #getTools(Connection, Connector, ConnectorEnv, ToolAudience, Map)}; both share {@code toolsOf},
+ * so the branching, audience filter and cache read live here once. The run context, the MCP surface, the
+ * agent's available names, channel validation and the HTTP listings all come through this class.
  *
  * <p>Every listing names its audience ({@link ToolAudience}): the model must not see a tool declared
  * for views only, and filtering here rather than at each consumer is what keeps one of them from
@@ -59,8 +62,35 @@ public class ToolDefinitionService {
     public Map<String, ConnectorToolSpec> getTools(Connection connection, ConnectorEnv env, ToolAudience audience) {
         return connectorRepository.findById(connection.getConnectorCode())
                 .filter(connector -> connector.getDefinitionBinding() != null)
-                .map(connector -> toolsOf(connector, connection.getId(), env, audience))
+                .map(connector -> toolsOf(connector, connection.getId(), env, audience, null))
                 .orElseGet(Map::of);
+    }
+
+    /**
+     * Same as {@link #getTools(Connection, ConnectorEnv, ToolAudience)} for callers that already hold
+     * the connector and, for DYNAMIC connectors, the tools loaded for the whole batch — no per-row
+     * re-reads.
+     */
+    public Map<String, ConnectorToolSpec> getTools(Connection connection, Connector connector,
+                                                   ConnectorEnv env, ToolAudience audience,
+                                                   Map<String, ConnectorToolSpec> dynamicTools) {
+        if (connector == null || connector.getDefinitionBinding() == null) {
+            return Map.of();
+        }
+        return toolsOf(connector, connection.getId(), env, audience, dynamicTools);
+    }
+
+    /** DYNAMIC tools of many connections in one query, keyed by connection id (empty map per connection). */
+    public Map<UUID, Map<String, ConnectorToolSpec>> activeToolsByConnection(Collection<UUID> connectionIds) {
+        if (connectionIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Map<String, ConnectorToolSpec>> result = new LinkedHashMap<>();
+        connectionIds.forEach(id -> result.put(id, new LinkedHashMap<>()));
+        connectionToolRepository.findActiveByConnectionIdIn(connectionIds)
+                .forEach(tool -> result.computeIfAbsent(tool.getConnectionId(), id -> new LinkedHashMap<>())
+                        .put(tool.getName(), ConnectionToolMapper.toSpec(tool)));
+        return result;
     }
 
     /** Owner-scoped listing for the HTTP surfaces; a STATIC connector may be listed without an instance. */
@@ -79,7 +109,7 @@ public class ToolDefinitionService {
             connectionRepository.findByIdAndUserIdNotDeleted(connectionId, userId)
                     .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + connectionId));
         }
-        return toolsOf(connector, connectionId, ConnectorEnvFactory.listing(connectionId), audience);
+        return toolsOf(connector, connectionId, ConnectorEnvFactory.listing(connectionId), audience, null);
     }
 
     /** Type-level (catalog) tools of a connector: STATIC → reflection; DYNAMIC → empty (no type tools). */
@@ -89,7 +119,7 @@ public class ToolDefinitionService {
         if (connector.getDefinitionBinding() == null) {
             throw new BadRequestStatusException("Connector does not expose tool definitions: " + connectorCode);
         }
-        return toolsOf(connector, null, ConnectorEnvFactory.listing(null), ToolAudience.ALL);
+        return toolsOf(connector, null, ConnectorEnvFactory.listing(null), ToolAudience.ALL, null);
     }
 
     /** Schema of a single catalog (type-level) tool. */
@@ -115,12 +145,14 @@ public class ToolDefinitionService {
      * the app link.
      */
     private Map<String, ConnectorToolSpec> toolsOf(Connector connector, UUID connectionId, ConnectorEnv env,
-                                                   ToolAudience audience) {
+                                                   ToolAudience audience,
+                                                   Map<String, ConnectorToolSpec> dynamicTools) {
         Map<String, ConnectorToolSpec> tools = switch (connector.getDefinitionBinding()) {
             case STATIC -> connectorRegistry.findCapability(connector.getCode(), ToolProvider.class)
                     .map(provider -> provider.getTools(env))
                     .orElseGet(Map::of);
-            case DYNAMIC -> connectionId == null ? Map.of() : cachedTools(connectionId);
+            case DYNAMIC -> connectionId == null ? Map.of()
+                    : dynamicTools != null ? dynamicTools : cachedTools(connectionId);
         };
         if (audience == ToolAudience.ALL) {
             return tools;

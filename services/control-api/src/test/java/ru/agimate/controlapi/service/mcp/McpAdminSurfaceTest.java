@@ -75,6 +75,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -169,14 +170,19 @@ class McpAdminSurfaceTest {
     void setUp() {
         when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
                 AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build()));
-        when(connectionRepository.findByIdNotDeleted(CONNECTION_ID))
-                .thenReturn(Optional.of(platformConnection));
-        when(connectorRepository.findById("platform")).thenReturn(Optional.of(Connector.builder()
+        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(platformConnection));
+        when(connectorRepository.findAllById(any())).thenReturn(List.of(Connector.builder()
                 .code("platform")
                 .definitionBinding(DefinitionBinding.STATIC)
                 .build()));
-        when(accessEvaluator.evaluate(eq(AGENT_ID), any(UUID.class), eq(PolicyKind.TOOL), any()))
-                .thenReturn(AccessDecision.allow(null));
+        when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(CONNECTION_ID), eq(PolicyKind.TOOL), anyCollection()))
+                .thenAnswer(inv -> {
+                    Map<String, AccessDecision> decisions = new java.util.LinkedHashMap<>();
+                    for (String name : inv.<java.util.Collection<String>>getArgument(3)) {
+                        decisions.put(name, AccessDecision.allow(null));
+                    }
+                    return decisions;
+                });
         when(rateLimiter.tryAcquire(any(), eq(AGENT_ID))).thenReturn(true);
         when(agentService.findById(AGENT_ID)).thenReturn(agent);
         when(toolCallLogService.countLiveDetached(any(), any())).thenReturn(0L);

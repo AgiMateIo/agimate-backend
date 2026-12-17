@@ -5,7 +5,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
+import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ToolAvailability;
@@ -14,6 +16,7 @@ import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentConnection;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.Connector;
+import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
@@ -21,9 +24,12 @@ import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import ru.agimate.controlapi.service.tool.ToolDefinitionService;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * What an MCP client sees and what a name it calls means. An agent's tools, addressed by instance:
@@ -70,26 +76,61 @@ public class McpToolCatalog {
     /** {@link ToolAudience#MODEL} for {@code /mcp}, where the client is a model; views list wider. */
     public Map<String, ToolEntry> forAgent(Agent agent, ToolAudience audience) {
         Map<String, ToolEntry> catalog = new LinkedHashMap<>();
+        List<AgentConnection> bindings = agentConnectionRepository.findActiveByAgentId(agent.getId());
+        if (bindings.isEmpty()) {
+            return catalog;
+        }
         Set<String> boundConnectorCodes = connectionRepository.findActiveBoundConnectorCodes(agent.getId());
-        for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
-            Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
-            if (connection == null || !connection.isUsable()) {
+        Map<UUID, Connection> connections = connectionRepository
+                .findByIdInNotDeleted(bindings.stream().map(AgentConnection::getConnectionId).toList())
+                .stream()
+                .filter(Connection::isUsable)
+                .collect(Collectors.toMap(Connection::getId, Function.identity()));
+        if (connections.isEmpty()) {
+            return catalog;
+        }
+        // No definitionBinding means the connector exposes no tools at all (a pure channel) — not an error here.
+        Map<String, Connector> connectors = connectorRepository
+                .findAllById(connections.values().stream()
+                        .map(Connection::getConnectorCode)
+                        .collect(Collectors.toSet()))
+                .stream()
+                .filter(connector -> connector.getDefinitionBinding() != null)
+                .collect(Collectors.toMap(Connector::getCode, Function.identity()));
+        List<UUID> dynamicIds = connections.values().stream()
+                .filter(connection -> {
+                    Connector connector = connectors.get(connection.getConnectorCode());
+                    return connector != null && connector.getDefinitionBinding() == DefinitionBinding.DYNAMIC;
+                })
+                .map(Connection::getId)
+                .toList();
+        Map<UUID, Map<String, ConnectorToolSpec>> dynamicTools =
+                toolDefinitionService.activeToolsByConnection(dynamicIds);
+        for (AgentConnection binding : bindings) {
+            Connection connection = connections.get(binding.getConnectionId());
+            Connector connector = connection == null ? null : connectors.get(connection.getConnectorCode());
+            if (connection == null || connector == null) {
                 continue;
             }
-            Connector connector = connectorRepository.findById(connection.getConnectorCode()).orElse(null);
-            // No definitionBinding means the connector exposes no tools at all (a pure channel) — not an error here.
-            if (connector == null || connector.getDefinitionBinding() == null) {
-                continue;
-            }
-            addTools(catalog, agent, connection, audience, boundConnectorCodes);
+            addTools(catalog, agent, connection, connector, audience, boundConnectorCodes,
+                    dynamicTools.getOrDefault(connection.getId(), Map.of()));
         }
         return catalog;
     }
 
-    private void addTools(Map<String, ToolEntry> catalog, Agent agent, Connection connection,
-                          ToolAudience audience, Set<String> boundConnectorCodes) {
-        Map<String, ConnectorToolSpec> tools = toolDefinitionService.getTools(
-                agent.getUserId(), connection.getConnectorCode(), connection.getId(), audience);
+    private void addTools(Map<String, ToolEntry> catalog, Agent agent, Connection connection, Connector connector,
+                          ToolAudience audience, Set<String> boundConnectorCodes,
+                          Map<String, ConnectorToolSpec> dynamicTools) {
+        Map<String, ConnectorToolSpec> tools = toolDefinitionService.getTools(connection, connector,
+                ConnectorEnvFactory.listing(connection.getId()), audience, dynamicTools);
+        Map<String, ConnectorToolSpec> visible = new LinkedHashMap<>();
+        tools.forEach((toolName, spec) -> {
+            if (ToolAvailability.visible(spec, boundConnectorCodes)) {
+                visible.put(toolName, spec);
+            }
+        });
+        Map<String, AccessDecision> decisions = accessEvaluator.evaluateAll(
+                agent.getId(), connection.getId(), PolicyKind.TOOL, visible.keySet());
 
         // The same handle the worker uses ({@code RunContextService.namespaceOf}): an internal mode
         // row is named by its connector code, an external instance by its {@code full_code}. Aligning
@@ -101,11 +142,9 @@ public class McpToolCatalog {
                 ? connection.getConnectorCode()
                 : connection.getFullCode();
 
-        tools.forEach((toolName, spec) -> {
-            if (!ToolAvailability.visible(spec, boundConnectorCodes)) {
-                return;
-            }
-            if (!accessEvaluator.evaluate(agent.getId(), connection.getId(), PolicyKind.TOOL, toolName).allowed()) {
+        visible.forEach((toolName, spec) -> {
+            AccessDecision decision = decisions.get(toolName);
+            if (decision == null || !decision.allowed()) {
                 return;
             }
             String publicName = publicName(handle, toolName);

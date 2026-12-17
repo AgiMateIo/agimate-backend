@@ -19,6 +19,9 @@ public interface ConnectionToolRepository extends JpaRepository<ConnectionTool, 
     @Query("SELECT t FROM ConnectionTool t WHERE t.connectionId = :connectionId AND t.deletedAt IS NULL")
     List<ConnectionTool> findActiveByConnectionId(@Param("connectionId") UUID connectionId);
 
+    @Query("SELECT t FROM ConnectionTool t WHERE t.connectionId IN :connectionIds AND t.deletedAt IS NULL")
+    List<ConnectionTool> findActiveByConnectionIdIn(@Param("connectionIds") Collection<UUID> connectionIds);
+
     @Query("""
             SELECT t FROM ConnectionTool t
             WHERE t.connectionId = :connectionId AND t.name = :name AND t.deletedAt IS NULL
