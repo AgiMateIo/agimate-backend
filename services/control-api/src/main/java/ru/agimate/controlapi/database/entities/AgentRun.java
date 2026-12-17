@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Generated;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Entity
+@DynamicUpdate
 @Table(name = "agent_runs", uniqueConstraints =
         @UniqueConstraint(name = "uq_agent_runs_trigger_log_id_agent_id",
                 columnNames = {"trigger_log_id", "agent_id"}))
