@@ -21,6 +21,7 @@ import ru.agimate.controlapi.database.enums.PlanChangeCause;
 import ru.agimate.controlapi.database.enums.PlanSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.projections.PlanAssignmentCountProjection;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
 import ru.agimate.controlapi.database.repositories.UserPlanChangeRepository;
@@ -691,8 +692,8 @@ class UsagePlanServiceTest {
         }
 
         @Test
-        @DisplayName("список читает лимиты всех планов одним запросом")
-        void listReadsAllLimitsInOneQuery() {
+        @DisplayName("список читает лимиты и назначения всех планов по одному запросу")
+        void listReadsAllLimitsAndCountsInOneQuery() {
             when(planRepository.findAll(Sort.by("code"))).thenReturn(List.of(
                     plan(FREE_ID, "free", "Free", true), plan(PRO_ID, "pro", "Pro", false)));
             when(limitRepository.findAllByPlanIdIn(any())).thenReturn(List.of(
@@ -701,8 +702,8 @@ class UsagePlanServiceTest {
                     cap(FREE_ID, UsageWindowKind.WEEK, "40", UsageResource.TOOL, null, null, null),
                     windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "250"),
                     windowLimit(PRO_ID, UsageWindowKind.WEEK, "5000")));
-            when(userPlanRepository.countByPlanId(FREE_ID)).thenReturn(0L);
-            when(userPlanRepository.countByPlanId(PRO_ID)).thenReturn(7L);
+            PlanAssignmentCountProjection proCount = count(PRO_ID, 7L);
+            when(userPlanRepository.countByPlanIdIn(any())).thenReturn(List.of(proCount));
 
             List<PlanView> views = service.list();
 
@@ -718,6 +719,42 @@ class UsagePlanServiceTest {
             ArgumentCaptor<Collection<UUID>> planIds = ArgumentCaptor.forClass(Collection.class);
             verify(limitRepository, times(1)).findAllByPlanIdIn(planIds.capture());
             assertEquals(Set.of(FREE_ID, PRO_ID), Set.copyOf(planIds.getValue()));
+            verify(userPlanRepository, times(1)).countByPlanIdIn(any());
+            verify(userPlanRepository, never()).countByPlanId(any());
+        }
+
+        @Test
+        @DisplayName("публичный список не считает назначения")
+        void publicListSkipsAssignmentCounts() {
+            when(planRepository.findAll(Sort.by("code"))).thenReturn(List.of(
+                    plan(PRO_ID, "pro", "Pro", false)));
+            when(limitRepository.findAllByPlanIdIn(any())).thenReturn(List.of(
+                    windowLimit(PRO_ID, UsageWindowKind.FIVE_HOURS, "250"),
+                    windowLimit(PRO_ID, UsageWindowKind.WEEK, "5000")));
+
+            List<PlanView> views = service.listWithoutAssignments();
+
+            assertEquals(1, views.size());
+            assertEquals(0L, views.get(0).assignments());
+            verify(userPlanRepository, never()).countByPlanIdIn(any());
+            verify(userPlanRepository, never()).countByPlanId(any());
+        }
+
+        @Test
+        @DisplayName("пустой список планов не ходит в лимиты и назначения")
+        void emptyListSkipsLimitAndCountQueries() {
+            when(planRepository.findAll(Sort.by("code"))).thenReturn(List.of());
+
+            assertTrue(service.list().isEmpty());
+            assertTrue(service.listWithoutAssignments().isEmpty());
+            verifyNoInteractions(limitRepository, userPlanRepository);
+        }
+
+        private static PlanAssignmentCountProjection count(UUID planId, long total) {
+            PlanAssignmentCountProjection projection = org.mockito.Mockito.mock(PlanAssignmentCountProjection.class);
+            when(projection.getPlanId()).thenReturn(planId);
+            when(projection.getPlanCount()).thenReturn(total);
+            return projection;
         }
     }
 

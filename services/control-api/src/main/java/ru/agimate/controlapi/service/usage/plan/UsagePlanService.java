@@ -15,6 +15,7 @@ import ru.agimate.controlapi.database.enums.PlanChangeCause;
 import ru.agimate.controlapi.database.enums.PlanSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.projections.PlanAssignmentCountProjection;
 import ru.agimate.controlapi.database.repositories.UsagePlanLimitRepository;
 import ru.agimate.controlapi.database.repositories.UsagePlanRepository;
 import ru.agimate.controlapi.database.repositories.UserPlanChangeRepository;
@@ -111,18 +112,35 @@ public class UsagePlanService {
 
     public List<PlanView> list() {
         List<UsagePlan> plans = planRepository.findAll(Sort.by("code"));
+        return views(plans, true);
+    }
+
+    /**
+     * All plans with limits and caps but without assignment counts — the public pricing page does not
+     * show them, and a count per plan would be an extra query per plan for nothing.
+     */
+    public List<PlanView> listWithoutAssignments() {
+        return views(planRepository.findAll(Sort.by("code")), false);
+    }
+
+    private List<PlanView> views(List<UsagePlan> plans, boolean withAssignments) {
         if (plans.isEmpty()) {
             return List.of();
         }
-        Map<UUID, List<UsagePlanLimit>> rowsByPlan = limitRepository
-                .findAllByPlanIdIn(plans.stream().map(UsagePlan::getId).toList())
+        List<UUID> planIds = plans.stream().map(UsagePlan::getId).toList();
+        Map<UUID, List<UsagePlanLimit>> rowsByPlan = limitRepository.findAllByPlanIdIn(planIds)
                 .stream()
                 .collect(Collectors.groupingBy(UsagePlanLimit::getPlanId));
+        Map<UUID, Long> assignmentsByPlan = withAssignments
+                ? userPlanRepository.countByPlanIdIn(planIds).stream()
+                        .collect(Collectors.toMap(PlanAssignmentCountProjection::getPlanId,
+                                PlanAssignmentCountProjection::getPlanCount))
+                : Map.of();
         return plans.stream()
                 .map(plan -> {
                     List<UsagePlanLimit> rows = rowsByPlan.getOrDefault(plan.getId(), List.of());
                     return new PlanView(plan, limitsOf(rows), capsOf(rows),
-                            userPlanRepository.countByPlanId(plan.getId()));
+                            assignmentsByPlan.getOrDefault(plan.getId(), 0L));
                 })
                 .toList();
     }

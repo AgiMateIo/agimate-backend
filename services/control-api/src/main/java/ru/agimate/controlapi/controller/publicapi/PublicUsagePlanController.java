@@ -34,7 +34,7 @@ public class PublicUsagePlanController {
     @Operation(summary = "Paid tariff plans")
     @GetMapping("/")
     public ResponseEntity<SuccessResponse<List<PublicUsagePlanResponse>>> list() {
-        List<PublicUsagePlanResponse> plans = usagePlanService.list().stream()
+        List<PublicUsagePlanResponse> plans = usagePlanService.listWithoutAssignments().stream()
                 .filter(view -> !view.plan().isSystem() && view.plan().isEnabled())
                 .map(PublicUsagePlanResponse::from)
                 .toList();

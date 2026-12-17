@@ -41,7 +41,7 @@ class PublicUsagePlanControllerTest {
                 .id(UUID.randomUUID()).code("free").name("Free").isSystem(true).build();
         UsagePlan pro = UsagePlan.builder()
                 .id(UUID.randomUUID()).code("pro").name("Pro").isSystem(false).build();
-        when(usagePlanService.list()).thenReturn(List.of(
+        when(usagePlanService.listWithoutAssignments()).thenReturn(List.of(
                 new PlanView(free, new PlanLimits(new BigDecimal("5"), new BigDecimal("100")),
                         List.of(), 0),
                 new PlanView(pro, new PlanLimits(new BigDecimal("250"), new BigDecimal("5000")),
@@ -70,7 +70,7 @@ class PublicUsagePlanControllerTest {
                 .enabled(false).build();
         UsagePlan system = UsagePlan.builder()
                 .id(UUID.randomUUID()).code("internal").name("Internal").isSystem(true).build();
-        when(usagePlanService.list()).thenReturn(List.of(
+        when(usagePlanService.listWithoutAssignments()).thenReturn(List.of(
                 new PlanView(disabled, new PlanLimits(new BigDecimal("5"), new BigDecimal("100")),
                         List.of(), 0),
                 new PlanView(system, new PlanLimits(new BigDecimal("5"), new BigDecimal("100")),
