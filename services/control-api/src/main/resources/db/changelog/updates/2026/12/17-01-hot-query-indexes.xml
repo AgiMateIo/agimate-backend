@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!--
+      Partial indexes for the hot read paths found by EXPLAIN on production: webchat listings,
+      the hourly uncharged-tool recovery scan, the per-second connector job claim, and the
+      status-filtered run queries plus the stuck-run sweeper. One changeset per table keeps each
+      SHARE lock to the build time of that table's indexes.
+      Predicate words: _visible = stream IS DISTINCT FROM 'progress',
+      _finished = finish_at IS NOT NULL, _due = status = 'PENDING' AND paused_at IS NULL,
+      _expired = status = 'RUNNING' AND paused_at IS NULL,
+      _in_flight = status IN ('ENQUEUED', 'RUNNING'), _running = status = 'RUNNING'.
+    -->
+    <changeSet id="add-webchat-message-indexes" author="agimate">
+        <sql>
+            -- Webchat listings filter by agent_id and order by id DESC; the unread count uses the
+            -- same predicate. Progress rows are never listed.
+            CREATE INDEX idx_webchat_messages_agent_id_id_visible
+                ON webchat_messages (agent_id, id DESC)
+                WHERE stream IS DISTINCT FROM 'progress';
+
+            CREATE INDEX idx_webchat_messages_session_id_id_visible
+                ON webchat_messages (session_id, id DESC)
+                WHERE stream IS DISTINCT FROM 'progress';
+        </sql>
+    </changeSet>
+
+    <changeSet id="add-tool-call-finish-index" author="agimate">
+        <sql>
+            -- UsageReconciliationTask scans uncharged tool calls by finish_at once an hour.
+            CREATE INDEX idx_tool_call_logs_finish_at_finished
+                ON tool_call_logs (finish_at)
+                WHERE finish_at IS NOT NULL;
+        </sql>
+    </changeSet>
+
+    <changeSet id="add-connector-job-claim-indexes" author="agimate">
+        <sql>
+            -- ConnectorJobScheduler claims due PENDING and expired RUNNING jobs every second.
+            -- Two narrow partial indexes instead of the broad ready index: the RUNNING branch has
+            -- lease_until leading rather than filtering every row. The old ready index stays until
+            -- the new BitmapOr plan is verified on production.
+            CREATE INDEX idx_connector_jobs_next_run_at_due
+                ON connector_jobs (next_run_at NULLS FIRST)
+                WHERE status = 'PENDING' AND paused_at IS NULL;
+
+            CREATE INDEX idx_connector_jobs_lease_until_expired
+                ON connector_jobs (lease_until)
+                WHERE status = 'RUNNING' AND paused_at IS NULL;
+        </sql>
+    </changeSet>
+
+    <changeSet id="add-agent-run-status-indexes" author="agimate">
+        <sql>
+            -- Live runs of a session (steering, cancellation, running-id lookups, busy checks)
+            -- and the minute sweeper over RUNNING runs.
+            CREATE INDEX idx_agent_runs_session_id_created_at_in_flight
+                ON agent_runs (session_id, created_at)
+                WHERE status IN ('ENQUEUED', 'RUNNING');
+
+            CREATE INDEX idx_agent_runs_last_activity_at_running
+                ON agent_runs (last_activity_at)
+                WHERE status = 'RUNNING';
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
