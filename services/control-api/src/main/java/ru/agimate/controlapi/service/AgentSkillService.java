@@ -846,7 +846,8 @@ public class AgentSkillService {
     }
 
     /** What the statuses need beyond the resolution: the user's connections to offer, the catalogue for names. */
-    private record StatusContext(UUID agentId, Map<String, List<Connection>> userByCode, Map<String, Connector> catalogue) {
+    private record StatusContext(Map<String, List<Connection>> userByCode,
+                                 Map<String, Connector> catalogue, SkillPolicySync.View policies) {
     }
 
     private StatusContext statusContext(UUID userId, UUID agentId) {
@@ -854,7 +855,7 @@ public class AgentSkillService {
         for (Connection connection : connectionRepository.findByUserIdNotDeleted(userId)) {
             userByCode.computeIfAbsent(connection.getConnectorCode(), k -> new ArrayList<>()).add(connection);
         }
-        return new StatusContext(agentId, userByCode, catalogue());
+        return new StatusContext(userByCode, catalogue(), policySync.view(agentId));
     }
 
     /**
@@ -900,7 +901,7 @@ public class AgentSkillService {
                     satisfied,
                     SkillPolicySync.desired(requirement),
                     satisfied && requirement.hasRules()
-                            ? policySync.conflicts(context.agentId(), connectionId, skill.getId(), requirement)
+                            ? context.policies().conflicts(connectionId, skill.getId(), requirement)
                             : List.of()));
         }
         return statuses;

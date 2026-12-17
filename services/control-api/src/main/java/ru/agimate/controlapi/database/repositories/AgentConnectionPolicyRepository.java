@@ -9,6 +9,7 @@ import ru.agimate.controlapi.database.entities.AgentConnectionPolicy;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +40,14 @@ public interface AgentConnectionPolicyRepository extends JpaRepository<AgentConn
             ORDER BY p.kind, p.name NULLS FIRST
             """)
     List<AgentConnectionPolicy> findActiveByAgentConnectionId(@Param("agentConnectionId") UUID agentConnectionId);
+
+    @Query("""
+            SELECT p FROM AgentConnectionPolicy p
+            WHERE p.agentConnectionId IN :agentConnectionIds AND p.deletedAt IS NULL
+            ORDER BY p.kind, p.name NULLS FIRST
+            """)
+    List<AgentConnectionPolicy> findActiveByAgentConnectionIdIn(
+            @Param("agentConnectionIds") Collection<UUID> agentConnectionIds);
 
     @Query("""
             SELECT p FROM AgentConnectionPolicy p

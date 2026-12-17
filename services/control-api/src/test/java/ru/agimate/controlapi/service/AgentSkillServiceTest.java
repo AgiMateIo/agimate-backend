@@ -18,7 +18,9 @@ import ru.agimate.controlapi.controller.manage.dto.AgentSkillResponse;
 import ru.agimate.controlapi.controller.manage.dto.SkillConnectorStatus;
 import ru.agimate.controlapi.controller.manage.dto.SkillBindingPlanResponse;
 import ru.agimate.controlapi.connectors.core.IntegrationConnectorHandler;
+import ru.agimate.controlapi.abac.AccessEffect;
 import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.AgentConnectionPolicy;
 import ru.agimate.controlapi.database.entities.AgentSkill;
 import ru.agimate.controlapi.database.entities.AgentSkillConnection;
 import ru.agimate.controlapi.database.entities.Connection;
@@ -28,6 +30,7 @@ import ru.agimate.controlapi.database.entities.Skill;
 import ru.agimate.controlapi.database.enums.ConnectionAuthStatus;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.Disclosure;
+import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.enums.SkillUpdatedBy;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillConnectionRepository;
@@ -137,7 +140,7 @@ class AgentSkillServiceTest {
         when(connectorRepository.findAll()).thenReturn(List.of());
         when(connectorRegistry.findIntegrationHandler(any())).thenReturn(Optional.empty());
         when(policySync.apply(any(), any(), any(), any())).thenReturn(List.of());
-        when(policySync.conflicts(any(), any(), any(), any())).thenReturn(List.of());
+        when(policySync.view(AGENT_ID)).thenReturn(new SkillPolicySync.View(Map.of()));
     }
 
     private void skill(String... connectorCodes) {
@@ -833,7 +836,10 @@ class AgentSkillServiceTest {
             when(agentSkillConnectionRepository.findByAgentSkillIdIn(anyList())).thenReturn(List.of(
                     AgentSkillConnection.builder().agentSkillId(AGENT_SKILL_ID).connectorKey("telegram")
                             .connectionId(TELEGRAM_ID).build()));
-            when(policySync.conflicts(AGENT_ID, TELEGRAM_ID, SKILL_ID, withRules)).thenReturn(List.of("TOOL/send_photo"));
+            when(policySync.view(AGENT_ID)).thenReturn(new SkillPolicySync.View(Map.of(TELEGRAM_ID,
+                    List.of(AgentConnectionPolicy.builder()
+                            .id(UUID.randomUUID()).agentConnectionId(UUID.randomUUID())
+                            .kind(PolicyKind.TOOL).name("send_photo").effect(AccessEffect.DENY).build()))));
 
             AgentSkillResponse response = service.create(AGENT_ID, SKILL_ID, USER_ID, Map.of("telegram", TELEGRAM_ID), null);
 

@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * The access rules a skill declares, materialised as {@code agent_connection_policies} rows on the
@@ -89,8 +90,50 @@ public class SkillPolicySync {
      */
     public List<String> conflicts(UUID agentId, UUID connectionId, UUID skillId, ConnectorRequirement requirement) {
         return binding(agentId, connectionId)
-                .map(binding -> diff(binding, skillId, desired(requirement)).conflicts())
+                .map(binding -> conflictRows(policyRepository.findActiveByAgentConnectionId(binding.getId()),
+                        skillId, requirement))
                 .orElse(List.of());
+    }
+
+    /**
+     * The agent's active bindings and their policies in two queries — for listings that ask conflicts
+     * for every requirement of every skill and must not re-read both tables per requirement.
+     */
+    public View view(UUID agentId) {
+        List<AgentConnection> bindings = agentConnectionRepository.findActiveByAgentId(agentId);
+        if (bindings.isEmpty()) {
+            return new View(Map.of());
+        }
+        Map<UUID, List<AgentConnectionPolicy>> byBinding = policyRepository
+                .findActiveByAgentConnectionIdIn(bindings.stream().map(AgentConnection::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(AgentConnectionPolicy::getAgentConnectionId));
+        Map<UUID, List<AgentConnectionPolicy>> byConnection = new HashMap<>();
+        for (AgentConnection binding : bindings) {
+            byConnection.put(binding.getConnectionId(),
+                    byBinding.getOrDefault(binding.getId(), List.of()));
+        }
+        return new View(byConnection);
+    }
+
+    /** Prefetched policies keyed by connection id; conflicts are computed in memory. */
+    public record View(Map<UUID, List<AgentConnectionPolicy>> policiesByConnection) {
+
+        public List<String> conflicts(UUID connectionId, UUID skillId, ConnectorRequirement requirement) {
+            if (connectionId == null) {
+                return List.of();
+            }
+            List<AgentConnectionPolicy> existing = policiesByConnection.get(connectionId);
+            if (existing == null) {
+                return List.of();
+            }
+            return conflictRows(existing, skillId, requirement);
+        }
+    }
+
+    private static List<String> conflictRows(List<AgentConnectionPolicy> existing, UUID skillId,
+                                             ConnectorRequirement requirement) {
+        return diff(existing, skillId, desired(requirement)).conflicts();
     }
 
     /**
@@ -105,7 +148,8 @@ public class SkillPolicySync {
         if (binding.isEmpty()) {
             return List.of();
         }
-        Diff diff = diff(binding.get(), skillId, desired(requirement));
+        Diff diff = diff(policyRepository.findActiveByAgentConnectionId(binding.get().getId()),
+                skillId, desired(requirement));
         String source = source(skillId);
         LocalDateTime now = LocalDateTime.now();
         for (DesiredPolicy row : diff.toCreate()) {
@@ -180,10 +224,10 @@ public class SkillPolicySync {
      * else's — conflict, even when it says the same thing, so that the dependence of one skill on
      * another's row is visible at bind time rather than when that other skill is unbound.
      */
-    private Diff diff(AgentConnection binding, UUID skillId, List<DesiredPolicy> desired) {
+    private static Diff diff(List<AgentConnectionPolicy> existingRows, UUID skillId, List<DesiredPolicy> desired) {
         String source = source(skillId);
         Map<PolicyKey, AgentConnectionPolicy> existing = new HashMap<>();
-        for (AgentConnectionPolicy policy : policyRepository.findActiveByAgentConnectionId(binding.getId())) {
+        for (AgentConnectionPolicy policy : existingRows) {
             existing.put(new PolicyKey(policy.getKind(), policy.getName()), policy);
         }
         List<DesiredPolicy> toCreate = new ArrayList<>();

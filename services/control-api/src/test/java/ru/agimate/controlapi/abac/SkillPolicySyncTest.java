@@ -69,6 +69,68 @@ class SkillPolicySyncTest {
     }
 
     @Nested
+    @DisplayName("view — конфликты для листинга одним префетчем")
+    class View {
+
+        @Test
+        @DisplayName("читает привязки и политики двумя запросами и считает конфликты в памяти")
+        void prefetchesPoliciesOnceAndComputesConflicts() {
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().id(BINDING_ID).agentId(AGENT_ID)
+                            .connectionId(CONNECTION_ID).build()));
+            AgentConnectionPolicy foreign = existing(null, AccessEffect.DENY, null);
+            when(policyRepository.findActiveByAgentConnectionIdIn(List.of(BINDING_ID)))
+                    .thenReturn(List.of(foreign));
+
+            SkillPolicySync.View view = sync.view(AGENT_ID);
+
+            assertEquals(List.of("TOOL/*"), view.conflicts(CONNECTION_ID, SKILL_ID, allowList));
+            assertEquals(List.of(), view.conflicts(UUID.randomUUID(), SKILL_ID, allowList));
+            verify(agentConnectionRepository).findActiveByAgentId(AGENT_ID);
+            verify(policyRepository).findActiveByAgentConnectionIdIn(List.of(BINDING_ID));
+            verify(policyRepository, never()).findActiveByAgentConnectionId(BINDING_ID);
+        }
+
+        @Test
+        @DisplayName("свои строки навыка не конфликт, все привязки читаются одним IN-запросом")
+        void ownRowsAreNotConflictsAndMultipleBindingsAreBatched() {
+            UUID otherConnectionId = UUID.randomUUID();
+            UUID otherBindingId = UUID.randomUUID();
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().id(BINDING_ID).agentId(AGENT_ID)
+                            .connectionId(CONNECTION_ID).build(),
+                    AgentConnection.builder().id(otherBindingId).agentId(AGENT_ID)
+                            .connectionId(otherConnectionId).build()));
+            String own = SkillPolicySync.source(SKILL_ID);
+            AgentConnectionPolicy wildcardOwn = existing(null, AccessEffect.DENY, own);
+            AgentConnectionPolicy queryOwn = existing("query-docs", AccessEffect.ALLOW, own);
+            AgentConnectionPolicy createOwn = existing("create_issue", AccessEffect.ALLOW, own);
+            AgentConnectionPolicy otherForeign = AgentConnectionPolicy.builder()
+                    .id(UUID.randomUUID()).agentConnectionId(otherBindingId)
+                    .kind(PolicyKind.TOOL).name(null).effect(AccessEffect.DENY).build();
+            when(policyRepository.findActiveByAgentConnectionIdIn(List.of(BINDING_ID, otherBindingId)))
+                    .thenReturn(List.of(wildcardOwn, queryOwn, createOwn, otherForeign));
+
+            SkillPolicySync.View view = sync.view(AGENT_ID);
+
+            assertEquals(List.of(), view.conflicts(CONNECTION_ID, SKILL_ID, allowList));
+            assertEquals(List.of("TOOL/*"), view.conflicts(otherConnectionId, SKILL_ID, allowList));
+            verify(policyRepository).findActiveByAgentConnectionIdIn(List.of(BINDING_ID, otherBindingId));
+        }
+
+        @Test
+        @DisplayName("без активных привязок — пустой view и без запроса политик")
+        void noBindingsNoPolicyQuery() {
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of());
+
+            SkillPolicySync.View view = sync.view(AGENT_ID);
+
+            assertEquals(List.of(), view.conflicts(CONNECTION_ID, SKILL_ID, allowList));
+            verify(policyRepository, never()).findActiveByAgentConnectionIdIn(any());
+        }
+    }
+
+    @Nested
     @DisplayName("перевод объявления в строки")
     class Desired {
 
