@@ -25,6 +25,7 @@ import ru.agimate.controlapi.database.enums.ChannelSessionMessageKind;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
+import ru.agimate.controlapi.database.projections.AgentLlmAccess;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderRepository;
@@ -165,11 +166,8 @@ class AgentContextGrpcServiceTest {
         private final UUID userId = UUID.randomUUID();
 
         private void stubAgent(LlmSource source) {
-            Agent agent = new Agent();
-            agent.setId(agentId);
-            agent.setUserId(userId);
-            agent.setLlmSource(source);
-            when(agentRepository.findById(agentId)).thenReturn(Optional.of(agent));
+            when(agentRepository.findAccessById(agentId))
+                    .thenReturn(Optional.of(new AgentLlmAccess(userId, source)));
         }
 
         private LlmProvider platformProvider() {
@@ -210,6 +208,8 @@ class AgentContextGrpcServiceTest {
             assertEquals("gpt-5-mini", creds.getModel());
             assertEquals("sk-platform-key", creds.getApiKey());
             assertEquals(platform.getId().toString(), creds.getProviderId());
+            verify(agentRepository).findAccessById(agentId);
+            verify(agentRepository, never()).findById(any());
         }
 
         @Test
@@ -222,6 +222,18 @@ class AgentContextGrpcServiceTest {
             StatusRuntimeException error = assertThrows(StatusRuntimeException.class,
                     () -> callGetLlmCredentials(agentId));
             assertEquals(Status.Code.NOT_FOUND, error.getStatus().getCode());
+        }
+
+        @Test
+        @DisplayName("неизвестный агент → NOT_FOUND с прежним текстом")
+        void unknownAgentIsNotFound() {
+            when(agentRepository.findAccessById(agentId)).thenReturn(Optional.empty());
+
+            StatusRuntimeException error = assertThrows(StatusRuntimeException.class,
+                    () -> callGetLlmCredentials(agentId));
+            assertEquals(Status.Code.NOT_FOUND, error.getStatus().getCode());
+            assertEquals("Agent not found: " + agentId, error.getStatus().getDescription());
+            verify(agentRepository, never()).findById(any());
         }
 
         @Test
@@ -239,7 +251,7 @@ class AgentContextGrpcServiceTest {
                     .providerType(LlmProviderType.OPENAI)
                     .enabled(true)
                     .build();
-            when(agentLlmRepository.findAllByAgentIdAndPurposeOrderByPriorityAsc(agentId, LlmPurpose.CHAT))
+            when(agentLlmRepository.findAllByAgentIdOrderByPurposeAscPriorityAsc(agentId))
                     .thenReturn(List.of(binding));
             when(llmProviderRepository.findAllByIdIn(List.of(providerId))).thenReturn(List.of(provider));
             when(llmProviderService.decryptApiKey(provider)).thenReturn("sk-user-key");
@@ -249,6 +261,9 @@ class AgentContextGrpcServiceTest {
             assertEquals("user-model", creds.getModel());
             assertEquals("sk-user-key", creds.getApiKey());
             verify(platformLlmRepository, never()).findAllByPurposeOrderByPriorityAsc(any());
+            verify(agentLlmRepository, never())
+                    .findAllByAgentIdAndPurposeOrderByPriorityAsc(any(), any());
+            verify(agentRepository, never()).findById(any());
         }
 
         @Test

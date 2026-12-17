@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.enums.ContentLanguage;
+import ru.agimate.controlapi.database.projections.AgentLlmAccess;
 
 import java.util.List;
 import java.util.Optional;
@@ -15,6 +16,17 @@ import java.util.UUID;
 public interface AgentRepository extends JpaRepository<Agent, UUID> {
 
     Optional<Agent> findByKeyId(String keyId);
+
+    /**
+     * The credentials path's narrow read of the owner and the payment source; deleted rows are hidden
+     * by the entity's {@code @SQLRestriction}.
+     */
+    @Query("""
+            SELECT new ru.agimate.controlapi.database.projections.AgentLlmAccess(a.userId, a.llmSource)
+            FROM Agent a
+            WHERE a.id = :id
+            """)
+    Optional<AgentLlmAccess> findAccessById(@Param("id") UUID id);
 
     /**
      * Agents created from a preset before it had a greeting or starters, still lacking either — the ones

@@ -3,8 +3,8 @@ package ru.agimate.controlapi.service.llm;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentLlm;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmProviderModel;
@@ -12,6 +12,8 @@ import ru.agimate.controlapi.database.entities.PlatformLlm;
 import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
+import ru.agimate.controlapi.database.projections.AgentLlmAccess;
+import ru.agimate.controlapi.database.projections.LlmModelRow;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
@@ -21,10 +23,12 @@ import ru.agimate.controlapi.service.LlmProviderService;
 import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -49,9 +53,13 @@ import java.util.stream.Collectors;
  * providers. A BYOK agent with no CHAT binding is a configured state that answers a clear refusal,
  * not a reason to fall back.
  *
- * <p>Not {@code @Transactional}: it only reads by id, so it needs no transaction of its own. The key is
- * decrypted at call time and leaves only inside the return value — the caller must not persist it
- * (into DBOS checkpoints included).
+ * <p>The chain is planned first and its registry rows are then read in one batch query for the union
+ * of enabled-provider pairs (see {@link #loadRows}); the chain itself is rebuilt on every call, with
+ * no cache. Each entry point runs in one read-only transaction, so the chain's reads share a
+ * connection and {@link PlanQuotaEnforcer} joins it. {@code noRollbackFor}: an exhausted plan is
+ * expected control flow, not a database failure, and would otherwise mark that transaction
+ * rollback-only. The key is decrypted at call time and leaves only inside the return value — the
+ * caller must not persist it (into DBOS checkpoints included).
  */
 @Component
 @RequiredArgsConstructor
@@ -84,7 +92,8 @@ public class LlmCredentialsResolver {
      * {@code llm_model_defaults} fallback merged in at write time); an empty list means the model is
      * unknown to the registry — «not declared», never «cannot». {@code modelMetadata} is that row's raw
      * listing entry, in the provider's own shape: only a transport built for that provider may read it,
-     * and only it knows what the shape means.
+     * and only it knows what the shape means. It is loaded for the single picked model of a media
+     * purpose and is always empty for text purposes ({@code CHAT}/{@code ROUTINE}), which never read it.
      *
      * @param platformFallback {@code true} — the agent is on the platform source, so the platform pays
      */
@@ -100,6 +109,17 @@ public class LlmCredentialsResolver {
     }
 
     /**
+     * Resolves the purpose for a caller that carries no owner: the plan check uses the agent's own
+     * {@code user_id}, read together with its payment source.
+     */
+    @Transactional(readOnly = true, noRollbackFor = QuotaExceededException.class)
+    public ResolvedLlm resolveFor(UUID agentId, LlmPurpose purpose) {
+        AgentLlmAccess access = agentRepository.findAccessById(agentId)
+                .orElseThrow(() -> new NotFoundStatusException("Agent not found: " + agentId));
+        return resolve(agentId, access.userId(), purpose, access.llmSource());
+    }
+
+    /**
      * The model of a purpose — the first eligible binding of its chain. The chain is rebuilt before
      * every call, so a model may change mid-run when the current binding stops being eligible; that is
      * accepted, a dead binding being worse than a cold prompt cache.
@@ -110,18 +130,24 @@ public class LlmCredentialsResolver {
      * @throws NoCapableModelException      media: nothing eligible (its text is shown to the agent)
      * @throws NotFoundStatusException      CHAT/ROUTINE: nothing eligible (the worker shows its own text)
      */
+    @Transactional(readOnly = true, noRollbackFor = QuotaExceededException.class)
     public ResolvedLlm resolveFor(UUID agentId, UUID userId, LlmPurpose purpose) {
-        Agent agent = agentRepository.findById(agentId)
+        AgentLlmAccess access = agentRepository.findAccessById(agentId)
                 .orElseThrow(() -> new NotFoundStatusException("Agent not found"));
+        return resolve(agentId, userId, purpose, access.llmSource());
+    }
+
+    private ResolvedLlm resolve(UUID agentId, UUID userId, LlmPurpose purpose, LlmSource source) {
         // The platform pays for the whole purpose chain, so the user's plan is checked once, before
         // any candidate: an exhausted plan fails the whole call, not one binding. BYOK never checks
         // it — the agent's own keys are not the platform's budget.
-        if (agent.getLlmSource() == LlmSource.PLATFORM) {
+        if (source == LlmSource.PLATFORM) {
             planEnforcer.checkLlm(userId, purpose);
         }
-        Chain chain = chainFor(agent, purpose);
-        Candidate pick = firstEligible(chain, purpose, agentId, agent.getLlmSource());
-        return toResolved(pick, purpose, agent.getLlmSource());
+        Chain chain = chainFor(agentId, source, purpose);
+        Map<ModelKey, LlmModelRow> rows = loadRows(chain);
+        Pick pick = firstEligible(chain, rows, purpose, agentId, source);
+        return toResolved(pick, purpose, source);
     }
 
     // ---- the chain -------------------------------------------------------------------------
@@ -130,8 +156,16 @@ public class LlmCredentialsResolver {
     private record Chain(List<Candidate> candidates, List<String> misses) {
     }
 
-    /** A model to try together with its registry row, read once and carried to the end. */
-    private record Candidate(LlmProvider provider, String model, LlmProviderModel row) {
+    /** A model to try before its registry row is attached from the batch lookup. */
+    private record Candidate(LlmProvider provider, String model) {
+    }
+
+    /** The picked candidate with its registry row (absent when the model is unknown to the registry). */
+    private record Pick(LlmProvider provider, String model, LlmModelRow row) {
+    }
+
+    /** Registry rows are unique per (provider, model); models collide across providers. */
+    private record ModelKey(UUID providerId, String model) {
     }
 
     /**
@@ -139,10 +173,10 @@ public class LlmCredentialsResolver {
      * platform chains; {@code BYOK} reads only the agent's own bindings and its chat providers'
      * purpose lists. The two never mix.
      */
-    private Chain chainFor(Agent agent, LlmPurpose purpose) {
-        return agent.getLlmSource() == LlmSource.PLATFORM
+    private Chain chainFor(UUID agentId, LlmSource source, LlmPurpose purpose) {
+        return source == LlmSource.PLATFORM
                 ? platformChain(purpose)
-                : byokChain(agent.getId(), purpose);
+                : byokChain(agentId, purpose);
     }
 
     /**
@@ -151,72 +185,96 @@ public class LlmCredentialsResolver {
      */
     private Chain platformChain(LlmPurpose purpose) {
         if (purpose == LlmPurpose.ROUTINE) {
-            Chain routine = platformCandidates(LlmPurpose.ROUTINE);
-            Chain chat = platformCandidates(LlmPurpose.CHAT);
+            List<PlatformLlm> routineRows = platformRows(LlmPurpose.ROUTINE);
+            List<PlatformLlm> chatRows = platformRows(LlmPurpose.CHAT);
+            // One provider read serves both chains; routine candidates stay before chat candidates.
+            Map<UUID, LlmProvider> providers =
+                    providersById(providerIds(concat(routineRows, chatRows)));
+            Chain routine = platformCandidates(routineRows, LlmPurpose.ROUTINE, providers);
+            Chain chat = platformCandidates(chatRows, LlmPurpose.CHAT, providers);
             return new Chain(concat(routine.candidates(), chat.candidates()),
                     concat(routine.misses(), chat.misses()));
         }
-        return platformCandidates(purpose);
+        List<PlatformLlm> rows = platformRows(purpose);
+        Map<UUID, LlmProvider> providers = providersById(providerIds(rows));
+        return platformCandidates(rows, purpose, providers);
     }
 
-    /** The platform purpose's rows, each paired with its provider and registry row. */
-    private Chain platformCandidates(LlmPurpose purpose) {
-        List<PlatformLlm> rows = platformLlmRepository.findAllByPurposeOrderByPriorityAsc(purpose);
+    private List<PlatformLlm> platformRows(LlmPurpose purpose) {
+        return platformLlmRepository.findAllByPurposeOrderByPriorityAsc(purpose);
+    }
+
+    private static List<UUID> providerIds(List<PlatformLlm> rows) {
+        return rows.stream().map(PlatformLlm::getLlmProviderId).toList();
+    }
+
+    /** The platform purpose's rows, each paired with its provider; registry rows come in the batch. */
+    private Chain platformCandidates(List<PlatformLlm> rows, LlmPurpose purpose,
+                                     Map<UUID, LlmProvider> providersById) {
         if (rows.isEmpty()) {
             return new Chain(List.of(), List.of("the platform declares no " + purpose + " models"));
         }
-        Map<UUID, LlmProvider> providersById = providersByIdPlatformRows(rows);
         List<Candidate> candidates = new ArrayList<>(rows.size());
         for (PlatformLlm row : rows) {
             LlmProvider provider = providersById.get(row.getLlmProviderId());
             if (provider == null) {
                 continue;
             }
-            // A disabled provider is skipped by eligibility before anything else — its registry row
-            // would be read only to be discarded.
-            LlmProviderModel modelRow = provider.isEnabled()
-                    ? llmProviderModelRepository
-                            .findByLlmProviderIdAndModel(provider.getId(), row.getModel())
-                            .orElse(null)
-                    : null;
-            candidates.add(new Candidate(provider, row.getModel(), modelRow));
+            candidates.add(new Candidate(provider, row.getModel()));
         }
         return new Chain(candidates, List.of());
     }
 
     private Chain byokChain(UUID agentId, LlmPurpose purpose) {
-        List<AgentLlm> explicit = bindings(agentId, purpose);
+        Map<LlmPurpose, List<AgentLlm>> bindings = bindingsByPurpose(agentId);
+        List<AgentLlm> explicit = bindings.getOrDefault(purpose, List.of());
         if (!explicit.isEmpty()) {
-            return new Chain(explicitCandidates(explicit), List.of());
+            return new Chain(explicitCandidates(explicit, providersOfBindings(explicit)), List.of());
         }
         return switch (purpose) {
             case CHAT -> new Chain(List.of(),
                     List.of("the agent runs on BYOK and has no CHAT binding"));
-            case ROUTINE -> byokRoutineChain(agentId);
-            default -> byokMediaChain(agentId, purpose);
+            case ROUTINE -> byokRoutineChain(bindings);
+            default -> byokMediaChain(bindings, purpose);
         };
     }
 
-    private Chain byokRoutineChain(UUID agentId) {
-        List<AgentLlm> chatBindings = bindings(agentId, LlmPurpose.CHAT);
-        Chain lists = providerLists(chatProviders(chatBindings), LlmPurpose.ROUTINE);
+    /** All of the agent's bindings in one read, split by purpose in memory; priority order is kept. */
+    private Map<LlmPurpose, List<AgentLlm>> bindingsByPurpose(UUID agentId) {
+        return agentLlmRepository.findAllByAgentIdOrderByPurposeAscPriorityAsc(agentId).stream()
+                .collect(Collectors.groupingBy(AgentLlm::getPurpose));
+    }
+
+    private Chain byokRoutineChain(Map<LlmPurpose, List<AgentLlm>> bindings) {
+        List<AgentLlm> chatBindings = bindings.getOrDefault(LlmPurpose.CHAT, List.of());
+        Map<UUID, LlmProvider> providers = providersOfBindings(chatBindings);
+        Chain lists = providerLists(chatProviders(chatBindings, providers), LlmPurpose.ROUTINE);
         // The chore falls back to the model the agent already talks through — the platform is not
         // appended behind an agent that brought its own keys.
-        Chain chat = new Chain(explicitCandidates(chatBindings), List.of());
+        Chain chat = new Chain(explicitCandidates(chatBindings, providers), List.of());
         return new Chain(concat(lists.candidates(), chat.candidates()),
                 concat(lists.misses(), chat.misses()));
     }
 
-    private Chain byokMediaChain(UUID agentId, LlmPurpose purpose) {
-        return providerLists(chatProviders(bindings(agentId, LlmPurpose.CHAT)), purpose);
+    private Chain byokMediaChain(Map<LlmPurpose, List<AgentLlm>> bindings, LlmPurpose purpose) {
+        List<AgentLlm> chatBindings = bindings.getOrDefault(LlmPurpose.CHAT, List.of());
+        Map<UUID, LlmProvider> providers = providersOfBindings(chatBindings);
+        return providerLists(chatProviders(chatBindings, providers), purpose);
     }
 
     /**
      * The providers of the agent's chat chain, enabled and in binding order. No chat bindings means no
      * chat providers: under BYOK the platform never steps in.
      */
-    private List<LlmProvider> chatProviders(List<AgentLlm> chatBindings) {
-        return providersInOrder(chatBindings).stream().filter(LlmProvider::isEnabled).toList();
+    private static List<LlmProvider> chatProviders(List<AgentLlm> chatBindings,
+                                                   Map<UUID, LlmProvider> providersById) {
+        return chatBindings.stream()
+                .map(AgentLlm::getLlmProviderId)
+                .distinct()
+                .map(providersById::get)
+                .filter(Objects::nonNull)
+                .filter(LlmProvider::isEnabled)
+                .toList();
     }
 
     /**
@@ -233,62 +291,58 @@ public class LlmCredentialsResolver {
                 misses.add(miss(provider, purpose));
                 continue;
             }
-            Map<String, LlmProviderModel> registry = registryOf(provider);
             for (String model : declared.get()) {
-                candidates.add(new Candidate(provider, model, registry.get(model)));
+                candidates.add(new Candidate(provider, model));
             }
         }
         return new Chain(candidates, misses);
     }
 
-    /** The bound model plus its registry row — each binding names one model, so it is a direct lookup. */
-    private List<Candidate> explicitCandidates(List<AgentLlm> bindings) {
+    /** The bound models in binding order; each binding names one model and its provider. */
+    private List<Candidate> explicitCandidates(List<AgentLlm> bindings,
+                                               Map<UUID, LlmProvider> providersById) {
         List<Candidate> result = new ArrayList<>(bindings.size());
-        Map<UUID, LlmProvider> byId = providersById(bindings);
         for (AgentLlm binding : bindings) {
-            LlmProvider provider = byId.get(binding.getLlmProviderId());
+            LlmProvider provider = providersById.get(binding.getLlmProviderId());
             if (provider == null) {
                 continue;
             }
-            LlmProviderModel row = provider.isEnabled()
-                    ? llmProviderModelRepository
-                            .findByLlmProviderIdAndModel(provider.getId(), binding.getModel())
-                            .orElse(null)
-                    : null;
-            result.add(new Candidate(provider, binding.getModel(), row));
+            result.add(new Candidate(provider, binding.getModel()));
         }
         return result;
     }
 
-    private List<AgentLlm> bindings(UUID agentId, LlmPurpose purpose) {
-        return agentLlmRepository.findAllByAgentIdAndPurposeOrderByPriorityAsc(agentId, purpose);
+    private Map<UUID, LlmProvider> providersOfBindings(List<AgentLlm> bindings) {
+        return providersById(bindings.stream().map(AgentLlm::getLlmProviderId).toList());
     }
 
-    private Map<UUID, LlmProvider> providersById(List<AgentLlm> bindings) {
-        List<UUID> ids = bindings.stream().map(AgentLlm::getLlmProviderId).distinct().toList();
-        return llmProviderRepository.findAllByIdIn(ids).stream()
+    private Map<UUID, LlmProvider> providersById(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return llmProviderRepository.findAllByIdIn(ids.stream().distinct().toList()).stream()
                 .collect(Collectors.toMap(LlmProvider::getId, Function.identity()));
     }
 
-    private Map<UUID, LlmProvider> providersByIdPlatformRows(List<PlatformLlm> bindings) {
-        List<UUID> ids = bindings.stream().map(PlatformLlm::getLlmProviderId).distinct().toList();
-        return llmProviderRepository.findAllByIdIn(ids).stream()
-                .collect(Collectors.toMap(LlmProvider::getId, Function.identity()));
-    }
-
-    private List<LlmProvider> providersInOrder(List<AgentLlm> bindings) {
-        Map<UUID, LlmProvider> byId = providersById(bindings);
-        return bindings.stream()
-                .map(AgentLlm::getLlmProviderId)
-                .distinct()
-                .map(byId::get)
-                .filter(Objects::nonNull)
-                .toList();
-    }
-
-    private Map<String, LlmProviderModel> registryOf(LlmProvider provider) {
-        return llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()).stream()
-                .collect(Collectors.toMap(LlmProviderModel::getModel, Function.identity()));
+    /**
+     * One batch read for every enabled-provider model the chain can ask for. A disabled provider's
+     * row would be discarded by eligibility anyway, so its pairs are neither requested nor attached.
+     * Models collide across providers, hence the pair key.
+     */
+    private Map<ModelKey, LlmModelRow> loadRows(Chain chain) {
+        Set<ModelKey> keys = chain.candidates().stream()
+                .filter(candidate -> candidate.provider().isEnabled())
+                .map(candidate -> new ModelKey(candidate.provider().getId(), candidate.model()))
+                .collect(Collectors.toSet());
+        if (keys.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> providerIds = keys.stream().map(ModelKey::providerId).distinct().toList();
+        List<String> models = keys.stream().map(ModelKey::model).distinct().toList();
+        return llmProviderModelRepository.findRowsForCandidates(providerIds, models).stream()
+                .collect(Collectors.toMap(
+                        row -> new ModelKey(row.llmProviderId(), row.model()),
+                        Function.identity()));
     }
 
     // ---- eligibility -----------------------------------------------------------------------
@@ -299,8 +353,8 @@ public class LlmCredentialsResolver {
      * all providers off → {@code FAILED_PRECONDITION}, everything else → the media text or
      * {@code NOT_FOUND}.
      */
-    private Candidate firstEligible(Chain chain, LlmPurpose purpose, UUID agentId,
-                                    LlmSource source) {
+    private Pick firstEligible(Chain chain, Map<ModelKey, LlmModelRow> rows, LlmPurpose purpose,
+                               UUID agentId, LlmSource source) {
         List<String> reasons = new ArrayList<>(chain.misses());
         int disabled = 0;
         List<Candidate> candidates = chain.candidates();
@@ -311,16 +365,17 @@ public class LlmCredentialsResolver {
                 disabled++;
                 continue;
             }
-            if (isGone(candidate.row())) {
+            LlmModelRow row = rows.get(new ModelKey(provider.getId(), candidate.model()));
+            if (isGone(row)) {
                 reasons.add("model '" + candidate.model() + "' of provider '" + provider.getName()
                         + "' is no longer listed");
                 continue;
             }
-            if (!supportsPurpose(candidate.row(), purpose)) {
-                reasons.add(modalityMiss(candidate, purpose));
+            if (!supportsPurpose(row, purpose)) {
+                reasons.add(modalityMiss(candidate, row, purpose));
                 continue;
             }
-            return candidate;
+            return new Pick(provider, candidate.model(), row);
         }
 
         if (!candidates.isEmpty() && disabled == candidates.size()) {
@@ -352,34 +407,34 @@ public class LlmCredentialsResolver {
     }
 
     /** Known to the registry and gone from the provider's last listing. A model it never saw is not «gone». */
-    private static boolean isGone(LlmProviderModel row) {
-        return row != null && row.getStatus() == LlmProviderModelStatus.UNAVAILABLE;
+    private static boolean isGone(LlmModelRow row) {
+        return row != null && row.status() == LlmProviderModelStatus.UNAVAILABLE;
     }
 
     /**
      * The purpose's modality against the model's declared one. An empty list means «not declared»,
      * never «cannot»: a model configured before the first discovery stays usable.
      */
-    private static boolean supportsPurpose(LlmProviderModel row, LlmPurpose purpose) {
+    private static boolean supportsPurpose(LlmModelRow row, LlmPurpose purpose) {
         List<String> declared = declaredModality(row, purpose);
         return declared == null || declared.isEmpty() || declared.contains(IMAGE_MODALITY);
     }
 
-    private static String modalityMiss(Candidate candidate, LlmPurpose purpose) {
+    private static String modalityMiss(Candidate candidate, LlmModelRow row, LlmPurpose purpose) {
         boolean generating = purpose == LlmPurpose.IMAGE;
         return "model '" + candidate.model() + "' of provider '" + candidate.provider().getName()
                 + "' cannot " + (generating ? "generate" : "accept") + " images: it declares "
                 + (generating ? "output" : "input") + " modalities "
-                + declaredModality(candidate.row(), purpose);
+                + declaredModality(row, purpose);
     }
 
-    private static List<String> declaredModality(LlmProviderModel row, LlmPurpose purpose) {
+    private static List<String> declaredModality(LlmModelRow row, LlmPurpose purpose) {
         if (row == null) {
             return null;
         }
         return switch (purpose) {
-            case IMAGE -> row.getOutputModalities();
-            case VISION -> row.getInputModalities();
+            case IMAGE -> row.outputModalities();
+            case VISION -> row.inputModalities();
             default -> null;
         };
     }
@@ -402,21 +457,35 @@ public class LlmCredentialsResolver {
     /**
      * Finalisation: key decryption plus the extra_body merge and the modalities of the picked row.
      */
-    private ResolvedLlm toResolved(Candidate pick, LlmPurpose purpose, LlmSource source) {
+    private ResolvedLlm toResolved(Pick pick, LlmPurpose purpose, LlmSource source) {
         LlmProvider provider = pick.provider();
         String apiKey = llmProviderService.decryptApiKey(provider);
-        LlmProviderModel row = pick.row();
+        LlmModelRow row = pick.row();
         // The registry defaults belong to chat/completions only: an images or audio endpoint rejects them.
         Map<String, Object> defaults = purpose.isText() ? registryDefaults(row) : Map.of();
         Map<String, Object> extraBody = ExtraBodyMerge.merge(
                 ExtraBodyMerge.merge(defaults, provider.getExtraBody()),
-                row != null ? row.getExtraBody() : null);
-        Map<String, Object> metadata = row == null || row.getRawMetadata() == null
-                ? Map.of() : row.getRawMetadata();
+                row != null ? row.extraBody() : null);
+        Map<String, Object> metadata = purpose.isText()
+                ? Map.of() : mediaMetadata(provider.getId(), pick.model(), row);
         return new ResolvedLlm(provider, pick.model(), apiKey, extraBody,
-                modalities(row == null ? null : row.getInputModalities()),
-                modalities(row == null ? null : row.getOutputModalities()),
+                modalities(row == null ? null : row.inputModalities()),
+                modalities(row == null ? null : row.outputModalities()),
                 metadata, source == LlmSource.PLATFORM);
+    }
+
+    /**
+     * Only a media-endpoint transport reads the raw listing entry, so only a media resolution loads
+     * it — for the single picked model, never for the losers of the chain.
+     */
+    private Map<String, Object> mediaMetadata(UUID providerId, String model, LlmModelRow row) {
+        if (row == null) {
+            return Map.of();
+        }
+        LlmProviderModel fullRow = llmProviderModelRepository
+                .findByLlmProviderIdAndModel(providerId, model).orElse(null);
+        return fullRow == null || fullRow.getRawMetadata() == null
+                ? Map.of() : fullRow.getRawMetadata();
     }
 
     /**
@@ -428,18 +497,18 @@ public class LlmCredentialsResolver {
      * {@code supported_parameters}, since OpenAI's reasoning models reject {@code max_tokens}; an
      * unknown list sends nothing rather than guess.
      */
-    static Map<String, Object> registryDefaults(LlmProviderModel row) {
-        if (row == null || row.getMaxOutputTokens() == null || row.getSupportedParameters() == null) {
+    static Map<String, Object> registryDefaults(LlmModelRow row) {
+        if (row == null || row.maxOutputTokens() == null || row.supportedParameters() == null) {
             return Map.of();
         }
-        int limit = Math.min(row.getMaxOutputTokens(), MAX_TOKENS_CAP);
-        if (row.getContextWindow() != null) {
-            limit = Math.min(limit, row.getContextWindow() / 2);
+        int limit = Math.min(row.maxOutputTokens(), MAX_TOKENS_CAP);
+        if (row.contextWindow() != null) {
+            limit = Math.min(limit, row.contextWindow() / 2);
         }
         if (limit <= 0) {
             return Map.of();
         }
-        List<String> supported = row.getSupportedParameters();
+        List<String> supported = row.supportedParameters();
         if (supported.contains("max_tokens")) {
             return Map.of("max_tokens", limit);
         }

@@ -5,21 +5,22 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.common.rest.error.NotFoundStatusException;
-import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentLlm;
 import ru.agimate.controlapi.database.entities.LlmProvider;
 import ru.agimate.controlapi.database.entities.LlmProviderModel;
 import ru.agimate.controlapi.database.entities.PlatformLlm;
-import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.LlmProviderModelStatus;
 import ru.agimate.controlapi.database.enums.LlmProviderType;
 import ru.agimate.controlapi.database.enums.LlmPurpose;
 import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.database.enums.UsageWindowKind;
+import ru.agimate.controlapi.database.projections.AgentLlmAccess;
+import ru.agimate.controlapi.database.projections.LlmModelRow;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
@@ -30,10 +31,14 @@ import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.llm.LlmCredentialsResolver.ResolvedLlm;
 import ru.agimate.controlapi.service.usage.plan.PlanQuotaEnforcer;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -75,13 +81,15 @@ class LlmCredentialsResolverTest {
 
     /** The agent under test; a test switches the source before calling the resolver. */
     private LlmSource agentSource = LlmSource.BYOK;
-    private AgentType agentType = AgentType.GENERIC;
+
+    /** Привязки, которые отдаст единственный запрос всех привязок агента. */
+    private final List<AgentLlm> allBindings = new ArrayList<>();
 
     @BeforeEach
     void stubAgent() {
         // lenient: the static registryDefaults tests never call resolveFor
-        lenient().when(agentRepository.findById(agentId)).thenAnswer(inv -> Optional.of(Agent.builder()
-                .id(agentId).userId(userId).type(agentType).llmSource(agentSource).build()));
+        lenient().when(agentRepository.findAccessById(agentId))
+                .thenAnswer(inv -> Optional.of(new AgentLlmAccess(userId, agentSource)));
     }
 
     private void platformAgent() {
@@ -102,28 +110,27 @@ class LlmCredentialsResolverTest {
     }
 
     private LlmProvider platformProvider() {
-        LlmProvider platform = provider("platform");
+        return platformProvider("platform");
+    }
+
+    private LlmProvider platformProvider(String name) {
+        LlmProvider platform = provider(name);
         platform.setUserId(SystemSkillBootstrap.SYSTEM_USER_ID);
         return platform;
     }
 
-    private static LlmProviderModel model(String name, List<String> in, List<String> out,
-                                          LlmProviderModelStatus status) {
-        return LlmProviderModel.builder()
-                .id(UUID.randomUUID())
-                .model(name)
-                .inputModalities(in)
-                .outputModalities(out)
-                .status(status)
-                .build();
+    private static LlmModelRow row(LlmProvider provider, String model, List<String> in,
+                                   List<String> out, LlmProviderModelStatus status) {
+        return new LlmModelRow(provider.getId(), model, status, in, out, null, null, null, null);
     }
 
-    private static LlmProviderModel alive(String name, List<String> in, List<String> out) {
-        return model(name, in, out, LlmProviderModelStatus.AVAILABLE);
+    private static LlmModelRow alive(LlmProvider provider, String name, List<String> in,
+                                     List<String> out) {
+        return row(provider, name, in, out, LlmProviderModelStatus.AVAILABLE);
     }
 
-    private static LlmProviderModel textModel(String name) {
-        return alive(name, List.of("text"), List.of("text"));
+    private static LlmModelRow textModel(LlmProvider provider, String name) {
+        return alive(provider, name, List.of("text"), List.of("text"));
     }
 
     private static AgentLlm binding(LlmProvider provider, String model, LlmPurpose purpose, int priority) {
@@ -147,15 +154,13 @@ class LlmCredentialsResolverTest {
                 .build();
     }
 
-    /** The purpose's own chain: rows already in priority order. */
+    /** Adds the bindings to the single all-purposes read; order inside a purpose is by priority. */
     private void stubChain(LlmPurpose purpose, AgentLlm... bindings) {
-        when(agentLlmRepository.findAllByAgentIdAndPurposeOrderByPriorityAsc(agentId, purpose))
-                .thenReturn(List.of(bindings));
-    }
-
-    private void stubNoChain(LlmPurpose purpose) {
-        when(agentLlmRepository.findAllByAgentIdAndPurposeOrderByPriorityAsc(agentId, purpose))
-                .thenReturn(List.of());
+        allBindings.addAll(List.of(bindings));
+        when(agentLlmRepository.findAllByAgentIdOrderByPurposeAscPriorityAsc(agentId))
+                .thenAnswer(inv -> allBindings.stream()
+                        .sorted(Comparator.comparingInt(AgentLlm::getPriority))
+                        .toList());
     }
 
     /** The platform purpose's rows, already in priority order. */
@@ -176,14 +181,29 @@ class LlmCredentialsResolverTest {
                 .thenReturn(List.of(providers));
     }
 
-    private void stubRegistry(LlmProvider provider, LlmProviderModel... models) {
-        when(llmProviderModelRepository.findAllByLlmProviderIdOrderByModel(provider.getId()))
-                .thenReturn(List.of(models));
+    /** The single batch registry read returns these narrow rows, for any requested pairs. */
+    private void stubRows(LlmModelRow... rows) {
+        when(llmProviderModelRepository.findRowsForCandidates(anyCollection(), anyCollection()))
+                .thenReturn(List.of(rows));
     }
 
-    private void stubRow(LlmProvider provider, LlmProviderModel row) {
-        when(llmProviderModelRepository.findByLlmProviderIdAndModel(provider.getId(), row.getModel()))
-                .thenReturn(Optional.of(row));
+    private void stubRawMetadata(LlmProvider provider, String model, Map<String, Object> raw) {
+        when(llmProviderModelRepository.findByLlmProviderIdAndModel(provider.getId(), model))
+                .thenReturn(Optional.of(LlmProviderModel.builder()
+                        .llmProviderId(provider.getId())
+                        .model(model)
+                        .rawMetadata(raw)
+                        .build()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ArgumentCaptor<Collection<UUID>> providerIdCaptor() {
+        return ArgumentCaptor.forClass(Collection.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ArgumentCaptor<Collection<String>> modelCaptor() {
+        return ArgumentCaptor.forClass(Collection.class);
     }
 
     // ---- CHAT ------------------------------------------------------------------------------
@@ -201,8 +221,7 @@ class LlmCredentialsResolverTest {
                     binding(first, "primary", LlmPurpose.CHAT, 0),
                     binding(second, "backup", LlmPurpose.CHAT, 1));
             stubProviders(first, second);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(first.getId(), "primary"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(first)).thenReturn("sk-first");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
@@ -220,8 +239,7 @@ class LlmCredentialsResolverTest {
             LlmProvider p = provider("mine");
             stubChain(LlmPurpose.CHAT, binding(p, "m", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "m"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
 
             resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
@@ -239,8 +257,7 @@ class LlmCredentialsResolverTest {
                     binding(disabled, "dead", LlmPurpose.CHAT, 0),
                     binding(alive, "alive", LlmPurpose.CHAT, 1));
             stubProviders(disabled, alive);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(alive.getId(), "alive"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(alive)).thenReturn("sk-alive");
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
@@ -255,9 +272,9 @@ class LlmCredentialsResolverTest {
                     binding(p, "gone", LlmPurpose.CHAT, 0),
                     binding(p, "alive", LlmPurpose.CHAT, 1));
             stubProviders(p);
-            stubRow(p, model("gone", List.of("text"), List.of("text"), LlmProviderModelStatus.UNAVAILABLE));
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "alive"))
-                    .thenReturn(Optional.of(textModel("alive")));
+            stubRows(row(p, "gone", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(p, "alive"));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
@@ -278,6 +295,7 @@ class LlmCredentialsResolverTest {
             assertThrows(LlmProviderDisabledException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
             verify(llmProviderService, never()).decryptApiKey(any());
+            verifyNoInteractions(llmProviderModelRepository);
         }
 
         @Test
@@ -286,7 +304,8 @@ class LlmCredentialsResolverTest {
             LlmProvider p = provider("p");
             stubChain(LlmPurpose.CHAT, binding(p, "gone", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            stubRow(p, model("gone", List.of("text"), List.of("text"), LlmProviderModelStatus.UNAVAILABLE));
+            stubRows(row(p, "gone", List.of("text"), List.of("text"),
+                    LlmProviderModelStatus.UNAVAILABLE));
 
             NotFoundStatusException e = assertThrows(NotFoundStatusException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
@@ -311,13 +330,13 @@ class LlmCredentialsResolverTest {
         @Test
         @DisplayName("BYOK без CHAT — штатный отказ, платформа не подставляется")
         void byokWithoutChatIsNotFound() {
-            stubNoChain(LlmPurpose.CHAT);
-
             NotFoundStatusException e = assertThrows(NotFoundStatusException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
 
             assertTrue(e.getMessage().contains("BYOK"), e.getMessage());
             verifyNoInteractions(platformLlmRepository);
+            verifyNoInteractions(llmProviderRepository);
+            verifyNoInteractions(llmProviderModelRepository);
         }
 
         @Test
@@ -328,19 +347,16 @@ class LlmCredentialsResolverTest {
                     binding(p, "first", LlmPurpose.CHAT, 0),
                     binding(p, "second", LlmPurpose.CHAT, 1));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "first"))
-                    .thenReturn(Optional.of(textModel("first")));
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "second"))
-                    .thenReturn(Optional.of(textModel("second")));
+            when(llmProviderModelRepository.findRowsForCandidates(anyCollection(), anyCollection()))
+                    .thenReturn(List.of(textModel(p, "first"), textModel(p, "second")),
+                            List.of(row(p, "first", List.of("text"), List.of("text"),
+                                            LlmProviderModelStatus.UNAVAILABLE),
+                                    textModel(p, "second")));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
 
             assertEquals("first", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
 
             // реестр обновился между вызовами — резолвер ничего не кеширует
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "first"))
-                    .thenReturn(Optional.of(model("first", List.of("text"), List.of("text"),
-                            LlmProviderModelStatus.UNAVAILABLE)));
-
             assertEquals("second", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
         }
     }
@@ -356,6 +372,7 @@ class LlmCredentialsResolverTest {
             LlmProvider platform = platformProvider();
             stubPlatformChain(LlmPurpose.CHAT, platformBinding(platform, "free-model", LlmPurpose.CHAT, 0));
             stubProviders(platform);
+            stubRows();
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
@@ -374,9 +391,9 @@ class LlmCredentialsResolverTest {
                     platformBinding(platform, "gone", LlmPurpose.CHAT, 0),
                     platformBinding(platform, "alive", LlmPurpose.CHAT, 1));
             stubProviders(platform);
-            stubRow(platform, model("gone", List.of("text"), List.of("text"),
-                    LlmProviderModelStatus.UNAVAILABLE));
-            stubRow(platform, textModel("alive"));
+            stubRows(row(platform, "gone", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(platform, "alive"));
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
@@ -391,6 +408,8 @@ class LlmCredentialsResolverTest {
             NotFoundStatusException e = assertThrows(NotFoundStatusException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
             assertTrue(e.getMessage().contains("declares no CHAT models"), e.getMessage());
+            verifyNoInteractions(llmProviderRepository);
+            verifyNoInteractions(llmProviderModelRepository);
         }
 
         @Test
@@ -404,6 +423,7 @@ class LlmCredentialsResolverTest {
 
             assertThrows(LlmProviderDisabledException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
+            verifyNoInteractions(llmProviderModelRepository);
         }
 
         @Test
@@ -415,9 +435,9 @@ class LlmCredentialsResolverTest {
                     platformBinding(platform, "gone", LlmPurpose.CHAT, 0),
                     platformBinding(platform, "alive", LlmPurpose.CHAT, 1));
             stubProviders(platform);
-            stubRow(platform, model("gone", List.of("text"), List.of("text"),
-                    LlmProviderModelStatus.UNAVAILABLE));
-            stubRow(platform, textModel("alive"));
+            stubRows(row(platform, "gone", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(platform, "alive"));
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             assertEquals("alive", resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).model());
@@ -437,7 +457,56 @@ class LlmCredentialsResolverTest {
 
             assertEquals(UsageWindowKind.WEEK, e.getWindow());
             verifyNoInteractions(platformLlmRepository);
+            verifyNoInteractions(llmProviderModelRepository);
             verify(llmProviderService, never()).decryptApiKey(any());
+        }
+
+        @Test
+        @DisplayName("перегрузка без userId берёт владельца агента для проверки плана")
+        void twoArgOverloadUsesAgentOwner() {
+            LlmProvider platform = platformProvider();
+            when(agentRepository.findAccessById(agentId))
+                    .thenReturn(Optional.of(new AgentLlmAccess(userId, LlmSource.PLATFORM)));
+            stubPlatformChain(LlmPurpose.CHAT, platformBinding(platform, "free-model", LlmPurpose.CHAT, 0));
+            stubProviders(platform);
+            stubRows();
+            when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, LlmPurpose.CHAT);
+
+            assertEquals("free-model", resolved.model());
+            assertTrue(resolved.platformFallback());
+            verify(planEnforcer).checkLlm(userId, LlmPurpose.CHAT);
+            verify(agentRepository, times(1)).findAccessById(agentId);
+            verify(agentRepository, never()).findById(any());
+        }
+
+        @Test
+        @DisplayName("трёхаргументная перегрузка проверяет план по переданному userId")
+        void threeArgOverloadKeepsPassedUserId() {
+            UUID callerUserId = UUID.randomUUID();
+            LlmProvider platform = platformProvider();
+            when(agentRepository.findAccessById(agentId))
+                    .thenReturn(Optional.of(new AgentLlmAccess(userId, LlmSource.PLATFORM)));
+            stubPlatformChain(LlmPurpose.CHAT, platformBinding(platform, "free-model", LlmPurpose.CHAT, 0));
+            stubProviders(platform);
+            stubRows();
+            when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
+
+            resolver.resolveFor(agentId, callerUserId, LlmPurpose.CHAT);
+
+            verify(planEnforcer).checkLlm(callerUserId, LlmPurpose.CHAT);
+            verify(agentRepository, never()).findById(any());
+        }
+
+        @Test
+        @DisplayName("неизвестный агент → NotFoundStatusException")
+        void unknownAgentIsNotFound() {
+            when(agentRepository.findAccessById(agentId)).thenReturn(Optional.empty());
+
+            NotFoundStatusException e = assertThrows(NotFoundStatusException.class,
+                    () -> resolver.resolveFor(agentId, LlmPurpose.CHAT));
+            assertEquals("Agent not found: " + agentId, e.getMessage());
         }
     }
 
@@ -453,8 +522,7 @@ class LlmCredentialsResolverTest {
             LlmProvider p = provider("mine");
             stubChain(LlmPurpose.ROUTINE, binding(p, "cheap", LlmPurpose.ROUTINE, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "cheap"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
 
             assertEquals("cheap", resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE).model());
@@ -466,10 +534,9 @@ class LlmCredentialsResolverTest {
         void fromChatProviderList() {
             LlmProvider p = provider("my-openrouter");
             p.setPurposePriority(Map.of(LlmPurpose.ROUTINE, List.of("cheap-model")));
-            stubNoChain(LlmPurpose.ROUTINE);
             stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            stubRegistry(p);
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
@@ -484,11 +551,9 @@ class LlmCredentialsResolverTest {
         void fallsBackToChatModel() {
             LlmProvider p = provider("my-deepseek");
             p.setPurposePriority(Map.of(LlmPurpose.CHAT, List.of("chat-model")));
-            stubNoChain(LlmPurpose.ROUTINE);
             stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "chat-model"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
@@ -504,11 +569,9 @@ class LlmCredentialsResolverTest {
             p.setPurposePriority(Map.of(
                     LlmPurpose.ROUTINE, List.of(),
                     LlmPurpose.CHAT, List.of("chat-model")));
-            stubNoChain(LlmPurpose.ROUTINE);
             stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "chat-model"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             assertEquals("chat-model", resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE).model());
@@ -519,12 +582,10 @@ class LlmCredentialsResolverTest {
         void platformNotSubstitutedBehindByok() {
             LlmProvider p = provider("my-deepseek");
             p.setPurposePriority(Map.of(LlmPurpose.CHAT, List.of("retired-chat")));
-            stubNoChain(LlmPurpose.ROUTINE);
             stubChain(LlmPurpose.CHAT, binding(p, "retired-chat", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "retired-chat"))
-                    .thenReturn(Optional.of(model("retired-chat", List.of("text"), List.of("text"),
-                            LlmProviderModelStatus.UNAVAILABLE)));
+            stubRows(row(p, "retired-chat", List.of("text"), List.of("text"),
+                    LlmProviderModelStatus.UNAVAILABLE));
 
             assertThrows(NotFoundStatusException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE));
@@ -540,6 +601,7 @@ class LlmCredentialsResolverTest {
                     platformBinding(platform, "cheap-model", LlmPurpose.ROUTINE, 0));
             stubNoPlatformChain(LlmPurpose.CHAT);
             stubProviders(platform);
+            stubRows();
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
@@ -558,9 +620,35 @@ class LlmCredentialsResolverTest {
             stubPlatformChain(LlmPurpose.CHAT,
                     platformBinding(platform, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(platform);
+            stubRows();
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             assertEquals("chat-model", resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE).model());
+        }
+
+        @Test
+        @DisplayName("одни выборки на ROUTINE: привязки, провайдеры и строки реестра — без повторов")
+        void byokRoutineReadsEachTableOnce() {
+            LlmProvider p = provider("my-openrouter");
+            p.setPurposePriority(Map.of(LlmPurpose.ROUTINE, List.of("cheap", "second")));
+            stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
+            stubProviders(p);
+            stubRows();
+            when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
+
+            assertEquals("cheap", resolved.model());
+            verify(agentLlmRepository, times(1)).findAllByAgentIdOrderByPurposeAscPriorityAsc(agentId);
+            verify(agentLlmRepository, never())
+                    .findAllByAgentIdAndPurposeOrderByPriorityAsc(any(), any());
+            verify(llmProviderRepository, times(1)).findAllByIdIn(List.of(p.getId()));
+            ArgumentCaptor<Collection<String>> modelsCaptor = modelCaptor();
+            verify(llmProviderModelRepository, times(1))
+                    .findRowsForCandidates(anyCollection(), modelsCaptor.capture());
+            assertEquals(Set.of("cheap", "second", "chat-model"),
+                    Set.copyOf(modelsCaptor.getValue()));
+            verify(llmProviderModelRepository, never()).findAllByLlmProviderIdOrderByModel(any());
         }
     }
 
@@ -578,8 +666,8 @@ class LlmCredentialsResolverTest {
                     binding(p, "text-only", LlmPurpose.IMAGE, 0),
                     binding(p, "painter", LlmPurpose.IMAGE, 1));
             stubProviders(p);
-            stubRow(p, textModel("text-only"));
-            stubRow(p, alive("painter", List.of("text"), List.of("image")));
+            stubRows(textModel(p, "text-only"),
+                    alive(p, "painter", List.of("text"), List.of("image")));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             assertEquals("painter", resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE).model());
@@ -593,8 +681,8 @@ class LlmCredentialsResolverTest {
                     binding(p, "text-only", LlmPurpose.VISION, 0),
                     binding(p, "sees", LlmPurpose.VISION, 1));
             stubProviders(p);
-            stubRow(p, textModel("text-only"));
-            stubRow(p, alive("sees", List.of("text", "image"), List.of("text")));
+            stubRows(textModel(p, "text-only"),
+                    alive(p, "sees", List.of("text", "image"), List.of("text")));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             assertEquals("sees", resolver.resolveFor(agentId, userId, LlmPurpose.VISION).model());
@@ -606,11 +694,14 @@ class LlmCredentialsResolverTest {
             LlmProvider p = provider("mine");
             stubChain(LlmPurpose.IMAGE, binding(p, "hand-entered", LlmPurpose.IMAGE, 0));
             stubProviders(p);
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "hand-entered"))
-                    .thenReturn(Optional.empty());
+            stubRows();
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
-            assertEquals("hand-entered", resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE).model());
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE);
+
+            assertEquals("hand-entered", resolved.model());
+            assertTrue(resolved.modelMetadata().isEmpty());
+            verify(llmProviderModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
         }
 
         @Test
@@ -618,12 +709,10 @@ class LlmCredentialsResolverTest {
         void fallsBackToChatProviderLists() {
             LlmProvider p = provider("my-openrouter");
             p.setPurposePriority(Map.of(LlmPurpose.IMAGE, List.of("first-image", "second-image")));
-            stubNoChain(LlmPurpose.IMAGE);
             stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            stubRegistry(p,
-                    alive("first-image", List.of("text"), List.of("image")),
-                    alive("second-image", List.of("text"), List.of("image")));
+            stubRows(alive(p, "first-image", List.of("text"), List.of("image")),
+                    alive(p, "second-image", List.of("text"), List.of("image")));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE);
@@ -637,10 +726,10 @@ class LlmCredentialsResolverTest {
         void skipsWrongModalityInProviderList() {
             LlmProvider p = provider("mine");
             p.setPurposePriority(Map.of(LlmPurpose.IMAGE, List.of("chat-model", "painter")));
-            stubNoChain(LlmPurpose.IMAGE);
             stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
             stubProviders(p);
-            stubRegistry(p, textModel("chat-model"), alive("painter", List.of("text"), List.of("image")));
+            stubRows(textModel(p, "chat-model"),
+                    alive(p, "painter", List.of("text"), List.of("image")));
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
 
             assertEquals("painter", resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE).model());
@@ -653,12 +742,11 @@ class LlmCredentialsResolverTest {
             first.setPurposePriority(Map.of(LlmPurpose.IMAGE, List.of()));
             LlmProvider second = provider("second");
             second.setPurposePriority(Map.of(LlmPurpose.IMAGE, List.of("painter")));
-            stubNoChain(LlmPurpose.IMAGE);
             stubChain(LlmPurpose.CHAT,
                     binding(first, "chat-1", LlmPurpose.CHAT, 0),
                     binding(second, "chat-2", LlmPurpose.CHAT, 1));
             stubProviders(first, second);
-            stubRegistry(second, alive("painter", List.of("text"), List.of("image")));
+            stubRows(alive(second, "painter", List.of("text"), List.of("image")));
             when(llmProviderService.decryptApiKey(second)).thenReturn("sk-key");
 
             assertEquals("painter", resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE).model());
@@ -672,7 +760,7 @@ class LlmCredentialsResolverTest {
             stubPlatformChain(LlmPurpose.IMAGE,
                     platformBinding(platform, "painter", LlmPurpose.IMAGE, 0));
             stubProviders(platform);
-            stubRow(platform, alive("painter", List.of("text"), List.of("image")));
+            stubRows(alive(platform, "painter", List.of("text"), List.of("image")));
             when(llmProviderService.decryptApiKey(platform)).thenReturn("sk-platform");
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE);
@@ -694,14 +782,12 @@ class LlmCredentialsResolverTest {
             assertTrue(e.getMessage().contains("platform admin"), e.getMessage());
             assertFalse(e.getMessage().contains("Bind a IMAGE model"), e.getMessage());
             verify(llmProviderService, never()).decryptApiKey(any());
+            verifyNoInteractions(llmProviderModelRepository);
         }
 
         @Test
         @DisplayName("BYOK без медиа-моделей → текст предлагает переключить агента на платформу")
         void byokMediaHintSuggestsPlatform() {
-            stubNoChain(LlmPurpose.IMAGE);
-            stubNoChain(LlmPurpose.CHAT);
-
             NoCapableModelException e = assertThrows(NoCapableModelException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE));
 
@@ -716,11 +802,58 @@ class LlmCredentialsResolverTest {
             LlmProvider p = provider("mine");
             stubChain(LlmPurpose.IMAGE, binding(p, "text-only", LlmPurpose.IMAGE, 0));
             stubProviders(p);
-            stubRow(p, textModel("text-only"));
+            stubRows(textModel(p, "text-only"));
 
             assertThrows(NoCapableModelException.class,
                     () -> resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE));
             verifyNoInteractions(platformLlmRepository);
+        }
+
+        @Test
+        @DisplayName("метаданные листинга читаются только для победителя медиа-цепочки")
+        void mediaMetadataFetchedForWinnerOnly() {
+            LlmProvider p = provider("mine");
+            Map<String, Object> raw = Map.of("top_provider",
+                    Map.of("parameters", Map.of("aspect_ratio", Map.of("default", "1:1"))));
+            stubChain(LlmPurpose.IMAGE,
+                    binding(p, "text-only", LlmPurpose.IMAGE, 0),
+                    binding(p, "painter", LlmPurpose.IMAGE, 1));
+            stubProviders(p);
+            stubRows(textModel(p, "text-only"),
+                    alive(p, "painter", List.of("text"), List.of("image")));
+            stubRawMetadata(p, "painter", raw);
+            when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE);
+
+            assertEquals("painter", resolved.model());
+            assertEquals(raw, resolved.modelMetadata());
+            verify(llmProviderModelRepository).findByLlmProviderIdAndModel(p.getId(), "painter");
+            verify(llmProviderModelRepository, never())
+                    .findByLlmProviderIdAndModel(p.getId(), "text-only");
+        }
+
+        @Test
+        @DisplayName("BYOK-медиа: регистр целиком не читается, строки — одной пакетной выборкой")
+        void byokMediaUsesBatchNotFullRegistry() {
+            LlmProvider p = provider("my-openrouter");
+            p.setPurposePriority(Map.of(LlmPurpose.IMAGE, List.of("painter")));
+            stubChain(LlmPurpose.CHAT, binding(p, "chat-model", LlmPurpose.CHAT, 0));
+            stubProviders(p);
+            stubRows(alive(p, "painter", List.of("text"), List.of("image")));
+            Map<String, Object> raw = Map.of("id", "painter");
+            stubRawMetadata(p, "painter", raw);
+            when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE);
+
+            assertEquals("painter", resolved.model());
+            assertEquals(raw, resolved.modelMetadata());
+            verify(agentLlmRepository, times(1)).findAllByAgentIdOrderByPurposeAscPriorityAsc(agentId);
+            verify(llmProviderRepository, times(1)).findAllByIdIn(List.of(p.getId()));
+            verify(llmProviderModelRepository, times(1))
+                    .findRowsForCandidates(anyCollection(), anyCollection());
+            verify(llmProviderModelRepository, never()).findAllByLlmProviderIdOrderByModel(any());
         }
     }
 
@@ -730,14 +863,9 @@ class LlmCredentialsResolverTest {
     @DisplayName("дефолты из реестра — max_tokens под обоими уровнями extra_body")
     class RegistryDefaults {
 
-        private static LlmProviderModel row(Integer maxOut, Integer context, List<String> supported) {
-            return LlmProviderModel.builder()
-                    .model("m")
-                    .maxOutputTokens(maxOut)
-                    .contextWindow(context)
-                    .supportedParameters(supported)
-                    .status(LlmProviderModelStatus.AVAILABLE)
-                    .build();
+        private static LlmModelRow row(Integer maxOut, Integer context, List<String> supported) {
+            return new LlmModelRow(null, "m", LlmProviderModelStatus.AVAILABLE, null, null,
+                    maxOut, context, supported, null);
         }
 
         @Test
@@ -777,14 +905,16 @@ class LlmCredentialsResolverTest {
             assertTrue(LlmCredentialsResolver.registryDefaults(row(8192, 131072, List.of("tools"))).isEmpty());
         }
 
-        private LlmProvider bindChat(Map<String, Object> providerExtra, LlmProviderModel row) {
+        private LlmProvider bindChat(Map<String, Object> providerExtra, Integer maxOut,
+                                     Integer context, List<String> supported,
+                                     Map<String, Object> modelExtra) {
             LlmProvider bound = provider("my-openrouter");
             bound.setExtraBody(providerExtra);
             stubChain(LlmPurpose.CHAT, binding(bound, "m", LlmPurpose.CHAT, 0));
             stubProviders(bound);
             when(llmProviderService.decryptApiKey(bound)).thenReturn("sk-key");
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(bound.getId(), "m"))
-                    .thenReturn(Optional.of(row));
+            stubRows(new LlmModelRow(bound.getId(), "m", LlmProviderModelStatus.AVAILABLE,
+                    null, null, maxOut, context, supported, modelExtra));
             return bound;
         }
 
@@ -792,27 +922,37 @@ class LlmCredentialsResolverTest {
         @DisplayName("resolveFor(CHAT) кладёт дефолт под extra_body провайдера")
         void chatGetsDefault() {
             bindChat(Map.of("provider", Map.of("sort", "throughput")),
-                    row(8192, 131072, List.of("max_tokens")));
+                    8192, 131072, List.of("max_tokens"), null);
 
             ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
 
             assertEquals(Map.of("max_tokens", 8192, "provider", Map.of("sort", "throughput")),
                     resolved.extraBody());
+            assertTrue(resolved.modelMetadata().isEmpty());
+            verify(llmProviderModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
         }
 
         @Test
         @DisplayName("extra_body провайдера и модели перебивают дефолт, null модели его убирает")
         void extraBodyOverrides() {
-            LlmProviderModel model = row(8192, 131072, List.of("max_tokens"));
+            LlmProvider bound = provider("my-openrouter");
+            bound.setExtraBody(Map.of("max_tokens", 64000));
+            stubChain(LlmPurpose.CHAT, binding(bound, "m", LlmPurpose.CHAT, 0));
+            stubProviders(bound);
+            when(llmProviderService.decryptApiKey(bound)).thenReturn("sk-key");
             Map<String, Object> modelExtra = new java.util.HashMap<>();
             modelExtra.put("max_tokens", null);
-            model.setExtraBody(modelExtra);
-            bindChat(Map.of("max_tokens", 64000), model);
+            when(llmProviderModelRepository.findRowsForCandidates(anyCollection(), anyCollection()))
+                    .thenReturn(List.of(new LlmModelRow(bound.getId(), "m",
+                                    LlmProviderModelStatus.AVAILABLE, null, null,
+                                    8192, 131072, List.of("max_tokens"), modelExtra)),
+                            List.of(new LlmModelRow(bound.getId(), "m",
+                                    LlmProviderModelStatus.AVAILABLE, null, null,
+                                    8192, 131072, List.of("max_tokens"),
+                                    Map.of("max_tokens", 100000))));
 
             assertFalse(resolver.resolveFor(agentId, userId, LlmPurpose.CHAT).extraBody()
                     .containsKey("max_tokens"));
-
-            model.setExtraBody(Map.of("max_tokens", 100000));
             assertEquals(100000, resolver.resolveFor(agentId, userId, LlmPurpose.CHAT)
                     .extraBody().get("max_tokens"));
         }
@@ -824,10 +964,158 @@ class LlmCredentialsResolverTest {
             stubChain(LlmPurpose.IMAGE, binding(p, "m", LlmPurpose.IMAGE, 0));
             stubProviders(p);
             when(llmProviderService.decryptApiKey(p)).thenReturn("sk-key");
-            when(llmProviderModelRepository.findByLlmProviderIdAndModel(p.getId(), "m"))
-                    .thenReturn(Optional.of(row(8192, 131072, List.of("max_tokens"))));
+            stubRows(new LlmModelRow(p.getId(), "m", LlmProviderModelStatus.AVAILABLE,
+                    null, null, 8192, 131072, List.of("max_tokens"), null));
 
             assertTrue(resolver.resolveFor(agentId, userId, LlmPurpose.IMAGE).extraBody().isEmpty());
+        }
+    }
+
+    // ---- пакетная загрузка строк -----------------------------------------------------------
+
+    @Nested
+    @DisplayName("пакетная загрузка строк реестра")
+    class BatchRows {
+
+        @Test
+        @DisplayName("одна выборка на объединение пар (провайдер, модель); полный реестр не читается")
+        void batchRowsFetchedOnceForUnionOfPairs() {
+            LlmProvider first = provider("first");
+            LlmProvider second = provider("second");
+            stubChain(LlmPurpose.CHAT,
+                    binding(first, "m-one", LlmPurpose.CHAT, 0),
+                    binding(second, "m-two", LlmPurpose.CHAT, 1));
+            stubProviders(first, second);
+            stubRows(row(first, "m-one", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(second, "m-two"));
+            when(llmProviderService.decryptApiKey(second)).thenReturn("sk-second");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
+
+            assertEquals("m-two", resolved.model());
+            ArgumentCaptor<Collection<UUID>> providersCaptor = providerIdCaptor();
+            ArgumentCaptor<Collection<String>> modelsCaptor = modelCaptor();
+            verify(llmProviderModelRepository, times(1))
+                    .findRowsForCandidates(providersCaptor.capture(), modelsCaptor.capture());
+            assertEquals(Set.of(first.getId(), second.getId()),
+                    Set.copyOf(providersCaptor.getValue()));
+            assertEquals(Set.of("m-one", "m-two"), Set.copyOf(modelsCaptor.getValue()));
+            verify(llmProviderModelRepository, never()).findAllByLlmProviderIdOrderByModel(any());
+            verify(llmProviderModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
+        }
+
+        @Test
+        @DisplayName("строки ключуются парой (провайдер, модель) — одинаковое имя у разных провайдеров не путается")
+        void rowsKeyedByProviderAndModel() {
+            LlmProvider first = provider("first");
+            LlmProvider second = provider("second");
+            stubChain(LlmPurpose.CHAT,
+                    binding(first, "shared", LlmPurpose.CHAT, 0),
+                    binding(second, "shared", LlmPurpose.CHAT, 1));
+            stubProviders(first, second);
+            stubRows(row(first, "shared", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(second, "shared"));
+            when(llmProviderService.decryptApiKey(second)).thenReturn("sk-second");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
+
+            assertEquals("shared", resolved.model());
+            assertEquals(second, resolved.provider());
+        }
+
+        @Test
+        @DisplayName("выключенный провайдер исключён из пакетного запроса, но учтён в причинах отказа")
+        void disabledProviderExcludedFromBatchYetAccounted() {
+            LlmProvider disabled = provider("off");
+            disabled.setEnabled(false);
+            LlmProvider enabled = provider("on");
+            stubChain(LlmPurpose.CHAT,
+                    binding(disabled, "dead", LlmPurpose.CHAT, 0),
+                    binding(enabled, "gone", LlmPurpose.CHAT, 1));
+            stubProviders(disabled, enabled);
+            stubRows(row(enabled, "gone", List.of("text"), List.of("text"),
+                    LlmProviderModelStatus.UNAVAILABLE));
+
+            NotFoundStatusException e = assertThrows(NotFoundStatusException.class,
+                    () -> resolver.resolveFor(agentId, userId, LlmPurpose.CHAT));
+
+            assertTrue(e.getMessage().contains("provider 'off' is disabled"), e.getMessage());
+            ArgumentCaptor<Collection<UUID>> providersCaptor = providerIdCaptor();
+            ArgumentCaptor<Collection<String>> modelsCaptor = modelCaptor();
+            verify(llmProviderModelRepository).findRowsForCandidates(
+                    providersCaptor.capture(), modelsCaptor.capture());
+            assertEquals(List.of(enabled.getId()), List.copyOf(providersCaptor.getValue()));
+            assertEquals(List.of("gone"), List.copyOf(modelsCaptor.getValue()));
+        }
+
+        @Test
+        @DisplayName("модель без строки в реестре остаётся null: текстовый вызов проходит с пустыми метаданными")
+        void unknownModelRowStaysNull() {
+            LlmProvider p = provider("p");
+            stubChain(LlmPurpose.CHAT, binding(p, "unknown", LlmPurpose.CHAT, 0));
+            stubProviders(p);
+            stubRows();
+            when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.CHAT);
+
+            assertEquals("unknown", resolved.model());
+            assertTrue(resolved.inputModalities().isEmpty());
+            assertTrue(resolved.outputModalities().isEmpty());
+            assertTrue(resolved.extraBody().isEmpty());
+            assertTrue(resolved.modelMetadata().isEmpty());
+            verify(llmProviderModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
+        }
+
+        @Test
+        @DisplayName("текстовые назначения не читают raw_metadata — метаданные всегда пусты")
+        void textPurposeNeverLoadsModelMetadata() {
+            LlmProvider p = provider("p");
+            stubChain(LlmPurpose.ROUTINE, binding(p, "m", LlmPurpose.ROUTINE, 0));
+            stubProviders(p);
+            stubRows(textModel(p, "m"));
+            when(llmProviderService.decryptApiKey(p)).thenReturn("sk");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
+
+            assertTrue(resolved.modelMetadata().isEmpty());
+            verify(llmProviderModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
+        }
+
+        @Test
+        @DisplayName("PLATFORM ROUTINE: провайдеры и строки обеих цепочек — по одной выборке, порядок routine→chat")
+        void platformRoutineCombinesProvidersAndRows() {
+            platformAgent();
+            LlmProvider routineProvider = platformProvider("platform-routine");
+            LlmProvider chatProvider = platformProvider("platform-chat");
+            stubPlatformChain(LlmPurpose.ROUTINE,
+                    platformBinding(routineProvider, "cheap", LlmPurpose.ROUTINE, 0));
+            stubPlatformChain(LlmPurpose.CHAT,
+                    platformBinding(chatProvider, "chat", LlmPurpose.CHAT, 0));
+            stubProviders(routineProvider, chatProvider);
+            stubRows(row(routineProvider, "cheap", List.of("text"), List.of("text"),
+                            LlmProviderModelStatus.UNAVAILABLE),
+                    textModel(chatProvider, "chat"));
+            when(llmProviderService.decryptApiKey(chatProvider)).thenReturn("sk-chat");
+
+            ResolvedLlm resolved = resolver.resolveFor(agentId, userId, LlmPurpose.ROUTINE);
+
+            assertEquals("chat", resolved.model());
+            assertTrue(resolved.platformFallback());
+            verify(llmProviderRepository, times(1))
+                    .findAllByIdIn(List.of(routineProvider.getId(), chatProvider.getId()));
+            verify(platformLlmRepository, times(1))
+                    .findAllByPurposeOrderByPriorityAsc(LlmPurpose.ROUTINE);
+            verify(platformLlmRepository, times(1))
+                    .findAllByPurposeOrderByPriorityAsc(LlmPurpose.CHAT);
+            ArgumentCaptor<Collection<String>> modelsCaptor = modelCaptor();
+            verify(llmProviderModelRepository, times(1))
+                    .findRowsForCandidates(anyCollection(), modelsCaptor.capture());
+            assertEquals(Set.of("cheap", "chat"), Set.copyOf(modelsCaptor.getValue()));
+            verify(llmProviderModelRepository, never()).findAllByLlmProviderIdOrderByModel(any());
+            verifyNoInteractions(agentLlmRepository);
         }
     }
 }

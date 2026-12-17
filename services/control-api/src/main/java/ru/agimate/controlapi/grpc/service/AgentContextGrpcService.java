@@ -229,10 +229,7 @@ public class AgentContextGrpcService extends AgentContextGrpc.AgentContextImplBa
     public void getLlmCredentials(GetLlmCredentialsRequest request, StreamObserver<LlmCredentials> responseObserver) {
         try {
             UUID agentId = parseUuid(request.getAgentId(), "agent_id");
-            Agent agent = agentRepository.findById(agentId)
-                    .orElseThrow(() -> new NotFoundStatusException("Agent not found: " + agentId));
-            ResolvedLlm resolved = llmCredentialsResolver.resolveFor(
-                    agentId, agent.getUserId(), LlmPurpose.CHAT);
+            ResolvedLlm resolved = llmCredentialsResolver.resolveFor(agentId, LlmPurpose.CHAT);
 
             LlmCredentials response = LlmCredentials.newBuilder()
                     .setProviderType(resolved.provider().getProviderType().name())
