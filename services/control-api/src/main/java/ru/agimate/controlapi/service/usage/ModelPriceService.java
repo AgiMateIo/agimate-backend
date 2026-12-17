@@ -43,22 +43,25 @@ public class ModelPriceService {
     private final LlmPricer pricer;
 
     public Page<ModelPriceResponse> list(UUID providerId, String search, Pageable pageable) {
-        List<UUID> providerIds;
-        if (providerId == null) {
-            providerIds = platformProviderIds();
-        } else {
-            providerIds = List.of(requirePlatformProvider(providerId).getId());
-        }
-        if (providerIds.isEmpty()) {
+        List<LlmProvider> platformProviders = providerId == null
+                ? providerRepository.findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID)
+                : List.of(requirePlatformProvider(providerId));
+        if (platformProviders.isEmpty()) {
             return Page.empty(pageable);
         }
+        List<UUID> providerIds = platformProviders.stream().map(LlmProvider::getId).toList();
         // Containing("") matches every model, which keeps one repository method for both filters.
         String filter = search == null ? "" : search.trim();
         Page<LlmProviderModel> page = providerModelRepository
                 .findAllByLlmProviderIdInAndModelContainingIgnoreCase(providerIds, filter, pageable);
-        Map<UUID, LlmProvider> providers = providerRepository.findAllById(providerIds).stream()
+        if (page.isEmpty()) {
+            return Page.empty(pageable);
+        }
+        Map<UUID, LlmProvider> providers = platformProviders.stream()
                 .collect(Collectors.toMap(LlmProvider::getId, Function.identity()));
-        return page.map(model -> toResponse(model, providers.get(model.getLlmProviderId())));
+        Map<UUID, LlmPriceDetail> prices = pricer.detailsFor(page.getContent());
+        return page.map(model -> toResponse(model, providers.get(model.getLlmProviderId()),
+                prices.get(model.getId())));
     }
 
     /** Replaces the row's hand-entered prices entirely; a null field inherits instead of pricing. */
@@ -117,13 +120,6 @@ public class ModelPriceService {
         return row;
     }
 
-    private List<UUID> platformProviderIds() {
-        return providerRepository.findAllByUserIdOrderByCreatedAtDesc(SystemSkillBootstrap.SYSTEM_USER_ID)
-                .stream()
-                .map(LlmProvider::getId)
-                .toList();
-    }
-
     /** A user-owned provider is not the operator's price sheet; it answers 404 like a missing one. */
     private LlmProvider requirePlatformProvider(UUID providerId) {
         return providerRepository.findById(providerId)
@@ -132,8 +128,13 @@ public class ModelPriceService {
                         "Platform LLM provider not found: " + providerId));
     }
 
+    private ModelPriceResponse toResponse(LlmProviderModel row, LlmProvider provider,
+                                          LlmPriceDetail price) {
+        return ModelPriceResponse.from(row, provider == null ? null : provider.getName(), price);
+    }
+
     private ModelPriceResponse toResponse(LlmProviderModel row, LlmProvider provider) {
-        return ModelPriceResponse.from(row, provider == null ? null : provider.getName(),
+        return toResponse(row, provider,
                 pricer.detail(row.getLlmProviderId(), row.getModel()));
     }
 }

@@ -11,7 +11,16 @@ import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 import ru.agimate.controlapi.service.usage.LlmPriceDetail.RatedPrice;
 
 import java.math.BigDecimal;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Resolves an LLM price per field: the provider's own row wins, the curated model defaults fill
@@ -38,7 +47,34 @@ public class LlmPricer {
         LlmModelDefaults defaults = model == null
                 ? null
                 : defaultsRepository.findByModel(model).orElse(null);
+        return detail(provider, defaults);
+    }
 
+    /**
+     * The price of every page row with one query for all defaults: the caller already holds the
+     * provider rows, so re-reading them per row would make a listing N+1.
+     */
+    public Map<UUID, LlmPriceDetail> detailsFor(Collection<LlmProviderModel> rows) {
+        if (rows.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> models = rows.stream()
+                .map(LlmProviderModel::getModel)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<String, LlmModelDefaults> defaultsByModel = models.isEmpty()
+                ? Collections.emptyMap()
+                : defaultsRepository.findByModelIn(models).stream()
+                        .collect(Collectors.toMap(LlmModelDefaults::getModel, Function.identity(),
+                                (a, b) -> a));
+        Map<UUID, LlmPriceDetail> result = new LinkedHashMap<>();
+        for (LlmProviderModel row : rows) {
+            result.put(row.getId(), detail(row, defaultsByModel.get(row.getModel())));
+        }
+        return result;
+    }
+
+    private LlmPriceDetail detail(LlmProviderModel provider, LlmModelDefaults defaults) {
         RatedPrice input = pick(
                 provider == null ? null : provider.getInputPointsPerMtok(), originOf(provider),
                 defaults == null ? null : defaults.getInputPointsPerMtok(), originOf(defaults),

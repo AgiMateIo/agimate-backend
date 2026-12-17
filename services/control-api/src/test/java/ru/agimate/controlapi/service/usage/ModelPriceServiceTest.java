@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -65,9 +66,7 @@ class ModelPriceServiceTest {
         when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
                 List.of(PROVIDER_ID), "", PAGEABLE))
                 .thenReturn(new PageImpl<>(List.of(modelRow()), PAGEABLE, 1));
-        when(providerRepository.findAllById(List.of(PROVIDER_ID)))
-                .thenReturn(List.of(platformProvider()));
-        when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
+        when(pricer.detailsFor(any())).thenReturn(Map.of(MODEL_ROW_ID, PRICE));
 
         Page<ModelPriceResponse> result = service.list(PROVIDER_ID, null, PAGEABLE);
 
@@ -77,6 +76,8 @@ class ModelPriceServiceTest {
         assertEquals(PriceSource.NONE, response.callPoints().source());
         assertFalse(response.manual());
         assertNull(response.contextWindow());
+        verify(pricer).detailsFor(any());
+        verify(pricer, never()).detail(any(), any());
     }
 
     @Test
@@ -92,9 +93,7 @@ class ModelPriceServiceTest {
         when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
                 List.of(PROVIDER_ID), "", PAGEABLE))
                 .thenReturn(new PageImpl<>(List.of(row), PAGEABLE, 1));
-        when(providerRepository.findAllById(List.of(PROVIDER_ID)))
-                .thenReturn(List.of(platformProvider()));
-        when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
+        when(pricer.detailsFor(any())).thenReturn(Map.of(MODEL_ROW_ID, PRICE));
 
         ModelPriceResponse response = service.list(PROVIDER_ID, null, PAGEABLE).getContent().get(0);
 
@@ -113,13 +112,53 @@ class ModelPriceServiceTest {
         when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
                 List.of(PROVIDER_ID), "gpt", PAGEABLE))
                 .thenReturn(new PageImpl<>(List.of(modelRow()), PAGEABLE, 1));
-        when(providerRepository.findAllById(List.of(PROVIDER_ID)))
-                .thenReturn(List.of(platformProvider()));
-        when(pricer.detail(PROVIDER_ID, MODEL)).thenReturn(PRICE);
+        when(pricer.detailsFor(any())).thenReturn(Map.of(MODEL_ROW_ID, PRICE));
 
         ModelPriceResponse response = service.list(null, "  gpt ", PAGEABLE).getContent().get(0);
 
         assertEquals(MODEL, response.model());
+    }
+
+    @Test
+    @DisplayName("страница из нескольких строк: один вызов detailsFor, цена берётся по каждой строке")
+    void listCallsDetailsForOnceForWholePage() {
+        UUID secondRowId = UUID.randomUUID();
+        LlmProviderModel first = modelRow();
+        LlmProviderModel second = LlmProviderModel.builder()
+                .id(secondRowId).llmProviderId(PROVIDER_ID).model("gpt-other").build();
+        LlmPriceDetail secondPrice = new LlmPriceDetail(
+                new LlmPriceDetail.RatedPrice(new BigDecimal("777.000000"), PriceSource.PROVIDER),
+                new LlmPriceDetail.RatedPrice(BigDecimal.ZERO, PriceSource.NONE),
+                new LlmPriceDetail.RatedPrice(BigDecimal.ZERO, PriceSource.NONE),
+                new LlmPriceDetail.RatedPrice(BigDecimal.ZERO, PriceSource.NONE),
+                new LlmPriceDetail.RatedPrice(BigDecimal.ZERO, PriceSource.NONE),
+                PricingMode.ESTIMATE);
+        Page<LlmProviderModel> page = new PageImpl<>(List.of(first, second), PAGEABLE, 2);
+        when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
+        when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
+                List.of(PROVIDER_ID), "", PAGEABLE)).thenReturn(page);
+        when(pricer.detailsFor(List.of(first, second))).thenReturn(Map.of(MODEL_ROW_ID, PRICE, secondRowId, secondPrice));
+
+        List<ModelPriceResponse> result = service.list(PROVIDER_ID, null, PAGEABLE).getContent();
+
+        assertEquals(2, result.size());
+        assertEquals(PriceSource.SEED, result.get(0).inputPointsPerMtok().source());
+        assertEquals(new BigDecimal("777.000000"), result.get(1).inputPointsPerMtok().value());
+        assertEquals(PriceSource.PROVIDER, result.get(1).inputPointsPerMtok().source());
+        verify(pricer, org.mockito.Mockito.times(1)).detailsFor(any());
+    }
+
+    @Test
+    @DisplayName("пустая страница: detailsFor не вызывается")
+    void emptyPageSkipsPricing() {
+        when(providerRepository.findById(PROVIDER_ID)).thenReturn(Optional.of(platformProvider()));
+        when(modelRepository.findAllByLlmProviderIdInAndModelContainingIgnoreCase(
+                List.of(PROVIDER_ID), "", PAGEABLE)).thenReturn(Page.empty(PAGEABLE));
+
+        Page<ModelPriceResponse> result = service.list(PROVIDER_ID, null, PAGEABLE);
+
+        assertTrue(result.isEmpty());
+        verify(pricer, never()).detailsFor(any());
     }
 
     @Test

@@ -11,11 +11,18 @@ import ru.agimate.controlapi.database.repositories.LlmModelDefaultsRepository;
 import ru.agimate.controlapi.database.repositories.LlmProviderModelRepository;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @DisplayName("LlmPricer: слияние цен по полю и режим оценки")
@@ -176,6 +183,48 @@ class LlmPricerTest {
         assertEquals(PriceSource.FALLBACK, detail.cacheWrite().source());
         assertEquals(new BigDecimal("0"), detail.call().value());
         assertEquals(PriceSource.NONE, detail.call().source());
+    }
+
+    @Test
+    @DisplayName("detailsFor грузит defaults одним запросом и не перечитывает строки провайдера")
+    void detailsForBatchesDefaults() {
+        UUID otherProviderId = UUID.randomUUID();
+        UUID firstRowId = UUID.randomUUID();
+        UUID secondRowId = UUID.randomUUID();
+        LlmProviderModel first = LlmProviderModel.builder()
+                .id(firstRowId)
+                .llmProviderId(PROVIDER_ID)
+                .model(MODEL)
+                .inputPointsPerMtok(new BigDecimal("500"))
+                .build();
+        LlmProviderModel second = LlmProviderModel.builder()
+                .id(secondRowId)
+                .llmProviderId(otherProviderId)
+                .model(MODEL)
+                .inputPointsPerMtok(new BigDecimal("700"))
+                .build();
+        when(defaultsRepository.findByModelIn(Set.of(MODEL))).thenReturn(List.of(
+                LlmModelDefaults.builder()
+                        .model(MODEL)
+                        .outputPointsPerMtok(new BigDecimal("200"))
+                        .build()));
+
+        Map<UUID, LlmPriceDetail> details = pricer.detailsFor(List.of(first, second));
+
+        assertEquals(new BigDecimal("500"), details.get(firstRowId).input().value());
+        assertEquals(new BigDecimal("700"), details.get(secondRowId).input().value());
+        assertEquals(new BigDecimal("200"), details.get(firstRowId).output().value());
+        assertEquals(PriceSource.SEED, details.get(secondRowId).output().source());
+        verify(defaultsRepository).findByModelIn(Set.of(MODEL));
+        verify(providerModelRepository, never()).findByLlmProviderIdAndModel(any(), any());
+        verify(defaultsRepository, never()).findByModel(any());
+    }
+
+    @Test
+    @DisplayName("detailsFor пустого списка не ходит в репозитории")
+    void detailsForEmptyListSkipsRepositories() {
+        assertTrue(pricer.detailsFor(List.of()).isEmpty());
+        org.mockito.Mockito.verifyNoInteractions(defaultsRepository, providerModelRepository);
     }
 
     @Test
