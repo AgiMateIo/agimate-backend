@@ -23,12 +23,14 @@ public class AcpWebSocketConfig implements WebSocketConfigurer {
     public static final String PATH = "/acp";
 
     /**
-     * Limit on a single text frame. The container's default is 8 KB, which is not enough: an IDE's
-     * answers to server→client requests ({@code terminal/output}, {@code fs/read_text_file} with a
-     * file body) easily exceed it — and on overflow the container tears the connection down with
-     * close 1009 «Message Too Big».
+     * Limit on a single text message. The container's default is 8 KB, which is not enough: an
+     * IDE's answers to server→client requests ({@code terminal/output}, {@code fs/read_text_file}
+     * with a file body) easily exceed it — and on overflow the container tears the connection down
+     * with close 1009 «Message Too Big». Kept at 2 MiB rather than raised to megabytes of headroom:
+     * Tomcat allocates the whole {@code char} buffer (two bytes per limit byte) per connection up
+     * front, so an 8 MiB limit cost ~16 MiB of heap per idle IDE plus the binary buffer.
      */
-    public static final int MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
+    public static final int MAX_TEXT_MESSAGE_BYTES = 2 * 1024 * 1024;
 
     private final AcpWebSocketHandler acpWebSocketHandler;
 
@@ -40,12 +42,15 @@ public class AcpWebSocketConfig implements WebSocketConfigurer {
                 .setAllowedOrigins("*");
     }
 
-    /** Raises the container's inbound frame limits (JSR-356) for large IDE responses. */
+    /**
+     * Raises the container's inbound text limit (JSR-356) for large IDE responses. The binary limit
+     * stays at the container default (8 KB): ACP is JSON-RPC over text frames, and the buffer is
+     * allocated per connection whether or not binary frames are ever used.
+     */
     @Bean
     public ServletServerContainerFactoryBean acpServletServerContainer() {
         ServletServerContainerFactoryBean container = new ServletServerContainerFactoryBean();
-        container.setMaxTextMessageBufferSize(MAX_MESSAGE_BYTES);
-        container.setMaxBinaryMessageBufferSize(MAX_MESSAGE_BYTES);
+        container.setMaxTextMessageBufferSize(MAX_TEXT_MESSAGE_BYTES);
         return container;
     }
 }

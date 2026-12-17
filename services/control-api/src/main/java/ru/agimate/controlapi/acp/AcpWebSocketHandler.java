@@ -74,9 +74,9 @@ public class AcpWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         // An outgoing buffer for large frames (the agent's answer, an fs/write with big content) —
-        // symmetrical to the container's inbound limit (AcpWebSocketConfig.MAX_MESSAGE_BYTES).
+        // symmetrical to the container's inbound limit (AcpWebSocketConfig.MAX_TEXT_MESSAGE_BYTES).
         ConcurrentWebSocketSessionDecorator safeSession = new ConcurrentWebSocketSessionDecorator(
-                session, 10_000, AcpWebSocketConfig.MAX_MESSAGE_BYTES);
+                session, 10_000, AcpWebSocketConfig.MAX_TEXT_MESSAGE_BYTES);
         AcpSessionRegistry.Client client = frame -> {
             try {
                 safeSession.sendMessage(new TextMessage(frame));
