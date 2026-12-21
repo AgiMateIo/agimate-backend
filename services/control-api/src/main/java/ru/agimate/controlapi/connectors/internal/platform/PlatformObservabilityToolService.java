@@ -32,7 +32,6 @@ import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformObservabil
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformObservabilityDtos.TriggerLogList;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformObservabilityDtos.WebhookDeliveryItem;
 import ru.agimate.controlapi.connectors.internal.platform.dto.PlatformObservabilityDtos.WebhookDeliveryList;
-import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
@@ -40,6 +39,7 @@ import ru.agimate.controlapi.database.entities.WebhookDeliveryLog;
 import ru.agimate.controlapi.database.enums.RunStatus;
 import ru.agimate.controlapi.database.projections.AgentRunProjection;
 import ru.agimate.controlapi.database.projections.TriggerLogWithAgentsCountProjection;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.ToolCallLogRepository;
@@ -96,6 +96,7 @@ public class PlatformObservabilityToolService {
 
     private final AgentRunRepository agentRunRepository;
     private final AgentRunTurnRepository agentRunTurnRepository;
+    private final AgentRunPromptRepository agentRunPromptRepository;
     private final AgentSessionService agentSessionService;
     private final ToolCallLogRepository toolCallLogRepository;
     private final TriggerLogRepository triggerLogRepository;
@@ -339,9 +340,10 @@ public class PlatformObservabilityToolService {
             annotations = @ToolAnnotations(readOnlyHint = true, idempotentHint = true, openWorldHint = false))
     public RunPrompt getRunPrompt(@ToolParam("Run public ID") String runId) {
         AgentRunProjection run = ownedRun(runId);
-        AgentRun entity = agentRunRepository.findById(run.getId())
-                .orElseThrow(() -> new ConnectorException("Run not found: " + runId));
-        return new RunPrompt(run.getId().toString(), promptToMap(entity.getPrompt()));
+        return new RunPrompt(run.getId().toString(), promptToMap(
+                agentRunPromptRepository.findById(run.getId())
+                        .map(prompt -> prompt.getPrompt())
+                        .orElse(null)));
     }
 
     // ---- helpers -------------------------------------------------------------------------

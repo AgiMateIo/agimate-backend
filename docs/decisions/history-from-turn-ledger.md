@@ -66,7 +66,7 @@ Javadoc `AgentRunTurn` утверждал, что ход 0 — это репли
 
 Утверждение устарело: `AgentRunCore` пишет в журнал `initialRequest`, то есть
 `PreparedContext.userPrompt` — «rendered persistent part of the user turn (what history keeps)».
-Эфемерный префикс уходит модели и в снимок `agent_runs.prompt`, в журнал не попадает. Документация
+Эфемерный префикс уходит модели и в снимок `agent_run_prompts.prompt`, в журнал не попадает. Документация
 исправлена в трёх местах (`AgentRunTurn`, комментарий у `turns.record`, javadoc
 `withEphemeralPrefix`); поведение менять не потребовалось.
 

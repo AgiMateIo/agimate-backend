@@ -50,7 +50,7 @@ class BackendRunRecorder implements RunRecorder {
     }
 
     /**
-     * Snapshot of the starting prompt ({@code agent_runs.prompt}) exactly as it went into the first
+     * Snapshot of the starting prompt ({@code agent_run_prompts.prompt}) exactly as it went into the first
      * call, attachments as references. First-write-wins on the backend, so a replay does not
      * overwrite it; best-effort, since the snapshot is observability.
      */

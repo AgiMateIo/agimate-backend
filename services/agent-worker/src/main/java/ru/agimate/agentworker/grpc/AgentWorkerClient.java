@@ -304,7 +304,7 @@ public class AgentWorkerClient {
     }
 
     /**
-     * Snapshot of the run's starting prompt ({@code agent_runs.prompt}): {@code promptJson} is the
+     * Snapshot of the run's starting prompt ({@code agent_run_prompts.prompt}): {@code promptJson} is the
      * JSON array of messages as it went into the first LLM call. Sent once before the loop,
      * first-write-wins on the backend.
      */

@@ -16,7 +16,7 @@ import java.util.List;
 public interface RunRecorder {
     /**
      * Fires once with the initial message list <b>before</b> the first model call — exactly what
-     * the LLM sees on turn 1 (system + history + trigger). Snapshotted into {@code agent_runs.prompt}.
+     * the LLM sees on turn 1 (system + history + trigger). Snapshotted into {@code agent_run_prompts.prompt}.
      */
     default void onStart(List<AgentChatMessage> messages) {}
 

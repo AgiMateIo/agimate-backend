@@ -241,7 +241,7 @@ public class AgentRunner implements AgentRunWorkflow {
     /**
      * The ephemeral block (memory notes etc.) prepended to the user's message — reference data goes
      * ahead of the request the model must act on. It reaches the model and the prompt snapshot
-     * ({@code agent_runs.prompt}) but not the turn ledger: later runs read the ledger back as
+     * ({@code agent_run_prompts.prompt}) but not the turn ledger: later runs read the ledger back as
      * history, and today's notes must not settle into tomorrow's context.
      */
     private static AgentChatMessage withEphemeralPrefix(String prefix, AgentChatMessage initialRequest) {

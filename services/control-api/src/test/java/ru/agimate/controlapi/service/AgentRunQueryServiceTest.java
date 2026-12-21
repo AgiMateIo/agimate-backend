@@ -23,10 +23,12 @@ import ru.agimate.controlapi.database.projections.RunUsageProjection;
 import ru.agimate.controlapi.controller.manage.dto.AgentRunTurnResponse;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentRun;
+import ru.agimate.controlapi.database.entities.AgentRunPrompt;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
@@ -48,6 +50,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -61,13 +64,14 @@ class AgentRunQueryServiceTest {
 
     @Mock private AgentRunRepository agentRunRepository;
     @Mock private AgentRunTurnRepository turnRepository;
+    @Mock private AgentRunPromptRepository promptRepository;
     @Mock private UsageLogRepository usageLogRepository;
 
     private AgentRunQueryService service;
 
     @BeforeEach
     void setUp() {
-        service = new AgentRunQueryService(agentRunRepository, turnRepository, usageLogRepository);
+        service = new AgentRunQueryService(agentRunRepository, turnRepository, promptRepository, usageLogRepository);
     }
 
     private AgentRun run(UUID ownerId) {
@@ -298,11 +302,11 @@ class AgentRunQueryServiceTest {
         @Test
         @DisplayName("снимок отдаётся простыми коллекциями: между Jackson 2 и 3 это нейтральная территория")
         void promptBecomesPlainCollections() {
-            AgentRun run = run(USER_ID);
+            when(agentRunRepository.findById(RUN_ID)).thenReturn(Optional.of(run(USER_ID)));
             JsonNode prompt = JsonUtils.toJsonNodeOrNull(
                     "[{\"role\":\"SYSTEM\",\"text\":\"ты помощник\"},{\"role\":\"USER\",\"text\":\"привет\"}]");
-            run.setPrompt(prompt);
-            when(agentRunRepository.findById(RUN_ID)).thenReturn(Optional.of(run));
+            when(promptRepository.findById(RUN_ID)).thenReturn(
+                    Optional.of(AgentRunPrompt.builder().runId(RUN_ID).prompt(prompt).build()));
 
             AgentRunPromptResponse response = service.getPrompt(RUN_ID, USER_ID);
 
@@ -314,16 +318,18 @@ class AgentRunQueryServiceTest {
         @DisplayName("снимка не было — null, а не пустой список: это разные вещи")
         void missingPromptIsNull() {
             when(agentRunRepository.findById(RUN_ID)).thenReturn(Optional.of(run(USER_ID)));
+            when(promptRepository.findById(RUN_ID)).thenReturn(Optional.empty());
 
             assertNull(service.getPrompt(RUN_ID, USER_ID).messages());
         }
 
         @Test
-        @DisplayName("чужой ран → 404")
+        @DisplayName("чужой ран → 404, снимок не читается")
         void foreignRunReadsAsAbsent() {
             when(agentRunRepository.findById(RUN_ID)).thenReturn(Optional.of(run(OTHER_USER)));
 
             assertThrows(NotFoundStatusException.class, () -> service.getPrompt(RUN_ID, USER_ID));
+            verifyNoInteractions(promptRepository);
         }
     }
 }

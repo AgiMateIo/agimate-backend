@@ -1,6 +1,5 @@
 package ru.agimate.controlapi.database.entities;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.ColumnDefault;
@@ -129,19 +128,6 @@ public class AgentRun extends BaseEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "channels", columnDefinition = "JSONB")
     private Map<String, Object> channels;
-
-    /**
-     * Snapshot of the run's starting prompt: the message list exactly as it went into the first LLM
-     * call (system + history + trigger with its ephemeral prefix). Written once by the worker before
-     * the loop ({@code SavePrompt}), first-write-wins. Stored as an opaque JSON tree — observability,
-     * not a projection; later turns of the run go to {@code agent_run_turns}. {@code null} — the
-     * snapshot was never taken (the run did not reach the loop) or the run predates this feature.
-     * User content → before production this falls under per-user DEK + retention, like
-     * {@code agent_run_turns}.
-     */
-    @JdbcTypeCode(SqlTypes.JSON)
-    @Column(name = "prompt", columnDefinition = "JSONB")
-    private JsonNode prompt;
 
     /**
      * Whether this run's turn ledger ({@code agent_run_turns}) can be replayed as history. Checked

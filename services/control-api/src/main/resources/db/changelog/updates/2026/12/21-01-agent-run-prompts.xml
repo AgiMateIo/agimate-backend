@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- The starting-prompt snapshot is write-once and read only by the prompt screens, but it is
+         tens of kilobytes in TOAST; every hot-path read of agent_runs (SaveMessage, SaveTurn, tool
+         calls, steering) detoasted it. Moving it out keeps agent_runs a small mutable row. -->
+    <changeSet id="create-agent-run-prompts-table" author="agimate">
+        <createTable tableName="agent_run_prompts">
+            <column name="run_id" type="UUID">
+                <constraints primaryKey="true" nullable="false"
+                             foreignKeyName="fk_agent_run_prompts_run"
+                             references="agent_runs(id)" deleteCascade="true"/>
+            </column>
+            <column name="created_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="prompt" type="JSONB">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <sql>
+            INSERT INTO agent_run_prompts (run_id, prompt, created_at, updated_at)
+            SELECT id, prompt, created_at, updated_at
+            FROM agent_runs
+            WHERE prompt IS NOT NULL;
+        </sql>
+    </changeSet>
+
+    <!-- Separate changeset so the backfill commits before DROP COLUMN asks for its exclusive lock. -->
+    <changeSet id="drop-agent-runs-prompt-column" author="agimate">
+        <dropColumn tableName="agent_runs" columnName="prompt"/>
+    </changeSet>
+
+</databaseChangeLog>

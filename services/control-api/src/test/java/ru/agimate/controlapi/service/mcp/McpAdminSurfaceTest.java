@@ -31,6 +31,7 @@ import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillRepository;
@@ -134,9 +135,9 @@ class McpAdminSurfaceTest {
             mock(ru.agimate.controlapi.service.seed.ContentLanguageResolver.class));
     private final PlatformObservabilityToolService observabilityTools = new PlatformObservabilityToolService(
             mock(AgentRunRepository.class), mock(AgentRunTurnRepository.class),
-            mock(AgentSessionService.class), mock(ToolCallLogRepository.class),
-            mock(TriggerLogRepository.class), mock(WebhookDeliveryLogRepository.class),
-            mock(RunCancellationService.class));
+            mock(AgentRunPromptRepository.class), mock(AgentSessionService.class),
+            mock(ToolCallLogRepository.class), mock(TriggerLogRepository.class),
+            mock(WebhookDeliveryLogRepository.class), mock(RunCancellationService.class));
 
     private final PlatformConnectorService platformConnector = new PlatformConnectorService(
             agentTools, connectionTools, llmTools, workspaceTools, observabilityTools);

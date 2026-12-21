@@ -20,6 +20,7 @@ import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.UsageLog;
 import ru.agimate.controlapi.database.enums.RunStatus;
 import ru.agimate.controlapi.database.enums.UsageResource;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.UsageLogRepository;
@@ -54,6 +55,7 @@ public class AgentRunQueryService {
 
     private final AgentRunRepository agentRunRepository;
     private final AgentRunTurnRepository turnRepository;
+    private final AgentRunPromptRepository promptRepository;
     private final UsageLogRepository usageLogRepository;
 
     /** Every filter is optional; {@code userId} is not — it is the ownership gate, not a filter. */
@@ -162,11 +164,11 @@ public class AgentRunQueryService {
      * unknown POJO, not a JSON tree. Plain lists and maps are the neutral ground between the two.
      */
     public AgentRunPromptResponse getPrompt(UUID runId, UUID userId) {
-        AgentRun run = ownedRun(runId, userId);
-        if (run.getPrompt() == null) {
-            return new AgentRunPromptResponse(runId, null);
-        }
-        return new AgentRunPromptResponse(runId, JsonUtils.MAPPER.convertValue(run.getPrompt(), PROMPT_TYPE));
+        ownedRun(runId, userId);
+        return promptRepository.findById(runId)
+                .map(prompt -> new AgentRunPromptResponse(
+                        runId, JsonUtils.MAPPER.convertValue(prompt.getPrompt(), PROMPT_TYPE)))
+                .orElseGet(() -> new AgentRunPromptResponse(runId, null));
     }
 
     /** Someone else's run reads as absent, not as forbidden — its existence is not ours to disclose. */

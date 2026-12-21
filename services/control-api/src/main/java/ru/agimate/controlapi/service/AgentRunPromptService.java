@@ -9,15 +9,16 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.util.JsonUtils;
 import ru.agimate.controlapi.database.entities.AgentRun;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 
 import java.util.UUID;
 
 /**
- * Snapshot of a run's starting prompt ({@code agent_runs.prompt}): the message list exactly as it went
- * into the first LLM call. The worker writes it once before the loop ({@code SavePrompt}), and later
- * turns go to {@link AgentRunTurnService}. Stored as an opaque JSON tree — observability, not a
- * projection.
+ * Snapshot of a run's starting prompt ({@code agent_run_prompts.prompt}): the message list exactly as
+ * it went into the first LLM call. The worker writes it once before the loop ({@code SavePrompt}), and
+ * later turns go to {@link AgentRunTurnService}. Stored as an opaque JSON tree — observability, not a
+ * projection — in its own table so run loads on the hot path do not detoast it.
  *
  * <p>First-write-wins: the snapshot is written only while it is still empty. The worker sends
  * SavePrompt as an ordinary (non-durable) call — a replay or retry repeats the write, but the second
@@ -31,6 +32,7 @@ import java.util.UUID;
 public class AgentRunPromptService {
 
     private final AgentRunRepository agentRunRepository;
+    private final AgentRunPromptRepository promptRepository;
 
     public record SaveResult(boolean stored) {}
 
@@ -44,7 +46,7 @@ public class AgentRunPromptService {
         if (!run.getAgent().getId().equals(agentId)) {
             throw new BadRequestStatusException("Run " + runId + " does not belong to agent " + agentId);
         }
-        if (run.getPrompt() != null) {
+        if (promptRepository.existsById(runId)) {
             log.debug("prompt snapshot already present run={}", runId);
             return new SaveResult(false);
         }
@@ -52,7 +54,10 @@ public class AgentRunPromptService {
         if (prompt == null) {
             throw new BadRequestStatusException("prompt_json is not valid JSON");
         }
-        run.setPrompt(prompt);
+        if (promptRepository.insertIgnoreConflict(runId, prompt.toString()) == 0) {
+            log.debug("prompt snapshot already present run={}", runId);
+            return new SaveResult(false);
+        }
         return new SaveResult(true);
     }
 }

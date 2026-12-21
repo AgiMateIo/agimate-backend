@@ -24,7 +24,7 @@ import java.util.UUID;
  *
  * <p>The USER row at {@code turn_index} 0 is the <b>persistent</b> part of the turn: the ephemeral
  * blocks (memory notes) that were prepended for the model alone stay out, and live in
- * {@code agent_runs.prompt} — that is the record of what the model saw, this one is the record of the
+ * {@code agent_run_prompts.prompt} — that is the record of what the model saw, this one is the record of the
  * dialogue. The worker writes no SYSTEM turns: the system prompt is static, large, and already in the
  * prompt snapshot. The one SYSTEM turn is control-api's own — the session's compaction summary at
  * {@link #SUMMARY_TURN_INDEX} (docs/decisions/context-compaction.md).

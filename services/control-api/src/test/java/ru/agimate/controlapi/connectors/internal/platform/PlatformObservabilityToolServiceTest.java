@@ -11,6 +11,7 @@ import ru.agimate.controlapi.abac.AccessEffect;
 import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.database.entities.AgentRun;
+import ru.agimate.controlapi.database.entities.AgentRunPrompt;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
@@ -20,6 +21,7 @@ import ru.agimate.controlapi.database.enums.AgentTurnRole;
 import ru.agimate.controlapi.database.enums.RunStatus;
 import ru.agimate.controlapi.database.projections.AgentRunProjection;
 import ru.agimate.controlapi.database.projections.TriggerLogWithAgentsCountProjection;
+import ru.agimate.controlapi.database.repositories.AgentRunPromptRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.database.repositories.AgentRunTurnRepository;
 import ru.agimate.controlapi.database.repositories.ToolCallLogRepository;
@@ -55,6 +57,7 @@ class PlatformObservabilityToolServiceTest {
 
     private final AgentRunRepository agentRunRepository = mock(AgentRunRepository.class);
     private final AgentRunTurnRepository agentRunTurnRepository = mock(AgentRunTurnRepository.class);
+    private final AgentRunPromptRepository agentRunPromptRepository = mock(AgentRunPromptRepository.class);
     private final AgentSessionService agentSessionService = mock(AgentSessionService.class);
     private final ToolCallLogRepository toolCallLogRepository = mock(ToolCallLogRepository.class);
     private final TriggerLogRepository triggerLogRepository = mock(TriggerLogRepository.class);
@@ -62,8 +65,9 @@ class PlatformObservabilityToolServiceTest {
     private final RunCancellationService runCancellationService = mock(RunCancellationService.class);
 
     private final PlatformObservabilityToolService tools = new PlatformObservabilityToolService(
-            agentRunRepository, agentRunTurnRepository, agentSessionService, toolCallLogRepository,
-            triggerLogRepository, webhookDeliveryLogRepository, runCancellationService);
+            agentRunRepository, agentRunTurnRepository, agentRunPromptRepository, agentSessionService,
+            toolCallLogRepository, triggerLogRepository, webhookDeliveryLogRepository,
+            runCancellationService);
     private final PlatformConnectorService handler = new PlatformConnectorService(
             mock(PlatformAgentToolService.class), mock(PlatformConnectionToolService.class), mock(PlatformLlmToolService.class),
             mock(PlatformWorkspaceToolService.class), tools);
@@ -891,9 +895,9 @@ class PlatformObservabilityToolServiceTest {
             stubOwnedRun(agentRunRepository, runId, runProjection(runId, UUID.randomUUID()));
             Map<String, Object> prompt = Map.of("messages",
                     List.of(Map.of("role", "user", "content", "hi")));
-            AgentRun entity = AgentRun.builder().id(runId)
+            AgentRunPrompt entity = AgentRunPrompt.builder().runId(runId)
                     .prompt(JsonUtils.MAPPER.valueToTree(prompt)).build();
-            when(agentRunRepository.findById(runId)).thenReturn(Optional.of(entity));
+            when(agentRunPromptRepository.findById(runId)).thenReturn(Optional.of(entity));
 
             Map<?, ?> result = (Map<?, ?>) handler.executeTool(env(), "get_run_prompt",
                     Map.of("runId", runId.toString()));
@@ -910,8 +914,8 @@ class PlatformObservabilityToolServiceTest {
             JsonNode array = JsonUtils.MAPPER.valueToTree(List.of(Map.of(
                     "role", "assistant",
                     "content", "created, the key is agntapLrNHYBw8f3QtfDE9ueFPWbejAPskkSl21TwPYo9PHII1Oc6UfK_DD4CSDl keep it")));
-            AgentRun entity = AgentRun.builder().id(runId).prompt(array).build();
-            when(agentRunRepository.findById(runId)).thenReturn(Optional.of(entity));
+            AgentRunPrompt entity = AgentRunPrompt.builder().runId(runId).prompt(array).build();
+            when(agentRunPromptRepository.findById(runId)).thenReturn(Optional.of(entity));
 
             Map<?, ?> result = (Map<?, ?>) handler.executeTool(env(), "get_run_prompt",
                     Map.of("runId", runId.toString()));
@@ -929,8 +933,8 @@ class PlatformObservabilityToolServiceTest {
             UUID runId = UUID.randomUUID();
             stubOwnedRun(agentRunRepository, runId, runProjection(runId, UUID.randomUUID()));
             JsonNode array = JsonUtils.MAPPER.valueToTree(List.of(Map.of("role", "user", "content", "hi")));
-            AgentRun entity = AgentRun.builder().id(runId).prompt(array).build();
-            when(agentRunRepository.findById(runId)).thenReturn(Optional.of(entity));
+            AgentRunPrompt entity = AgentRunPrompt.builder().runId(runId).prompt(array).build();
+            when(agentRunPromptRepository.findById(runId)).thenReturn(Optional.of(entity));
 
             Map<?, ?> result = (Map<?, ?>) handler.executeTool(env(), "get_run_prompt",
                     Map.of("runId", runId.toString()));
@@ -944,8 +948,7 @@ class PlatformObservabilityToolServiceTest {
         void nullPromptIsEmptyMap() {
             UUID runId = UUID.randomUUID();
             stubOwnedRun(agentRunRepository, runId, runProjection(runId, UUID.randomUUID()));
-            AgentRun entity = AgentRun.builder().id(runId).prompt(null).build();
-            when(agentRunRepository.findById(runId)).thenReturn(Optional.of(entity));
+            when(agentRunPromptRepository.findById(runId)).thenReturn(Optional.empty());
 
             Map<?, ?> result = (Map<?, ?>) handler.executeTool(env(), "get_run_prompt",
                     Map.of("runId", runId.toString()));

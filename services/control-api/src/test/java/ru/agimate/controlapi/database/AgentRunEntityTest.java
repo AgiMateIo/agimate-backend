@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AgentRunEntityTest {
 
     @Test
-    @DisplayName("DynamicUpdate: иначе каждый SaveMessage переписывает prompt в TOAST")
+    @DisplayName("DynamicUpdate: UPDATE не переписывает неизменённые TOAST-колонки (result, error, channels)")
     void isAnnotatedWithDynamicUpdate() {
         assertTrue(AgentRun.class.isAnnotationPresent(DynamicUpdate.class));
     }

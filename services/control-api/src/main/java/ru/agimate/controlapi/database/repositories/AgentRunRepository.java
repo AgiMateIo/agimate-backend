@@ -218,10 +218,11 @@ public interface AgentRunRepository extends JpaRepository<AgentRun, UUID> {
                    a.originRunId AS originRunId,
                    a.turnsIntact AS turnsIntact,
                    (SELECT COUNT(t) FROM AgentRunTurn t WHERE t.runId = a.id AND t.turnIndex >= 0) AS turnsCount,
-                   CASE WHEN a.prompt IS NULL THEN false ELSE true END AS hasPrompt,
+                   CASE WHEN p.runId IS NULL THEN false ELSE true END AS hasPrompt,
                    a.lastActivityAt AS lastActivityAt, a.createdAt AS createdAt
             FROM AgentRun a
             JOIN a.triggerLog tl
+            LEFT JOIN AgentRunPrompt p ON p.runId = a.id
             WHERE tl.userId = :userId
             AND (:runId IS NULL OR a.id = :runId)
             AND (:agentId IS NULL OR a.agent.id = :agentId)

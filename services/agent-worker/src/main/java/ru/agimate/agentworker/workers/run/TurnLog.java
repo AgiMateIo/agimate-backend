@@ -52,7 +52,7 @@ public class TurnLog {
      * call).
      *
      * <p>The system prompt is the one message that stays out: it is static, large, and already kept
-     * once per run in {@code agent_runs.prompt} — a copy on every run would only inflate the table.
+     * once per run in {@code agent_run_prompts.prompt} — a copy on every run would only inflate the table.
      * The run's own inbound turn is recorded by the run wiring before the loop, so it takes index 0
      * and the transcript reads as a dialogue rather than starting from the answer.
      */

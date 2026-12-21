@@ -24,7 +24,7 @@ service MessageLog {
   // checkpoint. Uncapped, verbatim: the tool call arguments must equal what ExecuteToolAsync saw.
   // NOT_FOUND when the turn was never written.
   rpc GetTurn(GetTurnRequest) returns (GetTurnResponse);
-  // Snapshot of the run's starting prompt (agent_runs.prompt): the message list exactly as it went
+  // Snapshot of the run's starting prompt (agent_run_prompts.prompt): the message list exactly as it went
   // into the first LLM call — system + history + trigger message (with the ephemeral prefix). Sent
   // once before the loop; subsequent turns go separately via SaveTurn. Not a durable step,
   // best-effort; the backend writes first-write-wins (a replay or retry does not overwrite).
@@ -93,7 +93,7 @@ enum TurnRole {
 // One turn of the canonical journal. The schema mirrors the worker's AgentChatMessage: user carries
 // text alone (turn_index 0, the inbound turn without the ephemeral prefix), assistant carries
 // text/thinking_text/tool_calls, tool carries tool_results only. SYSTEM is never sent — the system prompt
-// is kept once per run in agent_runs.prompt. finish_reason/model/call_id are LLM-call telemetry
+// is kept once per run in agent_run_prompts.prompt. finish_reason/model/call_id are LLM-call telemetry
 // (populated at stage 1b; when empty, write them as nullable).
 message SaveTurnRequest {
   string agent_id = 1;
