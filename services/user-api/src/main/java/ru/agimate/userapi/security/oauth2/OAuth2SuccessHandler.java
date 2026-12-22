@@ -1,6 +1,5 @@
 package ru.agimate.userapi.security.oauth2;
 
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -10,7 +9,6 @@ import org.springframework.security.oauth2.client.authentication.OAuth2Authentic
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.UriComponentsBuilder;
 import ru.agimate.common.rest.ErrorResponse;
 import ru.agimate.common.util.JsonUtils;
 import ru.agimate.userapi.config.OAuthProperties;
@@ -27,7 +25,6 @@ import ru.agimate.userapi.service.auth.ProviderIdentityService;
 import ru.agimate.userapi.service.auth.ProviderLinkProofService;
 
 import java.io.IOException;
-import java.util.Arrays;
 
 /**
  * Where a round trip to a provider ends. Two things can come out of it and they are decided by one
@@ -65,10 +62,11 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
             // The provider did its part, so this is not an authentication failure — it is an account
             // we cannot open, and the person needs to read why.
             log.warn("OAuth login rejected: {}", ex.getMessage());
-            writeError(response, HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
+            writeError(request, response, HttpServletResponse.SC_BAD_REQUEST, ex.getMessage());
         } catch (Exception ex) {
             logger.error("Error in OAuth2SuccessHandler.onAuthenticationSuccess", ex);
-            writeError(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Authentication processing failed");
+            writeError(request, response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    "Authentication processing failed");
         }
     }
 
@@ -128,8 +126,9 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
         String proof = linkProofService.issue(adapter.providerType(), userInfo);
 
         log.debug("{} round trip finished as a link proof", adapter.providerType());
-        response.sendRedirect(withQueryParam(
-                withQueryParam(linkTarget(request), "link_proof", proof), "provider", registrationId));
+        response.sendRedirect(OAuth2Redirects.withQueryParam(
+                OAuth2Redirects.withQueryParam(linkTarget(request), "link_proof", proof),
+                "provider", registrationId));
     }
 
     /** Where a linking round trip lands: the address it started from when that one is allowed. */
@@ -171,22 +170,19 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
 
         if (!CookieOAuth2AuthorizationRequestRepository.isValidCodeChallenge(codeChallenge)) {
             log.warn("native login for {} started without a usable code_challenge", redirectToUrl);
-            response.sendRedirect(withQueryParam(redirectToUrl, "error", "invalid_request"));
+            response.sendRedirect(OAuth2Redirects.withQueryParam(redirectToUrl, "error", "invalid_request"));
             return;
         }
 
         String code = nativeAuthService.issueCode(userEntity.getId(), codeChallenge, redirectToUrl);
-        response.sendRedirect(withQueryParam(redirectToUrl, "code", code));
+        response.sendRedirect(OAuth2Redirects.withQueryParam(redirectToUrl, "code", code));
     }
 
-    private static String withQueryParam(String url, String name, String value) {
-        return UriComponentsBuilder.fromUriString(url)
-                .queryParam(name, value)
-                .build()
-                .toUriString();
-    }
-
-    private void writeError(HttpServletResponse response, int status, String message) throws IOException {
+    private void writeError(HttpServletRequest request, HttpServletResponse response, int status,
+                            String message) throws IOException {
+        if (OAuth2Redirects.redirectErrorToLoopback(request, response, oAuthProperties)) {
+            return;
+        }
         response.setStatus(status);
         response.setContentType("application/json");
         response.getWriter().write(JsonUtils.writeValueAsString(new ErrorResponse(message)));
@@ -194,15 +190,7 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
     }
 
     private String getCookieValue(HttpServletRequest request, String name) {
-        Cookie[] cookies = request.getCookies();
-        if (cookies == null) {
-            return null;
-        }
-        return Arrays.stream(cookies)
-                .filter(c -> name.equals(c.getName()))
-                .findFirst()
-                .map(Cookie::getValue)
-                .orElse(null);
+        return CookieOAuth2AuthorizationRequestRepository.cookieValue(request, name);
     }
 
     private String getRegistrationId(Authentication authentication) {

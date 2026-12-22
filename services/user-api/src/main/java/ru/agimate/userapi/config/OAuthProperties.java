@@ -9,12 +9,22 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 @ConfigurationProperties(prefix = "app.oauth")
 @Getter
 @Setter
 public class OAuthProperties {
+
+    private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
+
+    /** The desktop listener's state, validated by its shape only — the value itself stays the client's. */
+    private static final Pattern LOOPBACK_STATE_QUERY = Pattern.compile("^state=[A-Za-z0-9._~-]{16,128}$");
+
+    private static final Pattern LOOPBACK_PATH = Pattern.compile("^/[A-Za-z0-9._~/-]*$");
 
     private boolean cookieSecure;
     private String cookieDomain;
@@ -27,6 +37,13 @@ public class OAuthProperties {
      * derives a cookie domain from its addresses, and there is no such thing for {@code agimate://}.
      */
     private List<String> nativeRedirectUrls = List.of();
+
+    /**
+     * Paths of the desktop loopback listener (RFC 8252). The app listens on 127.0.0.1 at an ephemeral
+     * port, so only the path is configured here; the port and {@code ?state=...} are checked on every
+     * redirect instead of being listed as addresses.
+     */
+    private List<String> loopbackRedirectPaths = List.of();
 
     public record ResolvedDomain(String cookieDomain, boolean cookieSecure, String frontendRedirectUrl) {}
 
@@ -51,11 +68,28 @@ public class OAuthProperties {
                 throw new IllegalStateException(
                         "app.oauth.allowed-redirect-urls: " + url + " has no host to take a cookie domain from");
             }
+            if (isLoopbackHost(uri)) {
+                throw new IllegalStateException(
+                        "app.oauth.allowed-redirect-urls is the web list and takes no loopback address; "
+                                + url + " belongs in app.oauth.loopback-redirect-paths");
+            }
         }
         for (String url : nativeRedirectUrls) {
             if (allowedRedirectUrls.contains(url)) {
                 throw new IllegalStateException(
                         "app.oauth redirect " + url + " is listed as both web and native");
+            }
+            URI uri = URI.create(url);
+            if (isHttp(uri) && isLoopbackHost(uri)) {
+                throw new IllegalStateException(
+                        "app.oauth.native-redirect-urls holds exact addresses only; loopback " + url
+                                + " belongs in app.oauth.loopback-redirect-paths");
+            }
+        }
+        for (String path : loopbackRedirectPaths) {
+            if (path == null || !LOOPBACK_PATH.matcher(path).matches()) {
+                throw new IllegalStateException(
+                        "app.oauth.loopback-redirect-paths takes paths like /callback, got: " + path);
             }
         }
     }
@@ -75,9 +109,45 @@ public class OAuthProperties {
         return resolveFromRequest(request);
     }
 
-    /** Exact string match, like the web list: a prefix rule is how an open redirect gets in. */
+    /**
+     * Exact string match for configured addresses, and only through {@link #isLoopbackRedirect} for
+     * the loopback form: a prefix rule is how an open redirect gets in.
+     */
     public boolean isNativeRedirect(@Nullable String redirectToUrl) {
-        return redirectToUrl != null && nativeRedirectUrls.contains(redirectToUrl);
+        return redirectToUrl != null
+                && (nativeRedirectUrls.contains(redirectToUrl) || isLoopbackRedirect(redirectToUrl));
+    }
+
+    /**
+     * The desktop redirect from RFC 8252: {@code http://127.0.0.1:<port>} with a configured path and
+     * exactly one {@code state} parameter. Anything else — other hosts, schemes, extra parameters,
+     * a missing port — is refused so the browser falls back to the web branch.
+     */
+    public boolean isLoopbackRedirect(@Nullable String redirectToUrl) {
+        if (redirectToUrl == null || loopbackRedirectPaths.isEmpty()) {
+            return false;
+        }
+        URI uri;
+        try {
+            uri = URI.create(redirectToUrl);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        if (!"http".equals(uri.getScheme()) || !"127.0.0.1".equals(normalizedHost(uri))) {
+            return false;
+        }
+        if (uri.getPort() < 1 || uri.getPort() > 65535) {
+            return false;
+        }
+        if (uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
+            return false;
+        }
+        String path = uri.getRawPath();
+        if (path == null || !loopbackRedirectPaths.contains(path)) {
+            return false;
+        }
+        String query = uri.getRawQuery();
+        return query != null && LOOPBACK_STATE_QUERY.matcher(query).matches();
     }
 
     public ResolvedDomain resolveFromRequest(HttpServletRequest request) {
@@ -132,5 +202,27 @@ public class OAuthProperties {
     private String extractBaseDomain(String url) {
         String host = URI.create(url).getHost();
         return host.startsWith("www.") ? host.substring(4) : host;
+    }
+
+    private static boolean isHttp(URI uri) {
+        String scheme = uri.getScheme();
+        return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+    }
+
+    private static boolean isLoopbackHost(URI uri) {
+        String host = normalizedHost(uri);
+        return host != null && LOOPBACK_HOSTS.contains(host);
+    }
+
+    /** {@code URI.getHost()} keeps IPv6 brackets and the case it was written in. */
+    private static String normalizedHost(URI uri) {
+        String host = uri.getHost();
+        if (host == null) {
+            return null;
+        }
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        return host.toLowerCase(Locale.ROOT);
     }
 }

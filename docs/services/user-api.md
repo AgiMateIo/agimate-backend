@@ -33,6 +33,7 @@ Authentication service handling OAuth2 login, JWT token management, and user pro
 | `APP_OAUTH_FRONTEND_REDIRECT_URL` | Default frontend redirect URL after OAuth2 login     |
 | `APP_OAUTH_ALLOWED_REDIRECT_URLS` | Comma-separated whitelist for multi-domain redirects  |
 | `APP_OAUTH_NATIVE_REDIRECT_URLS`  | Comma-separated whitelist of native redirect targets |
+| `APP_OAUTH_LOOPBACK_REDIRECT_PATHS` | Comma-separated paths of the desktop loopback listener (RFC 8252), e.g. `/callback` |
 | `SPRING_MAIL_HOST` (`_PORT`, `_USERNAME`, `_PASSWORD`) | SMTP-отправитель; пустой host = почта выключена |
 | `APP_MAIL_FROM` (`_FROM_NAME`)    | Адрес и имя в поле From                              |
 | `APP_SIGNUP_DAILY_ADMISSIONS`     | Сколько регистраций за сутки впускаются автоматом (0 — ни одной) |
@@ -433,10 +434,11 @@ cookie, а одноразовым кодом, который обменивае�
 отвергнутые варианты — [Авторизация нативного приложения](../decisions/native-auth.md).
 **Веб-флоу не меняется ни в одной точке.**
 
-Ветка выбирается по `redirect_to`: адрес из `app.oauth.native-redirect-urls` — нативная, из
-`allowed-redirect-urls` — прежняя браузерная. Списки раздельные, потому что из веб-адреса
-вычисляется домен cookie, а у `agimate://auth` его нет; перепутанные списки роняют старт сервиса,
-а не логин.
+Ветка выбирается по `redirect_to`: адрес из `app.oauth.native-redirect-urls` (точное совпадение)
+или loopback-адрес desktop — нативная, из `allowed-redirect-urls` — прежняя браузерная. Списки
+раздельные, потому что из веб-адреса вычисляется домен cookie, а у `agimate://auth` его нет;
+перепутанные списки роняют старт сервиса, а не логин. Loopback в `allowed-redirect-urls` и
+loopback-адрес в `native-redirect-urls` тоже роняют старт.
 
 ```
 1. GET /user/oauth2/authorization/google?redirect_to=agimate://auth&code_challenge=<S256>
@@ -456,6 +458,44 @@ cookie, а одноразовым кодом, который обменивае�
 работает как работал, приложение шлёт `refreshToken` в теле и получает новый там же. Нативная ветка
 cookie не ставит и не удаляет. Токен, выданный браузеру, в теле не принимается и наоборот — иначе
 XSS обменял бы httpOnly-cookie на токен, доступный скрипту.
+
+### Desktop: loopback (RFC 8252)
+
+У desktop-приложения нет домена для App Link и регистрации схемы, поэтому оно поднимает временный
+listener на `127.0.0.1` с эфемерным портом, а `state` (43 символа base64url) кладёт прямо в
+`redirect_to`:
+
+```
+1. redirect_to = http://127.0.0.1:51234/callback?state=<43 символа>
+2. GET /user/oauth2/authorization/google?redirect_to=<redirect_to, URL-encoded>&code_challenge=<S256>
+3. 302 http://127.0.0.1:51234/callback?state=<state>&code=<одноразовый код>
+   (привязка: ...&state=<state>&link_proof=<proof>&provider=<registrationId>)
+   (ошибка провайдера/входа: ...&state=<state>&error=<код>)
+4. POST /user/oauth2/native/token {code, codeVerifier, redirectUri: "http://127.0.0.1:51234/callback?state=<state>", deviceName}
+```
+
+Loopback-адрес принимается, только если это ровно `http://127.0.0.1:<порт>` с путём из
+`app.oauth.loopback-redirect-paths` и единственным query-параметром `state` длиной 16..128 из
+`[A-Za-z0-9._~-]`. Порт — число 1..65535, без userinfo и fragment; `localhost`, `127.0.0.2`,
+`https` и лишние параметры (`code`, `error`, `link_proof`, `provider`, …) отклоняются. Шаблон
+задаётся отдельным свойством, а не записью в `native-redirect-urls`:
+
+```yaml
+app:
+  oauth:
+    loopback-redirect-paths:
+      - /callback
+```
+
+В окружениях, где список переопределяется через `APP_OAUTH_LOOPBACK_REDIRECT_PATHS`, `/callback` надо
+повторить — иначе desktop-вход молча уйдёт в веб-ветку. `redirectUri` в обмене сравнивается точным
+равенством с исходным `redirect_to`, поэтому приложение обязано прислать строку целиком, включая
+`?state=…`.
+
+Ошибка провайдера или отказа входа для валидного loopback-адреса возвращается `302` на listener с
+`error` (код провайдера, если он вида `[A-Za-z0-9_]{1,64}`, иначе `authentication_failed`);
+`error_description` и текст исключения в URL не попадают. Веб и Android (в том числе `agimate://auth`)
+в этом случае получают прежний JSON 400/500.
 
 ### Реестр сессий
 

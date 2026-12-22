@@ -20,6 +20,7 @@ import ru.agimate.userapi.database.repositories.AuthCodeRepository;
 import ru.agimate.userapi.service.UserService;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -44,6 +45,9 @@ class NativeAuthServiceTest {
 
     private static final String CODE = "a1b2c3";
     private static final String REDIRECT_URI = "agimate://auth";
+    private static final String STATE = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE";
+    private static final String LOOPBACK_REDIRECT_URI =
+            "http://127.0.0.1:51234/callback?state=" + STATE;
 
     @Mock
     private AuthCodeRepository codeRepository;
@@ -64,12 +68,16 @@ class NativeAuthServiceTest {
     }
 
     private AuthCode authCode() {
+        return authCode(REDIRECT_URI);
+    }
+
+    private AuthCode authCode(String redirectUri) {
         AuthCode code = new AuthCode();
         code.setId(UUID.randomUUID());
         code.setCodeHash(CryptoUtils.sha256Hex(CODE));
         code.setUserId(user.getId());
         code.setCodeChallenge(CODE_CHALLENGE);
-        code.setRedirectUri(REDIRECT_URI);
+        code.setRedirectUri(redirectUri);
         code.setExpiresAt(LocalDateTime.now().plusSeconds(60));
         return code;
     }
@@ -193,6 +201,50 @@ class NativeAuthServiceTest {
                     () -> service.exchange(CODE, CODE_VERIFIER, REDIRECT_URI, null));
 
             verify(sessionService, never()).open(any(), any(), anyString());
+        }
+    }
+
+    @Nested
+    @DisplayName("desktop loopback с state в redirect_uri")
+    class LoopbackRedirect {
+
+        @Test
+        @DisplayName("issueCode сохраняет адрес целиком, включая state")
+        void storesWholeLoopbackUri() {
+            service.issueCode(user.getId(), CODE_CHALLENGE, LOOPBACK_REDIRECT_URI);
+
+            ArgumentCaptor<AuthCode> captor = ArgumentCaptor.forClass(AuthCode.class);
+            verify(codeRepository).save(captor.capture());
+            assertEquals(LOOPBACK_REDIRECT_URI, captor.getValue().getRedirectUri());
+        }
+
+        @Test
+        @DisplayName("обмен с тем же полным redirect_uri успешен")
+        void exchangeWithExactUri() {
+            AuthCode code = authCode(LOOPBACK_REDIRECT_URI);
+            IssuedTokens expected = new IssuedTokens(
+                    UUID.randomUUID(), "access", 3600, "refresh", "jti");
+            codeExists(code);
+            when(codeRepository.claim(eq(code.getCodeHash()), any())).thenReturn(1);
+            when(userService.findById(user.getId())).thenReturn(Optional.of(user));
+            when(sessionService.open(user, AuthClient.NATIVE, null)).thenReturn(expected);
+
+            assertSame(expected, service.exchange(CODE, CODE_VERIFIER, LOOPBACK_REDIRECT_URI, null));
+        }
+
+        @Test
+        @DisplayName("redirect_uri без state, с другим портом или state — отказ")
+        void refusesChangedLoopbackUri() {
+            for (String uri : List.of(
+                    "http://127.0.0.1:51234/callback",
+                    "http://127.0.0.1:51235/callback?state=" + STATE,
+                    "http://127.0.0.1:51234/callback?state=" + "B".repeat(43))) {
+                AuthCode code = authCode(LOOPBACK_REDIRECT_URI);
+                codeExists(code);
+
+                assertThrows(ForbiddenStatusException.class,
+                        () -> service.exchange(CODE, CODE_VERIFIER, uri, null));
+            }
         }
     }
 

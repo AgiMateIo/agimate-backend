@@ -207,6 +207,10 @@ app:
     native-redirect-urls:
       - https://www.agimate.io/app/auth
       - agimate://auth
+    # Desktop loopback (RFC 8252): шаблон пути, а не адрес — приложение слушает 127.0.0.1 на
+    # эфемерном порту, порт и ?state=... проверяются в OAuthProperties.
+    loopback-redirect-paths:
+      - /callback
     # AES-256 encryption key for OAuth2 authorization request cookies (Base64-encoded, 32 bytes)
     # IMPORTANT: Use the same key across all backend instances for multi-instance deployments
     # Generate with: openssl rand -base64 32

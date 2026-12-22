@@ -119,6 +119,20 @@ public class CookieOAuth2AuthorizationRequestRepository implements Authorization
         return LINK_MARKER.equals(cookieValue);
     }
 
+    /** Reads a cookie the flow has left on the request; null when the browser sent none. */
+    public static String cookieValue(HttpServletRequest request, String name) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie cookie : cookies) {
+            if (name.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
+    }
+
     public static boolean isValidCodeChallenge(String value) {
         return value != null && CODE_CHALLENGE_PATTERN.matcher(value).matches();
     }
