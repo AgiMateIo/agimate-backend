@@ -13,8 +13,8 @@ public record AgentConfigResponse(
         @Schema(description = "Agent instructions")
         String instructions,
 
-        @Schema(description = "Authorized tools with definitions")
-        List<ToolDefinition> tools,
+        @Schema(description = "Authorized tools of bound connections, with schemas")
+        List<AgentToolResponse> tools,
 
         @Schema(description = "Subscribed trigger names")
         List<String> triggers

@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.agimate.common.rest.SuccessResponse;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
-import ru.agimate.controlapi.controller.agent.dto.ToolDefinition;
+import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
 import ru.agimate.controlapi.security.AgentPrincipal;
 import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
@@ -34,11 +34,11 @@ public class AgentToolsController {
 
     @Operation(
             summary = "Get available tools",
-            description = "Returns all tool definitions available to the authenticated agent",
+            description = "Returns the tools of the agent's bound usable connections, one entry per connection, with description and input schema",
             security = @SecurityRequirement(name = "ApiKey")
     )
     @GetMapping("/")
-    public SuccessResponse<List<ToolDefinition>> getAvailableTools(
+    public SuccessResponse<List<AgentToolResponse>> getAvailableTools(
             @AuthenticationPrincipal AgentPrincipal principal) {
         return SuccessResponse.ok(agentService.getAvailableTools(principal.agentId()));
     }

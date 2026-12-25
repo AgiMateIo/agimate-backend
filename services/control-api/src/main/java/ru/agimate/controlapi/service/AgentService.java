@@ -1,9 +1,7 @@
 package ru.agimate.controlapi.service;
 
 import ru.agimate.common.rest.PageRequests;
-import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
-import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
-import ru.agimate.controlapi.service.tool.ToolDefinitionService;
+import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -16,11 +14,10 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.rest.error.ValidationErrorStatusException;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
-import ru.agimate.controlapi.connectors.core.ToolAvailability;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
 import ru.agimate.controlapi.controller.agent.dto.AgentConfigResponse;
 import ru.agimate.controlapi.controller.agent.dto.AgentContextResponse;
-import ru.agimate.controlapi.controller.agent.dto.ToolDefinition;
+import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentSkillSummary;
 import ru.agimate.controlapi.controller.manage.dto.CreateAgentRequest;
@@ -31,9 +28,7 @@ import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentConnection;
 import ru.agimate.controlapi.database.entities.AgentPreset;
 import ru.agimate.controlapi.database.entities.AgenticTeam;
-import ru.agimate.controlapi.database.entities.App;
 import ru.agimate.controlapi.database.entities.Connection;
-import ru.agimate.controlapi.database.entities.ConnectionTool;
 import ru.agimate.controlapi.database.entities.ConnectionTrigger;
 import ru.agimate.controlapi.database.entities.Connector;
 import ru.agimate.controlapi.database.enums.AgentType;
@@ -47,9 +42,7 @@ import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillRepository;
 import ru.agimate.controlapi.database.repositories.ChannelRepository;
 import ru.agimate.controlapi.database.repositories.AgenticTeamRepository;
-import ru.agimate.controlapi.database.repositories.AppRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
-import ru.agimate.controlapi.database.repositories.ConnectionToolRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionTriggerRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorJobRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
@@ -58,7 +51,6 @@ import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.database.entities.Secret;
 import ru.agimate.controlapi.service.connection.ConnectionBindingService;
 import ru.agimate.controlapi.service.secret.SecretService;
-import ru.agimate.common.util.JsonUtils;
 import ru.agimate.controlapi.util.AgentNames;
 import ru.agimate.controlapi.service.http.PublicOnlyHttp;
 import ru.agimate.common.security.keys.AppKeyUtils;
@@ -91,16 +83,14 @@ public class AgentService {
     private final ConnectionRepository connectionRepository;
     private final ConnectorRepository connectorRepository;
     private final ConnectorRegistry connectorRegistry;
-    private final ToolDefinitionService toolDefinitionService;
+    private final AgentToolCatalogService agentToolCatalogService;
     private final ConnectionTriggerRepository connectionTriggerRepository;
-    private final ConnectionToolRepository connectionToolRepository;
     private final ConnectionAccessEvaluator accessEvaluator;
     private final ConnectionBindingService connectionBindingService;
     private final AgentSkillRepository agentSkillRepository;
     private final AgentSkillService agentSkillService;
     private final AgentPresetRepository agentPresetRepository;
     private final AgenticTeamRepository agenticTeamRepository;
-    private final AppRepository appRepository;
     private final AgentLlmService agentLlmService;
     private final ConnectorJobRepository connectorJobRepository;
     private final ChannelRepository channelRepository;
@@ -177,14 +167,7 @@ public class AgentService {
     public AgentConfigResponse getConfigById(UUID agentId) {
         Agent agent = findById(agentId);
 
-        Set<String> allowedToolNames = availableToolNames(agent);
-        Map<String, ToolDefinition> toolDefinitionMap = buildToolDefinitionMap(agent.getUserId());
-
-        List<ToolDefinition> toolDefinitions = allowedToolNames.stream()
-                .map(name -> toolDefinitionMap.getOrDefault(name,
-                        new ToolDefinition(name, null, null)))
-                .toList();
-
+        List<AgentToolResponse> toolDefinitions = agentToolCatalogService.availableTools(agentId);
         List<String> triggerNames = List.copyOf(availableTriggerNames(agent));
 
         return new AgentConfigResponse(
@@ -231,35 +214,14 @@ public class AgentService {
         return new AgentContextResponse(self, team, teamAgents);
     }
 
-    public List<ToolDefinition> getAvailableTools(UUID agentId) {
-        Agent agent = findById(agentId);
-
-        Set<String> allowedToolNames = availableToolNames(agent);
-        Map<String, ToolDefinition> toolDefinitionMap = buildToolDefinitionMap(agent.getUserId());
-
-        return allowedToolNames.stream()
-                .map(name -> toolDefinitionMap.getOrDefault(name,
-                        new ToolDefinition(name, null, null)))
-                .toList();
-    }
-
-    /**
-     * The tools available to an agent = the union of the tools of every bound ({@code agent_connections})
-     * active instance, minus the DENY rules (default-allow). The source of the names follows
-     * {@code definitionBinding}: STATIC — reflection over the handler, DYNAMIC —
-     * {@code connection_tools}.
-     */
-    private Set<String> availableToolNames(Agent agent) {
-        return availableNames(agent, PolicyKind.TOOL);
+    /** Tools of the agent's bindings — the per-connection catalog with schemas, see {@link AgentToolCatalogService}. */
+    public List<AgentToolResponse> getAvailableTools(UUID agentId) {
+        findById(agentId);
+        return agentToolCatalogService.availableTools(agentId);
     }
 
     private Set<String> availableTriggerNames(Agent agent) {
-        return availableNames(agent, PolicyKind.TRIGGER);
-    }
-
-    private Set<String> availableNames(Agent agent, PolicyKind kind) {
         Set<String> names = new LinkedHashSet<>();
-        Set<String> boundConnectorCodes = connectionRepository.findActiveBoundConnectorCodes(agent.getId());
         for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
             Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
             if (connection == null || !connection.isUsable()) {
@@ -269,8 +231,8 @@ public class AgentService {
             if (connector == null || connector.getDefinitionBinding() == null) {
                 continue;
             }
-            for (String name : namesFor(connector, connection, kind, boundConnectorCodes)) {
-                if (accessEvaluator.evaluate(agent.getId(), connection.getId(), kind, name).allowed()) {
+            for (String name : triggerNamesOf(connector, connection)) {
+                if (accessEvaluator.evaluate(agent.getId(), connection.getId(), PolicyKind.TRIGGER, name).allowed()) {
                     names.add(name);
                 }
             }
@@ -278,54 +240,13 @@ public class AgentService {
         return names;
     }
 
-    private Set<String> namesFor(Connector connector, Connection connection, PolicyKind kind,
-                                 Set<String> boundConnectorCodes) {
-        if (kind == PolicyKind.TOOL) {
-            return toolDefinitionService.getTools(connection, ConnectorEnvFactory.listing(connection.getId()),
-                            ToolAudience.MODEL).entrySet().stream()
-                    .filter(tool -> ToolAvailability.visible(tool.getValue(), boundConnectorCodes))
-                    .map(Map.Entry::getKey)
-                    .collect(Collectors.toSet());
-        }
+    private Set<String> triggerNamesOf(Connector connector, Connection connection) {
         return switch (connector.getDefinitionBinding()) {
             case STATIC -> connectorRegistry.findCapability(connector.getCode(), TriggerProvider.class)
                     .map(p -> p.getTriggers().keySet()).orElse(Set.of());
             case DYNAMIC -> connectionTriggerRepository.findActiveByConnectionId(connection.getId()).stream()
                     .map(ConnectionTrigger::getName).collect(Collectors.toSet());
         };
-    }
-
-    private Map<String, ToolDefinition> buildToolDefinitionMap(UUID userId) {
-        List<App> apps = appRepository.findByUserIdNotDeleted(userId);
-        Map<String, ToolDefinition> map = new LinkedHashMap<>();
-
-        for (App app : apps) {
-            for (ConnectionTool tool : connectionToolRepository.findActiveByConnectionId(app.getId())) {
-                map.put(tool.getName(), new ToolDefinition(
-                        tool.getName(),
-                        tool.getDescription() != null ? tool.getDescription() : "",
-                        paramsOf(tool.getInputSchema())));
-            }
-        }
-
-        return map;
-    }
-
-    private static List<String> paramsOf(String inputSchema) {
-        if (inputSchema == null || inputSchema.isBlank()) {
-            return List.of();
-        }
-        try {
-            var properties = JsonUtils.MAPPER.readTree(inputSchema).get("properties");
-            if (properties == null || !properties.isObject()) {
-                return List.of();
-            }
-            List<String> params = new ArrayList<>();
-            properties.fieldNames().forEachRemaining(params::add);
-            return params;
-        } catch (Exception e) {
-            return List.of();
-        }
     }
 
     @Transactional

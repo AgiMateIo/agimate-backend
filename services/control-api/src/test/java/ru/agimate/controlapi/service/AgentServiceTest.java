@@ -21,7 +21,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.connectors.core.dto.JsonSchema;
 import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
-import ru.agimate.controlapi.controller.agent.dto.ToolDefinition;
+import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentResponse;
 import ru.agimate.controlapi.database.entities.AgentConnection;
 import ru.agimate.controlapi.database.entities.AgentPreset;
@@ -52,7 +52,7 @@ import ru.agimate.controlapi.database.repositories.SecretRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
 import ru.agimate.controlapi.service.http.PublicOnlyHttp;
-import ru.agimate.controlapi.service.tool.ToolDefinitionService;
+import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
 
 import java.util.List;
 import java.util.Map;
@@ -115,11 +115,9 @@ class AgentServiceTest {
     @Mock
     private ConnectorRepository connectorRepository;
     @Mock
-    private ToolDefinitionService toolDefinitionService;
+    private AgentToolCatalogService agentToolCatalogService;
     @Mock
     private ConnectionAccessEvaluator accessEvaluator;
-    @Mock
-    private AppRepository appRepository;
     /** Настоящий, не мок: гард адреса — часть проверяемого здесь поведения, и он ничего не стоит. */
     @Spy
     private PublicOnlyHttp publicOnlyHttp = new PublicOnlyHttp(false);
@@ -466,64 +464,36 @@ class AgentServiceTest {
     }
 
     @Nested
-    @DisplayName("getAvailableTools — требование тула к привязке коннектора")
+    @DisplayName("getAvailableTools — per-connection каталог")
     class AvailableTools {
 
         private static final UUID SSH_ID = UUID.randomUUID();
 
-        private void sshBinding() {
-            Connection ssh = Connection.builder()
-                    .id(SSH_ID)
-                    .connectorCode("ssh")
-                    .fullCode("ssh_box")
-                    .userId(USER_ID)
-                    .enabled(true)
-                    .build();
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(SSH_ID).build()));
-            when(connectionRepository.findByIdNotDeleted(SSH_ID)).thenReturn(Optional.of(ssh));
-            when(connectorRepository.findById("ssh")).thenReturn(Optional.of(Connector.builder()
-                    .code("ssh")
-                    .definitionBinding(DefinitionBinding.STATIC)
-                    .build()));
-            Map<String, ConnectorToolSpec> tools = Map.of(
-                    "run_command", spec("run_command", null),
-                    "download_file", spec("download_file", "files"));
-            when(toolDefinitionService.getTools(ssh, ConnectorEnvFactory.listing(SSH_ID), ToolAudience.MODEL))
-                    .thenReturn(tools);
-            when(accessEvaluator.evaluate(eq(AGENT_ID), eq(SSH_ID), eq(PolicyKind.TOOL), any()))
-                    .thenReturn(AccessDecision.allow(null));
-            when(appRepository.findByUserIdNotDeleted(USER_ID)).thenReturn(List.of());
-        }
-
-        private List<String> names() {
-            return service.getAvailableTools(AGENT_ID).stream().map(ToolDefinition::name).toList();
+        private AgentToolResponse tool() {
+            return new AgentToolResponse(SSH_ID, "ssh", "ssh_box", "run_command", "ssh.run_command",
+                    "Runs a command", List.of("command"), null);
         }
 
         @Test
-        @DisplayName("без привязки files тул с требованием в листинге отсутствует")
-        void hiddenWithoutFiles() {
-            sshBinding();
-            when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("ssh"));
+        @DisplayName("getAvailableTools отдаёт тулы из каталога привязок как есть")
+        void delegatesToCatalog() {
+            AgentToolResponse tool = tool();
+            when(agentToolCatalogService.availableTools(AGENT_ID)).thenReturn(List.of(tool));
 
-            List<String> names = names();
-
-            assertTrue(names.contains("run_command"));
-            assertFalse(names.contains("download_file"));
+            assertEquals(List.of(tool), service.getAvailableTools(AGENT_ID));
         }
 
         @Test
-        @DisplayName("с привязкой files тул в листинге есть")
-        void visibleWithFiles() {
-            sshBinding();
-            when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("ssh", "files"));
+        @DisplayName("getConfigById.tools совпадает с getAvailableTools")
+        void configUsesCatalog() {
+            AgentToolResponse tool = tool();
+            when(agentToolCatalogService.availableTools(AGENT_ID)).thenReturn(List.of(tool));
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of());
 
-            assertTrue(names().contains("download_file"));
-        }
+            var config = service.getConfigById(AGENT_ID);
 
-        private static ConnectorToolSpec spec(String name, String requiresConnector) {
-            return new ConnectorToolSpec(name, null, null, JsonSchema.any(null), null, null, null, null,
-                    null, null, requiresConnector);
+            assertEquals(List.of(tool), config.tools());
+            assertTrue(config.triggers().isEmpty());
         }
     }
 }
