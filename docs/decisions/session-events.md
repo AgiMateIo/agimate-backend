@@ -6,8 +6,8 @@ updated: 2026-10-15
 
 # Живые события сессий в `user:{userId}`
 
-Строка списка переписок (`GET /manage/sessions/`) и строка контакта (`GET /manage/webchat/contacts/`)
-меняются без участия клиента: джоба компакции ставит заголовок
+Строка списка переписок (`GET /manage/sessions/`) и строка агента вебчата
+(`GET /manage/webchat/agents/`) меняются без участия клиента: джоба компакции ставит заголовок
 ([agent-sessions-connector.md](agent-sessions-connector.md)), другое устройство переименовывает,
 закрывает или дочитывает переписку, агент начинает и заканчивает работу. До сих пор в личный канал
 пользователя уходило одно событие про переписку — `webchat_activity`, тонкое и прибавочное: «пришло
@@ -22,7 +22,7 @@ updated: 2026-10-15
 |---|---|---|---|
 | `session.created` | появилась сессия: новый веб-чат, первое событие коннекции, субагент | `entity=session`, `agentId` | строка `GET /manage/sessions/` |
 | `session.updated` | изменилась строка сессии (ниже — чем) | `entity=session`, `agentId` | строка `GET /manage/sessions/` |
-| `webchat.agent.updated` | то же, если сессия веб-чата | `entity=webchat.agent`, `agentId` | строка `GET /manage/webchat/contacts/` |
+| `webchat.agent.updated` | то же, если сессия веб-чата | `entity=webchat.agent`, `agentId` | строка `GET /manage/webchat/agents/` (старые поля `lastMessage`/`lastSessionId` тоже присутствуют) |
 
 **Почему строка, а не дельта.** Абсолютные значения переживают at-least-once: повтор события ничего
 не портит, тогда как прибавочный `webchat_activity` на повторе накручивает бейдж. И поле, которое

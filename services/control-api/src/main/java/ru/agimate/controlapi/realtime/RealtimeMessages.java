@@ -14,11 +14,12 @@ import ru.agimate.controlapi.realtime.RealtimeEvent.SessionToolCallUpdated;
 import ru.agimate.controlapi.realtime.RealtimeEvent.WebchatMessageRecorded;
 import ru.agimate.controlapi.realtime.dto.CentrifugoMessage;
 import ru.agimate.controlapi.realtime.dto.SessionToolCallPayload;
+import ru.agimate.controlapi.realtime.dto.WebchatAgentPayload;
 import ru.agimate.controlapi.realtime.dto.WebchatMessagePayload;
 import ru.agimate.controlapi.service.channel.handler.WebchatChannelHandler;
 import ru.agimate.controlapi.service.session.SessionRows;
 import ru.agimate.controlapi.service.team.AgentRequestQueryService;
-import ru.agimate.controlapi.service.webchat.ContactRows;
+import ru.agimate.controlapi.service.webchat.WebchatAgentRows;
 import ru.agimate.controlapi.service.webchat.WebchatAttachment;
 import ru.agimate.controlapi.storage.SignedFileUrlService;
 
@@ -45,7 +46,7 @@ public class RealtimeMessages {
 
     private final AgentSessionRepository agentSessionRepository;
     private final SessionRows sessionRows;
-    private final ContactRows contactRows;
+    private final WebchatAgentRows agentRows;
     private final AgentRequestQueryService agentRequestQueryService;
     private final SignedFileUrlService signedFileUrlService;
 
@@ -92,8 +93,8 @@ public class RealtimeMessages {
         messages.add(Message.of(channel, e.created() ? SESSION_CREATED : SESSION_UPDATED, row,
                 Map.of("entity", "session", "agentId", agentId)));
         if (WebchatChannelHandler.CONNECTOR_CODE.equals(session.getConnectorCode())) {
-            contactRows.find(session.getAgentId()).ifPresent(contact -> messages.add(
-                    Message.of(channel, WEBCHAT_AGENT_UPDATED, contact,
+            agentRows.find(session.getAgentId()).ifPresent(agent -> messages.add(
+                    Message.of(channel, WEBCHAT_AGENT_UPDATED, WebchatAgentPayload.from(agent),
                             Map.of("entity", "webchat.agent", "agentId", agentId))));
         }
         return messages;

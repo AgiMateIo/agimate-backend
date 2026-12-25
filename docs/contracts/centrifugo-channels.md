@@ -49,7 +49,7 @@ Client connection and subscription tokens are ES256 JWTs signed by control-api w
 | `agent.request.*` | поручения между агентами команды: `started`, `appended`, `reported`, `cancelled` | `entity=agent.request`, `teamId` | строка поручения, как в `GET /manage/agentic-teams/{teamId}/requests/` |
 | `session.created` | появилась сессия: новый веб-чат, первое событие коннекции, субагент | `entity=session`, `agentId` | строка, как в `GET /manage/sessions/` |
 | `session.updated` | изменилась строка сессии: заголовок, закрытие, прочтение, сообщение веб-чата, начало и конец рана | `entity=session`, `agentId` | строка, как в `GET /manage/sessions/` |
-| `webchat.agent.updated` | то же, если сессия веб-чата | `entity=webchat.agent`, `agentId` | строка, как в `GET /manage/webchat/contacts/` |
+| `webchat.agent.updated` | то же, если сессия веб-чата | `entity=webchat.agent`, `agentId` | строка `GET /manage/webchat/agents/` с `lastSession` плюс устаревшие плоские `lastMessage`/`lastSessionId` для старых клиентов |
 | `webchat.message` | сообщение переписки веб-чата: ответ агента, `progress`, эхо своего | `entity=webchat.message`, `agentId`, `sessionId` | сообщение, как в [connectors/webchat.md](../connectors/webchat.md) |
 | `session.tool_call` | результаты вызовов тулов пришли: inline-вью этих вызовов перечитывает данные | `entity=session.tool_call`, `agentId`, `sessionId` | `{sessionId, toolCallIds, toolCalls}` — дескрипторы `{toolCallId, name, connectionId, viewUri}` для вызовов, найденных в журнале; `viewUri = null` — вью нет, `toolCalls = null` — не резолвили, данные за `GET /manage/sessions/{id}/tool-calls/{toolCallId}` |
 

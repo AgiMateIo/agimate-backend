@@ -5,7 +5,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.PageRequests;
-import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatAgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatLastSession;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.WebchatMessageRepository;
@@ -23,13 +23,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * The agent as a row of the messenger's contact list, for {@code /manage/webchat/contacts/} and for
- * its live event alike. Reads only, from repositories — see {@link SessionRows} for why.
+ * The agent as a row of the webchat agent list, for {@code /manage/webchat/agents/} and for its
+ * live event alike. Reads only, from repositories — see {@link SessionRows} for why.
  */
 @Component
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
-public class ContactRows {
+public class WebchatAgentRows {
 
     private final AgentRepository agentRepository;
     private final WebchatMessageRepository webchatMessageRepository;
@@ -39,20 +39,20 @@ public class ContactRows {
      * The user's agents ordered by the freshness of their chat. The ordering is the reason this is one
      * query and not a merge of two listings — see {@code AgentRepository.findChatContacts}.
      */
-    public Page<WebchatContactResponse> page(UUID userId, int page, int size) {
+    public Page<WebchatAgentResponse> page(UUID userId, int page, int size) {
         Page<Object[]> rows = agentRepository.findChatContacts(
                 userId, WebchatChannelHandler.CONNECTOR_CODE, PageRequests.of(page, size));
         return rows.map(mapper(rows.getContent()));
     }
 
     /** Empty for a deleted agent. */
-    public Optional<WebchatContactResponse> find(UUID agentId) {
+    public Optional<WebchatAgentResponse> find(UUID agentId) {
         List<Object[]> rows = agentRepository.findChatContact(agentId, WebchatChannelHandler.CONNECTOR_CODE);
         return rows.stream().findFirst().map(mapper(rows));
     }
 
-    /** Three batch queries (unread, last session, «working now») for a page of contact rows. */
-    private Function<Object[], WebchatContactResponse> mapper(List<Object[]> rows) {
+    /** Three batch queries (unread, last session, «working now») for a page of agent rows. */
+    private Function<Object[], WebchatAgentResponse> mapper(List<Object[]> rows) {
         List<UUID> agentIds = rows.stream().map(row -> (UUID) row[0]).toList();
         Map<UUID, Long> unread = unreadByAgent(agentIds);
         Map<UUID, WebchatLastSession> lastSessions = lastSessionsByAgent(agentIds);
@@ -60,7 +60,7 @@ public class ContactRows {
 
         return row -> {
             UUID id = (UUID) row[0];
-            return new WebchatContactResponse(
+            return new WebchatAgentResponse(
                     id,
                     (String) row[1],
                     (String) row[2],

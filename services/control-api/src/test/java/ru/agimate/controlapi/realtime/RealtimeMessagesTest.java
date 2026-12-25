@@ -7,9 +7,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.controlapi.controller.manage.dto.session.SessionLastMessage;
 import ru.agimate.controlapi.controller.manage.dto.session.SessionResponse;
 import ru.agimate.controlapi.controller.manage.dto.session.ToolCallDescriptor;
-import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatAgentResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatLastSession;
 import ru.agimate.controlapi.database.entities.AgentSession;
 import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.realtime.RealtimeEvent.AgentDelivery;
@@ -23,6 +25,7 @@ import ru.agimate.controlapi.realtime.RealtimeMessages.Message;
 import ru.agimate.controlapi.realtime.dto.CentrifugoMessage;
 import ru.agimate.controlapi.realtime.dto.SessionToolCallPayload;
 import ru.agimate.controlapi.realtime.dto.ToolCallPayload;
+import ru.agimate.controlapi.realtime.dto.WebchatAgentPayload;
 import ru.agimate.controlapi.realtime.dto.WebchatMessagePayload;
 import ru.agimate.controlapi.controller.manage.dto.agentrequest.AgentRequestResponse;
 import ru.agimate.controlapi.service.dto.AgentMessage;
@@ -30,10 +33,11 @@ import ru.agimate.controlapi.service.dto.MessageError;
 import ru.agimate.controlapi.service.session.SessionRows;
 import ru.agimate.controlapi.service.team.AgentRequestQueryService;
 import ru.agimate.controlapi.service.team.AgentRequestQueryService.TeamRequest;
-import ru.agimate.controlapi.service.webchat.ContactRows;
+import ru.agimate.controlapi.service.webchat.WebchatAgentRows;
 import ru.agimate.controlapi.storage.FileLink;
 import ru.agimate.controlapi.storage.SignedFileUrlService;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,7 +61,7 @@ class RealtimeMessagesTest {
 
     @Mock private AgentSessionRepository agentSessionRepository;
     @Mock private SessionRows sessionRows;
-    @Mock private ContactRows contactRows;
+    @Mock private WebchatAgentRows agentRows;
     @Mock private AgentRequestQueryService agentRequestQueryService;
     @Mock private SignedFileUrlService signedFileUrlService;
     @InjectMocks private RealtimeMessages messages;
@@ -114,20 +118,29 @@ class RealtimeMessagesTest {
             assertEquals("session.created", type(out.get(0)));
             assertSame(row, payload(out.get(0)));
             assertEquals(Map.of("entity", "session", "agentId", AGENT_ID.toString()), out.get(0).tags());
-            verifyNoInteractions(contactRows);
+            verifyNoInteractions(agentRows);
         }
 
         @Test
-        @DisplayName("сессия веб-чата — вслед за строкой сессии строка контакта")
-        void webchatAlsoMovesContact() {
+        @DisplayName("сессия веб-чата — строка агента с lastSession и старыми полями для совместимости")
+        void webchatAlsoMovesAgent() {
             session("webchat");
-            WebchatContactResponse contact = mock(WebchatContactResponse.class);
-            when(contactRows.find(AGENT_ID)).thenReturn(Optional.of(contact));
+            UUID lastSessionId = UUID.randomUUID();
+            LocalDateTime at = LocalDateTime.of(2026, 8, 15, 12, 0);
+            SessionLastMessage preview = new SessionLastMessage("готово", "AGENT", false, at);
+            WebchatAgentResponse agent = new WebchatAgentResponse(AGENT_ID, "Assistant", "Личный ассистент",
+                    true, 2L, new WebchatLastSession(lastSessionId, "Погода на завтра", preview), at, false);
+            when(agentRows.find(AGENT_ID)).thenReturn(Optional.of(agent));
 
             List<Message> out = messages.render(SessionChanged.updated(SESSION_ID));
 
             assertEquals(List.of("session.updated", "webchat.agent.updated"), out.stream().map(RealtimeMessagesTest::type).toList());
-            assertSame(contact, payload(out.get(1)));
+            WebchatAgentPayload body = (WebchatAgentPayload) payload(out.get(1));
+            assertEquals(lastSessionId, body.lastSession().sessionId());
+            assertEquals("Погода на завтра", body.lastSession().title());
+            assertEquals(lastSessionId, body.lastSessionId());
+            assertEquals("готово", body.lastMessage().text());
+            assertEquals(at, body.lastActivityAt());
             assertEquals(Map.of("entity", "webchat.agent", "agentId", AGENT_ID.toString()), out.get(1).tags());
         }
 

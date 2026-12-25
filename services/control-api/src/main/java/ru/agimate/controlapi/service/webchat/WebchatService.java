@@ -9,6 +9,7 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.controller.manage.dto.session.SessionResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatAgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendMessageRequest;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendResponse;
@@ -60,7 +61,7 @@ public class WebchatService {
     private final ChannelRepository channelRepository;
     private final ChannelService channelService;
     private final AgentSessionService agentSessionService;
-    private final ContactRows contactRows;
+    private final WebchatAgentRows agentRows;
     private final ConnectionBindingService connectionBindingService;
     private final TriggerRouterService triggerRouterService;
     private final WebchatMessagePublisher webchatMessagePublisher;
@@ -93,9 +94,19 @@ public class WebchatService {
         return SessionResponse.from(session);
     }
 
-    /** The contact list — see {@link ContactRows#page}. */
+    /** The agent list — see {@link WebchatAgentRows#page}. */
+    public Page<WebchatAgentResponse> listAgents(UUID userId, int page, int size) {
+        return agentRows.page(userId, page, size);
+    }
+
+    /**
+     * @deprecated legacy {@code /manage/webchat/contacts/}: delegates to {@link #listAgents} and
+     * repopulates {@code lastMessage} and {@code lastSessionId} from {@code lastSession}.
+     */
+    @Deprecated
+    @SuppressWarnings("deprecation")
     public Page<WebchatContactResponse> listContacts(UUID userId, int page, int size) {
-        return contactRows.page(userId, page, size);
+        return listAgents(userId, page, size).map(WebchatContactResponse::from);
     }
 
     /**

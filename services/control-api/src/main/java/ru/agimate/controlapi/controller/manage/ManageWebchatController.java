@@ -16,6 +16,7 @@ import ru.agimate.common.rest.PageResponse;
 import ru.agimate.common.rest.SuccessResponse;
 import ru.agimate.common.security.jwt.AgimateUserPrincipal;
 import ru.agimate.controlapi.controller.manage.dto.session.SessionResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatAgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendMessageRequest;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendResponse;
@@ -60,9 +61,25 @@ public class ManageWebchatController {
         return SuccessResponse.ok(webchatService.send(userId, id, request));
     }
 
-    @Operation(summary = "List agents as chat contacts, freshest conversation first",
-            description = "One row per agent: the agent plus unread count, last message preview and "
-                    + "whether it is working right now")
+    @Operation(summary = "List agents for webchat, freshest conversation first",
+            description = "One row per agent: the agent plus unread count, last session (id, title, "
+                    + "preview) and whether it is working right now")
+    @GetMapping("/agents/")
+    public SuccessResponse<PageResponse<WebchatAgentResponse>> listAgents(
+            @AuthenticationPrincipal AgimateUserPrincipal principal,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size
+    ) {
+        UUID userId = UUID.fromString(principal.id());
+        return SuccessResponse.ok(PageResponse.from(webchatService.listAgents(userId, page, size)));
+    }
+
+    @Deprecated
+    @SuppressWarnings("deprecation")
+    @Operation(summary = "Deprecated: use /manage/webchat/agents/",
+            description = "Legacy contact list for old clients: proxies the agents listing and "
+                    + "repopulates lastMessage and lastSessionId from lastSession",
+            deprecated = true)
     @GetMapping("/contacts/")
     public SuccessResponse<PageResponse<WebchatContactResponse>> listContacts(
             @AuthenticationPrincipal AgimateUserPrincipal principal,
