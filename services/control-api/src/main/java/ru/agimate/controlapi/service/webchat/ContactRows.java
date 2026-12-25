@@ -5,8 +5,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import ru.agimate.common.rest.PageRequests;
-import ru.agimate.controlapi.controller.manage.dto.session.SessionLastMessage;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatLastSession;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.WebchatMessageRepository;
 import ru.agimate.controlapi.service.AgentRunQueryService;
@@ -51,24 +51,22 @@ public class ContactRows {
         return rows.stream().findFirst().map(mapper(rows));
     }
 
-    /** Three batch queries (unread, preview, «working now») for a page of contact rows. */
+    /** Three batch queries (unread, last session, «working now») for a page of contact rows. */
     private Function<Object[], WebchatContactResponse> mapper(List<Object[]> rows) {
         List<UUID> agentIds = rows.stream().map(row -> (UUID) row[0]).toList();
         Map<UUID, Long> unread = unreadByAgent(agentIds);
-        Map<UUID, ContactPreview> previews = lastMessagesByAgent(agentIds);
+        Map<UUID, WebchatLastSession> lastSessions = lastSessionsByAgent(agentIds);
         Set<UUID> live = agentRunQueryService.liveAgentIds(agentIds, WebchatChannelHandler.CONNECTOR_CODE);
 
         return row -> {
             UUID id = (UUID) row[0];
-            ContactPreview preview = previews.get(id);
             return new WebchatContactResponse(
                     id,
                     (String) row[1],
                     (String) row[2],
                     Boolean.TRUE.equals(row[3]),
                     unread.getOrDefault(id, 0L),
-                    preview != null ? preview.message() : null,
-                    preview != null ? preview.sessionId() : null,
+                    lastSessions.get(id),
                     SqlValues.localDateTime(row[4]),
                     live.contains(id));
         };
@@ -82,17 +80,16 @@ public class ContactRows {
                 .collect(Collectors.toMap(row -> (UUID) row[0], row -> ((Number) row[1]).longValue()));
     }
 
-    private Map<UUID, ContactPreview> lastMessagesByAgent(List<UUID> agentIds) {
+    private Map<UUID, WebchatLastSession> lastSessionsByAgent(List<UUID> agentIds) {
         if (agentIds.isEmpty()) {
             return Map.of();
         }
         return webchatMessageRepository.findLastMessagesByAgentIds(agentIds).stream()
                 .collect(Collectors.toMap(
                         row -> (UUID) row[0],
-                        row -> new ContactPreview((UUID) row[1],
-                                SessionRows.lastMessage(row[2], row[3], row[4], row[5]))));
+                        row -> new WebchatLastSession(
+                                (UUID) row[1],
+                                (String) row[2],
+                                SessionRows.lastMessage(row[3], row[4], row[5], row[6]))));
     }
-
-    /** The preview of a contact row together with the conversation it came from. */
-    private record ContactPreview(UUID sessionId, SessionLastMessage message) {}
 }

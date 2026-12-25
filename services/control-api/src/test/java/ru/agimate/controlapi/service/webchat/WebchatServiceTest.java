@@ -11,6 +11,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatContactResponse;
+import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatLastSession;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendMessageRequest;
 import ru.agimate.controlapi.controller.manage.dto.webchat.WebchatSendResponse;
 import ru.agimate.controlapi.controller.manage.dto.session.SessionResponse;
@@ -45,6 +46,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -316,17 +318,18 @@ class WebchatServiceTest {
         }
 
         @Test
-        @DisplayName("строка склеивает агента с состоянием его чата")
+        @DisplayName("строка склеивает агента с последней сессией: id, заголовок и превью из одной строки")
         void mapsChatState() {
             UUID lastSessionId = UUID.randomUUID();
+            LocalDateTime at = LocalDateTime.of(2026, 8, 15, 12, 0);
             when(agentRepository.findChatContacts(eq(USER_ID), eq("webchat"), any(Pageable.class)))
-                    .thenReturn(contactRow(Timestamp.valueOf(LocalDateTime.of(2026, 8, 15, 12, 0))));
+                    .thenReturn(contactRow(Timestamp.valueOf(at)));
             when(webchatMessageRepository.countUnreadByAgentIds(List.of(AGENT_ID)))
                     .thenReturn(List.<Object[]>of(new Object[]{AGENT_ID, 2L}));
             when(webchatMessageRepository.findLastMessagesByAgentIds(List.of(AGENT_ID)))
                     .thenReturn(List.<Object[]>of(new Object[]{
-                            AGENT_ID, lastSessionId, "AGENT", "готово", false,
-                            Timestamp.valueOf(LocalDateTime.of(2026, 8, 15, 12, 0))}));
+                            AGENT_ID, lastSessionId, "Погода на завтра", "AGENT", "готово", false,
+                            Timestamp.valueOf(at)}));
             when(agentRunQueryService.liveAgentIds(List.of(AGENT_ID), "webchat"))
                     .thenReturn(Set.of(AGENT_ID));
 
@@ -336,10 +339,16 @@ class WebchatServiceTest {
             assertEquals(AGENT_ID, contact.agentId());
             assertEquals("Assistant", contact.name());
             assertEquals(2L, contact.unreadCount());
-            assertEquals("готово", contact.lastMessage().text());
-            assertEquals(lastSessionId, contact.lastSessionId());
-            assertEquals(LocalDateTime.of(2026, 8, 15, 12, 0), contact.lastActivityAt());
+            assertEquals(at, contact.lastActivityAt());
             assertTrue(contact.isRunning());
+            WebchatLastSession lastSession = contact.lastSession();
+            assertNotNull(lastSession);
+            assertEquals(lastSessionId, lastSession.sessionId());
+            assertEquals("Погода на завтра", lastSession.title());
+            assertEquals("готово", lastSession.lastMessage().text());
+            assertEquals("AGENT", lastSession.lastMessage().direction());
+            assertFalse(lastSession.lastMessage().hasAttachments());
+            assertEquals(at, lastSession.lastMessage().createdAt());
         }
 
         @Test
@@ -352,10 +361,64 @@ class WebchatServiceTest {
                     webchatService.listContacts(USER_ID, 0, 50).getContent().get(0);
 
             assertEquals(0L, contact.unreadCount());
-            assertNull(contact.lastMessage());
-            assertNull(contact.lastSessionId());
+            assertNull(contact.lastSession());
             assertNull(contact.lastActivityAt());
             assertFalse(contact.isRunning());
+        }
+
+        @Test
+        @DisplayName("новая пустая сессия — lastActivityAt есть, lastSession null")
+        void freshEmptySession() {
+            LocalDateTime at = LocalDateTime.of(2026, 8, 15, 12, 0);
+            when(agentRepository.findChatContacts(eq(USER_ID), eq("webchat"), any(Pageable.class)))
+                    .thenReturn(contactRow(Timestamp.valueOf(at)));
+
+            WebchatContactResponse contact =
+                    webchatService.listContacts(USER_ID, 0, 50).getContent().get(0);
+
+            assertEquals(at, contact.lastActivityAt());
+            assertNull(contact.lastSession());
+        }
+
+        @Test
+        @DisplayName("заголовок null (первое сообщение без текста) — lastSession есть, title null")
+        void titleMayBeNull() {
+            UUID lastSessionId = UUID.randomUUID();
+            when(agentRepository.findChatContacts(eq(USER_ID), eq("webchat"), any(Pageable.class)))
+                    .thenReturn(contactRow(Timestamp.valueOf(LocalDateTime.of(2026, 8, 15, 12, 0))));
+            when(webchatMessageRepository.findLastMessagesByAgentIds(List.of(AGENT_ID)))
+                    .thenReturn(List.<Object[]>of(new Object[]{
+                            AGENT_ID, lastSessionId, null, "USER", null, true,
+                            Timestamp.valueOf(LocalDateTime.of(2026, 8, 15, 12, 0))}));
+
+            WebchatContactResponse contact =
+                    webchatService.listContacts(USER_ID, 0, 50).getContent().get(0);
+
+            assertNotNull(contact.lastSession());
+            assertEquals(lastSessionId, contact.lastSession().sessionId());
+            assertNull(contact.lastSession().title());
+            assertNull(contact.lastSession().lastMessage().text());
+            assertTrue(contact.lastSession().lastMessage().hasAttachments());
+        }
+
+        @Test
+        @DisplayName("find — живое событие получает lastSession из того же маппера")
+        void findUsesSameLastSessionMapping() {
+            UUID lastSessionId = UUID.randomUUID();
+            LocalDateTime at = LocalDateTime.of(2026, 8, 15, 12, 0);
+            when(agentRepository.findChatContact(AGENT_ID, "webchat"))
+                    .thenReturn(List.<Object[]>of(new Object[]{
+                            AGENT_ID, "Assistant", "Личный ассистент", true, Timestamp.valueOf(at)}));
+            when(webchatMessageRepository.findLastMessagesByAgentIds(List.of(AGENT_ID)))
+                    .thenReturn(List.<Object[]>of(new Object[]{
+                            AGENT_ID, lastSessionId, "Погода на завтра", "AGENT", "готово", false,
+                            Timestamp.valueOf(at)}));
+            ContactRows rows = new ContactRows(agentRepository, webchatMessageRepository, agentRunQueryService);
+
+            WebchatContactResponse contact = rows.find(AGENT_ID).orElseThrow();
+
+            assertEquals(lastSessionId, contact.lastSession().sessionId());
+            assertEquals("Погода на завтра", contact.lastSession().title());
         }
     }
 }

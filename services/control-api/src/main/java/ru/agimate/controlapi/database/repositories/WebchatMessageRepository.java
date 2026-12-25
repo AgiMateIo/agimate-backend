@@ -101,14 +101,16 @@ public interface WebchatMessageRepository extends JpaRepository<WebchatMessage, 
 
     /**
      * The last message of each agent's newest conversation — the preview of a contact row. Carries
-     * {@code session_id} too: tapping a contact opens exactly the conversation this preview is from.
+     * {@code session_id} and its title too: tapping a contact opens exactly the conversation this
+     * preview is from, and the row shows its title.
      *
-     * @return rows of {@code (agent_id, session_id, direction, text, has_attachments, created_at)}
+     * @return rows of {@code (agent_id, session_id, title, direction, text, has_attachments, created_at)}
      */
     @Query(value = """
             SELECT DISTINCT ON (m.agent_id)
-                   m.agent_id, m.session_id, m.direction, m.text, (m.parts IS NOT NULL), m.created_at
+                   m.agent_id, m.session_id, s.title, m.direction, m.text, (m.parts IS NOT NULL), m.created_at
             FROM webchat_messages m
+            JOIN agent_sessions s ON s.id = m.session_id
             WHERE m.agent_id IN (:agentIds)
               AND m.stream IS DISTINCT FROM 'progress'
             ORDER BY m.agent_id, m.id DESC

@@ -1,7 +1,6 @@
 package ru.agimate.controlapi.controller.manage.dto.webchat;
 
 import io.swagger.v3.oas.annotations.media.Schema;
-import ru.agimate.controlapi.controller.manage.dto.session.SessionLastMessage;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -28,11 +27,8 @@ public record WebchatContactResponse(
         @Schema(description = "Unread agent messages across all conversations with this agent")
         long unreadCount,
 
-        @Schema(description = "Preview of the last message; null when the chat has not started")
-        SessionLastMessage lastMessage,
-
-        @Schema(description = "Session the preview came from — the one to open on tap; null when there is none")
-        UUID lastSessionId,
+        @Schema(description = "The session of the last message: id, title and preview; null when the chat has not started")
+        WebchatLastSession lastSession,
 
         @Schema(description = "Freshest activity across the agent's conversations; null when there are none")
         LocalDateTime lastActivityAt,
