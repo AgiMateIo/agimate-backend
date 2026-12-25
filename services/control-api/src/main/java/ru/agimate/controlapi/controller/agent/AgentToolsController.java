@@ -1,6 +1,5 @@
 package ru.agimate.controlapi.controller.agent;
 
-import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,7 +15,7 @@ import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.controller.agent.dto.ToolDefinition;
 import ru.agimate.controlapi.security.AgentPrincipal;
 import ru.agimate.controlapi.service.AgentService;
-import ru.agimate.controlapi.service.tool.ToolDefinitionService;
+import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
 
 import java.util.List;
 import java.util.Map;
@@ -30,7 +29,7 @@ public class AgentToolsController {
 
     public static final String PATH = AgentController.PATH + "/tools";
 
-    private final ToolDefinitionService toolDefinitionService;
+    private final AgentToolCatalogService toolCatalogService;
     private final AgentService agentService;
 
     @Operation(
@@ -46,8 +45,10 @@ public class AgentToolsController {
 
     @Operation(
             summary = "Get available tools for a connector",
-            description = "Returns tool definitions for the given connector code. Tool source is resolved " +
-                    "from the connector's definitionBinding; dynamic connectors need an instance connectionId.",
+            description = "Returns tool definitions of the given connector for the authenticated agent: only bound, "
+                    + "enabled and authorized connections, minus what ABAC denies and what the connector "
+                    + "requirement hides. Dynamic connectors need a connectionId; a static connector without "
+                    + "one resolves its single bound connection.",
             security = @SecurityRequirement(name = "ApiKey")
     )
     @GetMapping("/{connectorCode}")
@@ -55,7 +56,7 @@ public class AgentToolsController {
             @AuthenticationPrincipal AgentPrincipal principal,
             @PathVariable("connectorCode") String connectorCode,
             @RequestParam(required = false) UUID connectionId) {
-        return SuccessResponse.ok(toolDefinitionService.getTools(
-                principal.userId(), connectorCode, connectionId, ToolAudience.MODEL));
+        return SuccessResponse.ok(toolCatalogService.toolsForConnector(
+                principal.agentId(), principal.userId(), connectorCode, connectionId));
     }
 }
