@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.controller.agent.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,18 +21,21 @@ public class ToolCallRequest implements IToolCall {
     @NotNull(message = "Request id is required")
     private String id;
 
-    @Schema(description = "Connector code; optional — derived from connectionId (connections.connector_code) when omitted")
+    @Schema(description = "Connector code; optional — derived from connectionId. When present it must match "
+            + "the connection's connector_code")
     private String connectorCode;
 
-    @Schema(description = "Connection instance handle (connections.id as string) for ABAC routing")
+    @Schema(description = "Connection instance handle (connections.id as string); the connection must be bound "
+            + "to the agent and usable", requiredMode = Schema.RequiredMode.REQUIRED)
+    @NotBlank(message = "Connection id is required")
     private String connectionId;
 
     @Schema(
-            description = "Full name of tool",
-            example = "tool.device.tts.speak",
+            description = "Bare tool name as returned by GET /agent/tools/",
+            example = "get_tasks",
             requiredMode = Schema.RequiredMode.REQUIRED
     )
-    @NotNull(message = "Tool name is required")
+    @NotBlank(message = "Tool name is required")
     private String name;
 
     @Schema(

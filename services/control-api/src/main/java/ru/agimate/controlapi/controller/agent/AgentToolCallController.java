@@ -58,7 +58,7 @@ public class AgentToolCallController {
             @AuthenticationPrincipal AgentPrincipal principal
     ) {
         return SuccessResponse.ok(
-                agentToolCallService.processToolCall(principal.agentId(), toolCallRequest));
+                agentToolCallService.processAgentToolCall(principal.agentId(), toolCallRequest));
     }
 
     @Operation(

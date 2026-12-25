@@ -3,8 +3,10 @@ package ru.agimate.controlapi.service.tool;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
+import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.util.JsonUtils;
 import ru.agimate.common.util.UUIDUtils;
 import ru.agimate.controlapi.abac.AccessDecision;
@@ -19,6 +21,7 @@ import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.enums.ToolCallInitiator;
+import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.ConnectorService;
@@ -42,6 +45,8 @@ public class AgentToolCallService {
     private final ToolExecutionService toolExecutionService;
     private final ToolRequirements toolRequirements;
     private final ConnectionRepository connectionRepository;
+    private final AgentConnectionRepository agentConnectionRepository;
+    private final AgentToolCatalogService toolCatalogService;
 
     private sealed interface EvaluationResult {
         record Created(ToolCallLog log, AccessDecision decision) implements EvaluationResult {}
@@ -121,6 +126,64 @@ public class AgentToolCallService {
         return sameCall
                 ? new EvaluationResult.Replay(existing)
                 : new EvaluationResult.IdConflict(existing);
+    }
+
+    /**
+     * The agent-key entry point (HTTP {@code POST /agent/tool/call}): the connection must be bound to
+     * the agent and usable, the connector code is always derived from the connection, and the tool
+     * must belong to what the agent may see on that connection. An existing call id is replayed as-is.
+     *
+     * <p>Internal callers (gRPC, channels, MCP) go through {@link #processToolCall} directly — their
+     * requests are built from trusted data and carry no user-supplied connector code.
+     */
+    public String processAgentToolCall(UUID agentId, ToolCallRequest request) {
+        Agent agent = agentService.findById(agentId);
+        if (toolCallLogService.findByExternalIdAndAgentId(request.getId(), agentId).isPresent()) {
+            return processToolCall(agentId, request);
+        }
+        return processToolCall(agentId, validateAgentCall(agent, request));
+    }
+
+    private ToolCallRequest validateAgentCall(Agent agent, ToolCallRequest request) {
+        String rawConnectionId = request.getConnectionId();
+        if (rawConnectionId == null || rawConnectionId.isBlank()) {
+            throw new BadRequestStatusException("connectionId is required");
+        }
+        UUID connectionId;
+        try {
+            connectionId = UUID.fromString(rawConnectionId.trim());
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestStatusException("Invalid connectionId: " + rawConnectionId);
+        }
+        Connection connection = connectionRepository
+                .findByIdAndUserIdNotDeleted(connectionId, agent.getUserId())
+                .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + connectionId));
+        String actualCode = connection.getConnectorCode();
+        if (request.getConnectorCode() != null && !request.getConnectorCode().isBlank()
+                && !actualCode.equals(request.getConnectorCode())) {
+            throw new BadRequestStatusException("connectorCode '" + request.getConnectorCode()
+                    + "' does not match connection's connector '" + actualCode + "'");
+        }
+        if (agentConnectionRepository.findActiveBinding(agent.getId(), connectionId).isEmpty()) {
+            throw new NotFoundStatusException("Connection not found: " + connectionId);
+        }
+        if (!connection.isUsable()) {
+            throw new ForbiddenStatusException("Connection is not available: disabled or not authorized");
+        }
+        if (!toolCatalogService.toolsForConnector(agent.getId(), agent.getUserId(), actualCode, connectionId)
+                .containsKey(request.getName())) {
+            throw new NotFoundStatusException(
+                    "Tool '" + request.getName() + "' is not available for this connection");
+        }
+        return ToolCallRequest.builder()
+                .id(request.getId())
+                .connectorCode(actualCode)
+                .connectionId(connectionId.toString())
+                .name(request.getName())
+                .input(request.getInput())
+                .agentSessionId(request.getAgentSessionId())
+                .runId(request.getRunId())
+                .build();
     }
 
     /**
