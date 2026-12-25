@@ -28,6 +28,7 @@ import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
+import ru.agimate.controlapi.service.connection.AgentConnectionAccess;
 import ru.agimate.controlapi.database.repositories.AgentLlmRepository;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
@@ -103,6 +104,7 @@ class McpAdminSurfaceTest {
     private final ConnectorRepository connectorRepository = mock(ConnectorRepository.class);
     private final ConnectionRepository connectionRepository = mock(ConnectionRepository.class);
     private final AgentConnectionRepository agentConnectionRepository = mock(AgentConnectionRepository.class);
+    private final AgentConnectionAccess connectionAccess = mock(AgentConnectionAccess.class);
     private final ConnectionToolRepository connectionToolRepository = mock(ConnectionToolRepository.class);
     private final ConnectionAccessEvaluator accessEvaluator = mock(ConnectionAccessEvaluator.class);
 
@@ -145,7 +147,7 @@ class McpAdminSurfaceTest {
     private final ToolDefinitionService toolDefinitionService = new ToolDefinitionService(
             connectorRepository, registry, connectionRepository, connectionToolRepository);
     private final McpToolCatalog catalog = new McpToolCatalog(
-            agentConnectionRepository, connectionRepository, connectorRepository,
+            connectionAccess, connectionRepository, connectorRepository,
             toolDefinitionService, accessEvaluator, registry);
 
     private final AgentService agentService = mock(AgentService.class);
@@ -169,9 +171,7 @@ class McpAdminSurfaceTest {
 
     @BeforeEach
     void setUp() {
-        when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build()));
-        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(platformConnection));
+        when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(platformConnection));
         when(connectorRepository.findAllById(any())).thenReturn(List.of(Connector.builder()
                 .code("platform")
                 .definitionBinding(DefinitionBinding.STATIC)
@@ -258,9 +258,9 @@ class McpAdminSurfaceTest {
      */
     private void stubExecution(String toolName, Map<String, Object> arguments) {
         when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(), any())).thenAnswer(inv -> {
-            String connectorCode = inv.getArgument(1);
-            UUID connectionId = inv.getArgument(2);
-            String name = inv.getArgument(3);
+            String connectorCode = "platform";
+            UUID connectionId = inv.getArgument(1);
+            String name = inv.getArgument(2);
             ConnectorEnv env = new ConnectorEnv(connectionId.toString(), USER_ID, AGENT_ID,
                     null, null, null, Map.of(), null, null);
             var provider = registry.findCapability(connectorCode,

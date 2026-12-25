@@ -117,22 +117,14 @@ public final class ToolRegistry {
 
     /** The backend's name when it sent one, otherwise the worker's own sanitization of {@code {namespace}.{name}}. */
     private static String llmName(ConnectorToolSpec spec) {
-        return spec.getLlmName().isBlank() ? ToolNames.sanitize(fullName(spec)) : spec.getLlmName();
+        return spec.getLlmName().isBlank()
+                ? ToolNames.llmName(spec.getNamespace(), spec.getConnectorCode(), spec.getName(), Set.of())
+                : spec.getLlmName();
     }
 
     /** The older-control-api path: the shared rule, collisions suffixed in the backend's spec order. */
     private String fallbackName(ConnectorToolSpec spec) {
-        String sanitized = ToolNames.sanitize(fullName(spec));
-        String name = ToolNames.unique(routing.keySet(), sanitized);
-        if (!name.equals(sanitized)) {
-            log.warn("tool name collision after sanitizing: {} → {}", sanitized, name);
-        }
-        return name;
-    }
-
-    private static String fullName(ConnectorToolSpec spec) {
-        String namespace = spec.getNamespace().isBlank() ? spec.getConnectorCode() : spec.getNamespace();
-        return namespace + "." + spec.getName();
+        return ToolNames.llmName(spec.getNamespace(), spec.getConnectorCode(), spec.getName(), routing.keySet());
     }
 
     private static ToolDef toolDef(String name, ConnectorToolSpec spec) {

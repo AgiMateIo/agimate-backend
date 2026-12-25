@@ -118,7 +118,7 @@ class ChannelMessageOutboundServiceTest {
             var result = service.send(AGENT_ID, TARGET, outbound, "m1", null, null, null);
 
             assertEquals("m1", result.messageId());
-            verify(agentToolCallService, times(2)).processToolCall(eq(AGENT_ID), any());
+            verify(agentToolCallService, times(2)).processToolCall(eq(AGENT_ID), any(), eq(ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL));
         }
 
         @Test
@@ -130,13 +130,13 @@ class ChannelMessageOutboundServiceTest {
             ToolCallRequest att1 = request("m1:att1");
             stubHappyPath(outbound, List.of(text, att0, att1));
             doThrow(new ForbiddenStatusException("denied"))
-                    .when(agentToolCallService).processToolCall(AGENT_ID, att0);
+                    .when(agentToolCallService).processToolCall(AGENT_ID, att0, ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL);
 
             var result = service.send(AGENT_ID, TARGET, outbound, "m1", null, null, null);
 
             assertEquals("m1", result.messageId());
-            verify(agentToolCallService).processToolCall(AGENT_ID, text);
-            verify(agentToolCallService).processToolCall(AGENT_ID, att1);
+            verify(agentToolCallService).processToolCall(AGENT_ID, text, ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL);
+            verify(agentToolCallService).processToolCall(AGENT_ID, att1, ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL);
         }
 
         @Test
@@ -222,12 +222,12 @@ class ChannelMessageOutboundServiceTest {
             ToolCallRequest att0 = request("m1:att0");
             stubHappyPath(outbound, List.of(text, att0));
             doThrow(new ForbiddenStatusException("denied"))
-                    .when(agentToolCallService).processToolCall(eq(AGENT_ID), any());
+                    .when(agentToolCallService).processToolCall(eq(AGENT_ID), any(), eq(ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL));
 
             assertThrows(ForbiddenStatusException.class,
                     () -> service.send(AGENT_ID, TARGET, outbound, "m1", null, null, null));
-            verify(agentToolCallService).processToolCall(AGENT_ID, text);
-            verify(agentToolCallService).processToolCall(AGENT_ID, att0);
+            verify(agentToolCallService).processToolCall(AGENT_ID, text, ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL);
+            verify(agentToolCallService).processToolCall(AGENT_ID, att0, ru.agimate.controlapi.connectors.core.dto.ToolAudience.ALL);
         }
     }
 

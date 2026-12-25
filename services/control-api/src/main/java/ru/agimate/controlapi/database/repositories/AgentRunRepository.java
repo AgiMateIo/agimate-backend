@@ -126,6 +126,10 @@ public interface AgentRunRepository extends JpaRepository<AgentRun, UUID> {
             """)
     int claimReport(@Param("runId") UUID runId, @Param("now") LocalDateTime now);
 
+    /** The run owned by the agent; a foreign or missing run is the same empty result. */
+    @Query("SELECT r FROM AgentRun r WHERE r.id = :id AND r.agent.id = :agentId")
+    Optional<AgentRun> findByIdAndAgentId(@Param("id") UUID id, @Param("agentId") UUID agentId);
+
     /** Read on every seam RPC, so it selects one column rather than the row. */
     @Query("SELECT t.cancelRequestedAt IS NOT NULL FROM AgentRun t WHERE t.id = :runId")
     Boolean isCancelRequested(@Param("runId") UUID runId);

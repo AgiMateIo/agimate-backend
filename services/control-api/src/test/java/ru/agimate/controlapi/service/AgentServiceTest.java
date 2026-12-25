@@ -34,7 +34,7 @@ import ru.agimate.controlapi.database.entities.ConnectionTrigger;
 import ru.agimate.controlapi.database.entities.Connector;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
-import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
+import ru.agimate.controlapi.service.connection.AgentConnectionAccess;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AppRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
@@ -116,7 +116,7 @@ class AgentServiceTest {
     @Mock
     private AgentStarterService agentStarterService;
     @Mock
-    private AgentConnectionRepository agentConnectionRepository;
+    private AgentConnectionAccess connectionAccess;
     @Mock
     private ConnectionRepository connectionRepository;
     @Mock
@@ -496,15 +496,13 @@ class AgentServiceTest {
             TriggerProvider provider = () -> specs;
             when(connectorRegistry.findCapability("telegram", TriggerProvider.class))
                     .thenReturn(Optional.of(provider));
-            when(connectionRepository.findByIdNotDeleted(TELEGRAM_ID)).thenReturn(Optional.of(connection));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(connection));
             when(connectorRegistry.findHandler("telegram")).thenReturn(Optional.empty());
         }
 
         @Test
         @DisplayName("ALLOW-триггеры видны с displayName, DENY скрыт")
         void listsAllowedTriggersPerConnection() {
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(TELEGRAM_ID).build()));
             staticConnector(telegram(), "message_received", "button_pressed");
             when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(TELEGRAM_ID), eq(PolicyKind.TRIGGER), anyCollection()))
                     .thenReturn(Map.of(
@@ -518,13 +516,9 @@ class AgentServiceTest {
         }
 
         @Test
-        @DisplayName("выключенное подключение не попадает в каталог триггеров")
-        void disabledConnectionIsSkipped() {
-            Connection disabled = telegram();
-            disabled.setEnabled(false);
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(TELEGRAM_ID).build()));
-            staticConnector(disabled, "message_received");
+        @DisplayName("нет пригодных привязок — пустой каталог триггеров")
+        void noUsableBindings() {
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of());
 
             assertTrue(service.getAvailableTriggers(AGENT_ID).isEmpty());
         }
@@ -534,9 +528,7 @@ class AgentServiceTest {
         void dynamicTriggersComeFromConnectionTriggers() {
             Connection dynamic = Connection.builder().id(DYNAMIC_ID).connectorCode("mcp").fullCode("mcp_ctx")
                     .userId(USER_ID).enabled(true).build();
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(DYNAMIC_ID).build()));
-            when(connectionRepository.findByIdNotDeleted(DYNAMIC_ID)).thenReturn(Optional.of(dynamic));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(dynamic));
             when(connectorRepository.findById("mcp")).thenReturn(Optional.of(Connector.builder()
                     .code("mcp").definitionBinding(DefinitionBinding.DYNAMIC).build()));
             when(connectionTriggerRepository.findActiveByConnectionId(DYNAMIC_ID)).thenReturn(List.of(
@@ -560,7 +552,7 @@ class AgentServiceTest {
         private static final UUID SSH_ID = UUID.randomUUID();
 
         private AgentToolResponse tool() {
-            return new AgentToolResponse(SSH_ID, "ssh", "ssh_box", "run_command", "ssh.run_command",
+            return new AgentToolResponse(SSH_ID, "ssh", "ssh_box", "run_command", "ssh__run_command",
                     "Runs a command", List.of("command"), null);
         }
 
@@ -578,7 +570,7 @@ class AgentServiceTest {
         void configUsesCatalog() {
             AgentToolResponse tool = tool();
             when(agentToolCatalogService.availableTools(AGENT_ID)).thenReturn(List.of(tool));
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of());
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of());
 
             var config = service.getConfigById(AGENT_ID);
 

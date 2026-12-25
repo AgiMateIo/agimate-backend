@@ -305,9 +305,9 @@ public class McpService {
 
         Object arguments = params.get("arguments");
         AgentToolCallService.CallOutcome outcome = agentToolCallService.callAsAgent(agent.getId(),
-                entry.connectorCode(), entry.connectionId(), entry.toolName(),
+                entry.connectionId(), entry.toolName(),
                 arguments instanceof Map<?, ?> map ? asArguments(map) : Map.of(),
-                tasksCapable ? TASK_GRACE : TOOL_TIMEOUT, ToolCallInitiator.AGENT);
+                tasksCapable ? TASK_GRACE : TOOL_TIMEOUT, ToolCallInitiator.AGENT, ToolAudience.MODEL);
         ToolCallLog toolCallLog;
         switch (outcome) {
             case AgentToolCallService.CallOutcome.Refused(var message) -> {

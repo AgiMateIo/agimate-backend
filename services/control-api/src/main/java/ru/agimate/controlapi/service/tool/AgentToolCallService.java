@@ -3,7 +3,6 @@ package ru.agimate.controlapi.service.tool;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
@@ -11,104 +10,64 @@ import ru.agimate.common.util.JsonUtils;
 import ru.agimate.common.util.UUIDUtils;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.AccessEffect;
-import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
-import ru.agimate.controlapi.connectors.core.ToolAvailability;
-import ru.agimate.controlapi.connectors.core.ToolRequirements;
+import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import ru.agimate.controlapi.connectors.core.execution.ToolExecutionService;
 import ru.agimate.controlapi.controller.agent.dto.ToolCallRequest;
 import ru.agimate.controlapi.database.entities.Agent;
-import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
-import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.enums.ToolCallInitiator;
-import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
-import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.ConnectorService;
-import ru.agimate.controlapi.service.channel.InputFilterEvaluator;
 import ru.agimate.controlapi.service.dto.IToolResult;
 import ru.agimate.controlapi.service.dto.ToolResult;
+import ru.agimate.controlapi.service.tool.ToolCallGate.Mode;
 
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+/**
+ * The tool-call lifecycle: idempotency by {@code (agentId, id)}, admission through
+ * {@link ToolCallGate}, writing the journal row and handing an admitted call to the transport.
+ * The gate owns every access rule; this service never trusts a request field over the stored
+ * connection or journal row.
+ */
 @Service
 @RequiredArgsConstructor
 public class AgentToolCallService {
 
     private final AgentService agentService;
     private final ToolCallLogService toolCallLogService;
-    private final ConnectionAccessEvaluator accessEvaluator;
     private final ConnectorService connectorService;
     private final ToolExecutionService toolExecutionService;
-    private final ToolRequirements toolRequirements;
-    private final ConnectionRepository connectionRepository;
-    private final AgentConnectionRepository agentConnectionRepository;
-    private final AgentToolCatalogService toolCatalogService;
+    private final ToolCallGate toolCallGate;
 
     private sealed interface EvaluationResult {
         record Created(ToolCallLog log, AccessDecision decision) implements EvaluationResult {}
-        record Replay(ToolCallLog log) implements EvaluationResult {}
+        record Replay(Agent agent, ToolCallLog log) implements EvaluationResult {}
         record IdConflict(ToolCallLog existing) implements EvaluationResult {}
     }
 
-    /** Idempotency check + ABAC evaluate + create log */
-    private EvaluationResult evaluate(UUID agentId, ToolCallRequest request, ToolCallInitiator initiator) {
+    /** Idempotency check + admission through the gate + journal row. */
+    private EvaluationResult evaluate(UUID agentId, ToolCallRequest request, Mode mode, ToolAudience audience,
+                                      ToolCallInitiator initiator) {
         Agent agent = agentService.findById(agentId);
-
         var existing = toolCallLogService.findByExternalIdAndAgentId(request.getId(), agent.getId());
         if (existing.isPresent()) {
-            return classifyExisting(existing.get(), request);
+            return classifyExisting(agent, existing.get(), request);
         }
-
-        AccessDecision decision = accessEvaluator.evaluate(
-                agent.getId(), request.getConnectionId(), PolicyKind.TOOL, request.getName());
-        // The tool's own prerequisite: a hidden tool stays refused even when the call names it directly
-        // (the agent key, a stale client) and ABAC would have allowed the call.
-        String requiredConnector = toolRequirements.requiredConnector(connectorCodeOf(request), request.getName());
-        if (decision.allowed() && requiredConnector != null && !ToolAvailability.allows(requiredConnector,
-                connectionRepository.findActiveBoundConnectorCodes(agent.getId()))) {
-            decision = AccessDecision.deny("Tool '" + request.getName() + "' requires the '"
-                    + requiredConnector + "' connector, which is not bound to this agent");
-        }
-        // params_filter constrains the call's arguments: it is permitted only if they pass the filter.
-        if (decision.allowed() && decision.paramsFilter() != null
-                && !InputFilterEvaluator.matches(decision.paramsFilter(), request.getInput())) {
-            decision = AccessDecision.deny("Tool arguments rejected by params_filter", decision.matchedPolicyId());
-        }
-
+        ToolCallGate.Resolved resolved = toolCallGate.evaluate(agent, request, mode, audience);
         try {
-            ToolCallLog log = toolCallLogService.createLog(agent, request,
-                    request.getAgentSessionId(), request.getRunId(), decision.accessEffect(), decision.reason(), initiator);
-            return new EvaluationResult.Created(log, decision);
+            ToolCallLog log = toolCallLogService.createLog(agent, resolved.connection(), request,
+                    request.getAgentSessionId(), request.getRunId(),
+                    resolved.decision().accessEffect(), resolved.decision().reason(), initiator);
+            return new EvaluationResult.Created(log, resolved.decision());
         } catch (DataIntegrityViolationException e) {
             // Concurrent insert with the same (agent_id, tool_call_id) — race lost.
-            // Re-read and treat as replay or input conflict.
             var raced = toolCallLogService.findByExternalIdAndAgentId(request.getId(), agent.getId())
                     .orElseThrow(() -> e);
-            return classifyExisting(raced, request);
-        }
-    }
-
-    /**
-     * The connector the call names — from the request, or derived from the connection exactly as the
-     * dispatch does; {@code null} when neither is resolvable, which leaves the call to fail later.
-     */
-    private String connectorCodeOf(ToolCallRequest request) {
-        if (request.getConnectorCode() != null && !request.getConnectorCode().isBlank()) {
-            return request.getConnectorCode();
-        }
-        if (request.getConnectionId() == null || request.getConnectionId().isBlank()) {
-            return null;
-        }
-        try {
-            return connectionRepository.findByIdNotDeleted(UUID.fromString(request.getConnectionId()))
-                    .map(Connection::getConnectorCode)
-                    .orElse(null);
-        } catch (IllegalArgumentException e) {
-            return null;
+            return classifyExisting(agent, raced, request);
         }
     }
 
@@ -116,93 +75,35 @@ public class AgentToolCallService {
      * The same id seen twice: one call retried, or two different calls that collided on the id.
      * «The same» is the tool together with its input — on the input alone a collision would hand one
      * tool's recorded result to another tool's call, which for the many no-argument tools ({@code {}}
-     * either way) is not far-fetched. The connector is deliberately out of the comparison: it is
-     * optional on the request (derived from the connection when omitted), so a genuine retry may
-     * legitimately differ on it, and a false conflict refuses a call that should have run.
+     * either way) is not far-fetched.
      */
-    private EvaluationResult classifyExisting(ToolCallLog existing, ToolCallRequest request) {
+    private static EvaluationResult classifyExisting(Agent agent, ToolCallLog existing, ToolCallRequest request) {
         boolean sameCall = Objects.equals(existing.getName(), request.getName())
                 && JsonUtils.jsonEquals(existing.getInput(), request.getInput());
         return sameCall
-                ? new EvaluationResult.Replay(existing)
+                ? new EvaluationResult.Replay(agent, existing)
                 : new EvaluationResult.IdConflict(existing);
     }
 
     /**
-     * The agent-key entry point (HTTP {@code POST /agent/tool/call}): the connection must be bound to
-     * the agent and usable, the connector code is always derived from the connection, and the tool
-     * must belong to what the agent may see on that connection. An existing call id is replayed as-is.
-     *
-     * <p>Internal callers (gRPC, channels, MCP) go through {@link #processToolCall} directly — their
-     * requests are built from trusted data and carry no user-supplied connector code.
+     * The agent-key entry point (HTTP {@code POST /agent/tool/call}): the tool audience is the model's.
+     * An existing call id is replayed idempotently; an unfinished admitted call is re-validated from
+     * its stored row before it may be dispatched again.
      */
     public String processAgentToolCall(UUID agentId, ToolCallRequest request) {
-        Agent agent = agentService.findById(agentId);
-        if (toolCallLogService.findByExternalIdAndAgentId(request.getId(), agentId).isPresent()) {
-            return processToolCall(agentId, request);
-        }
-        return processToolCall(agentId, validateAgentCall(agent, request));
-    }
-
-    private ToolCallRequest validateAgentCall(Agent agent, ToolCallRequest request) {
-        String rawConnectionId = request.getConnectionId();
-        if (rawConnectionId == null || rawConnectionId.isBlank()) {
-            throw new BadRequestStatusException("connectionId is required");
-        }
-        UUID connectionId;
-        try {
-            connectionId = UUID.fromString(rawConnectionId.trim());
-        } catch (IllegalArgumentException e) {
-            throw new BadRequestStatusException("Invalid connectionId: " + rawConnectionId);
-        }
-        Connection connection = connectionRepository
-                .findByIdAndUserIdNotDeleted(connectionId, agent.getUserId())
-                .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + connectionId));
-        String actualCode = connection.getConnectorCode();
-        if (request.getConnectorCode() != null && !request.getConnectorCode().isBlank()
-                && !actualCode.equals(request.getConnectorCode())) {
-            throw new BadRequestStatusException("connectorCode '" + request.getConnectorCode()
-                    + "' does not match connection's connector '" + actualCode + "'");
-        }
-        if (agentConnectionRepository.findActiveBinding(agent.getId(), connectionId).isEmpty()) {
-            throw new NotFoundStatusException("Connection not found: " + connectionId);
-        }
-        if (!connection.isUsable()) {
-            throw new ForbiddenStatusException("Connection is not available: disabled or not authorized");
-        }
-        if (!toolCatalogService.toolsForConnector(agent.getId(), agent.getUserId(), actualCode, connectionId)
-                .containsKey(request.getName())) {
-            throw new NotFoundStatusException(
-                    "Tool '" + request.getName() + "' is not available for this connection");
-        }
-        return ToolCallRequest.builder()
-                .id(request.getId())
-                .connectorCode(actualCode)
-                .connectionId(connectionId.toString())
-                .name(request.getName())
-                .input(request.getInput())
-                .agentSessionId(request.getAgentSessionId())
-                .runId(request.getRunId())
-                .build();
+        return processToolCall(agentId, request, ToolAudience.MODEL);
     }
 
     /**
-     * Evaluate + enforce permission + push to connector.
+     * Evaluate + enforce permission + push to connector. The audience is the surface's: the worker
+     * and the agent key see MODEL tools, channels ALL.
      *
      * <p>Call this outside an active transaction: the tool log is committed inside {@code createLog},
      * so the execution dispatch sees an already-committed row.
      */
-    public String processToolCall(UUID agentId, ToolCallRequest request) {
-        return switch (evaluate(agentId, request, ToolCallInitiator.AGENT)) {
-            case EvaluationResult.Replay(var log) -> {
-                // A retry with the same id and input: there is no result yet — we carry the execution through to
-                // the end (a crash or disconnect between committing the log and the dispatch); a rare duplicate
-                // beats a loss.
-                if (log.getAccessEffect() == AccessEffect.ALLOW && log.getFinishAt() == null) {
-                    connectorService.pushToConnector(log);
-                }
-                yield log.getExternalId();
-            }
+    public String processToolCall(UUID agentId, ToolCallRequest request, ToolAudience audience) {
+        return switch (evaluate(agentId, request, Mode.EXECUTE, audience, ToolCallInitiator.AGENT)) {
+            case EvaluationResult.Replay(var agent, var log) -> resumeReplay(agent, log, audience);
             case EvaluationResult.IdConflict(var ignored) -> throw idConflict(request.getId());
             case EvaluationResult.Created(var log, var decision) -> {
                 if (!decision.allowed()) {
@@ -215,25 +116,21 @@ public class AgentToolCallService {
     }
 
     /**
-     * Evaluate + enforce permission, and hand the log back instead of dispatching — for a caller that
-     * runs the tool itself and answers with the result (the MCP {@code tools/call}). A replay is
-     * returned as-is: the caller re-executes, same as the dispatching path does.
+     * A retry with the same id and input: a finished or denied call simply answers with its id; an
+     * unfinished admitted call is carried through to the end — but only after the stored row passes
+     * the gate again (a binding removed or a connection disabled since must not execute).
      */
-    public ToolCallLog authorizeToolCall(UUID agentId, ToolCallRequest request) {
-        return authorizeToolCall(agentId, request, ToolCallInitiator.AGENT);
-    }
-
-    private ToolCallLog authorizeToolCall(UUID agentId, ToolCallRequest request, ToolCallInitiator initiator) {
-        return switch (evaluate(agentId, request, initiator)) {
-            case EvaluationResult.Replay(var log) -> log;
-            case EvaluationResult.IdConflict(var ignored) -> throw idConflict(request.getId());
-            case EvaluationResult.Created(var log, var decision) -> {
-                if (!decision.allowed()) {
-                    throw notAuthorized(request, decision.reason());
-                }
-                yield log;
-            }
-        };
+    private String resumeReplay(Agent agent, ToolCallLog log, ToolAudience audience) {
+        if (log.getAccessEffect() != AccessEffect.ALLOW || log.getFinishAt() != null) {
+            return log.getExternalId();
+        }
+        ToolCallGate.Resolved resolved = toolCallGate.evaluateStored(agent, log, Mode.EXECUTE, audience);
+        if (!resolved.decision().allowed()) {
+            throw new ForbiddenStatusException("Tool '" + log.getName() + "' is not authorized for this agent: "
+                    + resolved.decision().reason());
+        }
+        connectorService.pushToConnector(log);
+        return log.getExternalId();
     }
 
     /** How a call run in place by {@link #callAsAgent} ended for its caller. */
@@ -248,26 +145,34 @@ public class AgentToolCallService {
     /**
      * Authorise a call as the agent and run it in place, waiting up to {@code timeout} — for callers that
      * answer with the result themselves ({@code /mcp}, views) rather than delivering it to the agent later.
-     * Each call gets a fresh id: these callers have no retry identity of their own.
+     * Each call gets a fresh id: these callers have no retry identity of their own. The connector code
+     * comes from the connection; the audience is the caller surface's (MODEL for MCP, VIEW for views).
      *
-     * <p>Outside an active transaction, as {@link #authorizeToolCall}.
+     * <p>Outside an active transaction, as {@link #processToolCall}.
      */
-    public CallOutcome callAsAgent(UUID agentId, String connectorCode, UUID connectionId, String toolName,
-                                   Map<String, Object> arguments, Duration timeout, ToolCallInitiator initiator) {
+    public CallOutcome callAsAgent(UUID agentId, UUID connectionId, String toolName,
+                                   Map<String, Object> arguments, Duration timeout, ToolCallInitiator initiator,
+                                   ToolAudience audience) {
+        Agent agent = agentService.findById(agentId);
         ToolCallRequest call = ToolCallRequest.builder()
                 .id(UUIDUtils.generateUUIDv8().toString())
-                .connectorCode(connectorCode)
                 .connectionId(connectionId.toString())
                 .name(toolName)
                 .input(arguments == null ? Map.of() : arguments)
                 .build();
-        ToolCallLog log;
+        ToolCallGate.Resolved resolved;
         try {
-            log = authorizeToolCall(agentId, call, initiator);
-        } catch (ForbiddenStatusException e) {
-            // The caller resolved the tool from a listing a moment ago, so this is params_filter or a policy
+            resolved = toolCallGate.evaluate(agent, call, Mode.EXECUTE, audience);
+        } catch (ForbiddenStatusException | NotFoundStatusException e) {
+            // The caller resolved the tool from a listing a moment ago, so this is a policy or binding
             // changed mid-flight — something to show, unlike a transport error.
             return new CallOutcome.Refused(e.getMessage());
+        }
+        ToolCallLog log = toolCallLogService.createLog(agent, resolved.connection(), call,
+                call.getAgentSessionId(), call.getRunId(), resolved.decision().accessEffect(),
+                resolved.decision().reason(), initiator);
+        if (!resolved.decision().allowed()) {
+            return new CallOutcome.Refused(resolved.decision().reason());
         }
         return switch (toolExecutionService.executeWithTimeout(log, timeout)) {
             case ToolExecutionService.WaitOutcome.Completed(var result) -> new CallOutcome.Completed(result);
@@ -275,10 +180,16 @@ public class AgentToolCallService {
         };
     }
 
-    /** Evaluate permission without execution */
+    /**
+     * Evaluate permission without execution — the LOOPBACK protocol ({@code /tool/check}): only a
+     * LOOPBACK connector's tool can be checked here. A replay of the same id answers its stored effect.
+     */
     public AccessEffect checkToolCall(UUID agentId, ToolCallRequest request) {
-        return switch (evaluate(agentId, request, ToolCallInitiator.AGENT)) {
-            case EvaluationResult.Replay(var log) -> log.getAccessEffect();
+        return switch (evaluate(agentId, request, Mode.LOOPBACK_CHECK, ToolAudience.ALL, ToolCallInitiator.AGENT)) {
+            case EvaluationResult.Replay(var agent, var log) -> {
+                toolCallGate.requireLoopbackResult(agent, log);
+                yield log.getAccessEffect();
+            }
             case EvaluationResult.IdConflict(var ignored) -> throw idConflict(request.getId());
             case EvaluationResult.Created(var log, var decision) -> decision.accessEffect();
         };
@@ -299,8 +210,11 @@ public class AgentToolCallService {
         return toolCallLogService.findByExternalIdForAgent(externalId, agentId);
     }
 
-    /** Save tool result from agent */
+    /** Save tool result from a LOOPBACK agent — only for calls of a LOOPBACK connector. */
     public ToolCallLog saveToolResult(UUID agentId, IToolResult toolResult) {
+        Agent agent = agentService.findById(agentId);
+        ToolCallLog log = toolCallLogService.findByExternalIdForAgent(toolResult.getId(), agentId);
+        toolCallGate.requireLoopbackResult(agent, log);
         return toolCallLogService.recordOutputByAgent(agentId, toolResult);
     }
 }

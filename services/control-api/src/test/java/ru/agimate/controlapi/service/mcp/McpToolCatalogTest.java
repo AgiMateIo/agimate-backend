@@ -25,9 +25,9 @@ import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.ConnectionAuthStatus;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
-import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
+import ru.agimate.controlapi.service.connection.AgentConnectionAccess;
 import ru.agimate.controlapi.service.tool.ToolDefinitionService;
 
 import java.util.Collection;
@@ -58,7 +58,7 @@ class McpToolCatalogTest {
     private static final UUID CONNECTION_ID = UUID.randomUUID();
 
     @Mock
-    private AgentConnectionRepository agentConnectionRepository;
+    private AgentConnectionAccess connectionAccess;
     @Mock
     private ConnectionRepository connectionRepository;
     @Mock
@@ -86,9 +86,7 @@ class McpToolCatalogTest {
 
     @BeforeEach
     void setUp() {
-        when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build()));
-        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(connection));
+        when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(connection));
         when(connectorRepository.findAllById(any())).thenReturn(List.of(mcpConnector(DefinitionBinding.DYNAMIC)));
         when(toolDefinitionService.activeToolsByConnection(any())).thenReturn(Map.of());
         when(accessEvaluator.evaluateAll(eq(AGENT_ID), any(UUID.class), eq(PolicyKind.TOOL), anyCollection()))
@@ -171,23 +169,23 @@ class McpToolCatalogTest {
     }
 
     @Test
-    @DisplayName("коннекшен без завершённой авторизации тулов не даёт")
-    void unusableConnectionIsSkipped() {
-        connection.setAuthStatus(ConnectionAuthStatus.PENDING_AUTH);
-        connectionTools("get-docs");
+    @DisplayName("среди пригодных привязок нет подключения — каталог пуст")
+    void noUsableConnectionGivesNothing() {
+        when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of());
 
         assertTrue(catalog.forAgent(agent, ToolAudience.MODEL).isEmpty());
     }
 
     @Test
-    @DisplayName("два имени, схлопывающиеся в одно после санитизации → второе не подменяет первое")
-    void nameClashKeepsTheFirst() {
+    @DisplayName("два имени, схлопывающиеся после санитизации, разводятся суффиксом _2")
+    void nameClashGetsSuffix() {
         connectionTools("get.docs", "get_docs");
 
         Map<String, McpToolCatalog.ToolEntry> result = catalog.forAgent(agent, ToolAudience.MODEL);
 
-        assertEquals(1, result.size());
+        assertEquals(2, result.size());
         assertEquals("get.docs", result.get("mcp_context7__get_docs").toolName());
+        assertEquals("get_docs", result.get("mcp_context7__get_docs_2").toolName());
     }
 
     @Test
@@ -202,10 +200,7 @@ class McpToolCatalogTest {
                 .userId(USER_ID)
                 .enabled(true)
                 .build();
-        when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
-                AgentConnection.builder().agentId(AGENT_ID).connectionId(platformConnectionId).build()));
-        when(connectionRepository.findByIdInNotDeleted(any())).thenReturn(List.of(connection, platformConnection));
+        when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(connection, platformConnection));
         when(connectorRepository.findAllById(any())).thenReturn(List.of(
                 mcpConnector(DefinitionBinding.DYNAMIC),
                 Connector.builder().code("platform").definitionBinding(DefinitionBinding.STATIC).build()));
@@ -259,11 +254,7 @@ class McpToolCatalogTest {
                     .userId(USER_ID)
                     .enabled(true)
                     .build();
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(CONNECTION_ID).build(),
-                    AgentConnection.builder().agentId(AGENT_ID).connectionId(SSH_ID).build()));
-            when(connectionRepository.findByIdInNotDeleted(any()))
-                    .thenReturn(List.of(connection, sshConnection));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(connection, sshConnection));
             when(connectorRepository.findAllById(any())).thenReturn(List.of(
                     mcpConnector(DefinitionBinding.DYNAMIC),
                     Connector.builder().code("ssh").definitionBinding(DefinitionBinding.STATIC).build()));

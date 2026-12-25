@@ -1,6 +1,8 @@
 package ru.agimate.controlapi.service;
 
 import ru.agimate.common.rest.PageRequests;
+import ru.agimate.controlapi.service.connection.AgentConnectionAccess;
+import ru.agimate.controlapi.service.connection.ConnectionNamespaces;
 import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +18,6 @@ import ru.agimate.agentworker.ToolNames;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
-import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
 import ru.agimate.controlapi.controller.agent.dto.AgentConfigResponse;
 import ru.agimate.controlapi.controller.agent.dto.AgentContextResponse;
@@ -40,7 +41,6 @@ import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
 import ru.agimate.controlapi.service.dto.agent.AgentUpdateCommand;
 import ru.agimate.controlapi.database.enums.PolicyKind;
-import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillRepository;
@@ -83,7 +83,7 @@ public class AgentService {
     static final String TEAM_SKILL_NAME = "agents";
 
     private final AgentRepository agentRepository;
-    private final AgentConnectionRepository agentConnectionRepository;
+    private final AgentConnectionAccess connectionAccess;
     private final ConnectionRepository connectionRepository;
     private final ConnectorRepository connectorRepository;
     private final ConnectorRegistry connectorRegistry;
@@ -229,11 +229,7 @@ public class AgentService {
         Agent agent = findById(agentId);
         Set<String> takenDisplayNames = new HashSet<>();
         List<AgentTriggerResponse> result = new ArrayList<>();
-        for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
-            Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
-            if (connection == null || !connection.isUsable()) {
-                continue;
-            }
+        for (Connection connection : connectionAccess.listUsable(agent.getId())) {
             Connector connector = connectorRepository.findById(connection.getConnectorCode()).orElse(null);
             if (connector == null || connector.getDefinitionBinding() == null) {
                 continue;
@@ -241,7 +237,7 @@ public class AgentService {
             Set<String> names = triggerNamesOf(connector, connection);
             Map<String, AccessDecision> decisions = accessEvaluator.evaluateAll(
                     agent.getId(), connection.getId(), PolicyKind.TRIGGER, names);
-            String namespace = triggerNamespaceOf(connection);
+            String namespace = ConnectionNamespaces.of(connectorRegistry, connection);
             names.stream().sorted().forEach(name -> {
                 AccessDecision decision = decisions.get(name);
                 if (decision == null || !decision.allowed()) {
@@ -257,21 +253,9 @@ public class AgentService {
         return result;
     }
 
-    private String triggerNamespaceOf(Connection connection) {
-        boolean internal = connectorRegistry.findHandler(connection.getConnectorCode())
-                .map(InternalConnectorHandler.class::isInstance)
-                .orElse(false);
-        String namespace = internal ? connection.getConnectorCode() : connection.getFullCode();
-        return namespace == null ? "" : namespace;
-    }
-
     private Set<String> availableTriggerNames(Agent agent) {
         Set<String> names = new LinkedHashSet<>();
-        for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
-            Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
-            if (connection == null || !connection.isUsable()) {
-                continue;
-            }
+        for (Connection connection : connectionAccess.listUsable(agent.getId())) {
             Connector connector = connectorRepository.findById(connection.getConnectorCode()).orElse(null);
             if (connector == null || connector.getDefinitionBinding() == null) {
                 continue;

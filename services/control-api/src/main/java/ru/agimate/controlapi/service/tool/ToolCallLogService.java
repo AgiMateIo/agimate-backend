@@ -14,11 +14,13 @@ import ru.agimate.controlapi.controller.manage.dto.ToolCallLogResponse;
 import ru.agimate.controlapi.controller.manage.dto.ToolCallStatus;
 import ru.agimate.controlapi.abac.AccessEffect;
 import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.App;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.enums.ToolCallInitiator;
-import ru.agimate.controlapi.database.repositories.ConnectionRepository;
+import ru.agimate.controlapi.database.repositories.AgentRunRepository;
+import ru.agimate.controlapi.database.repositories.AgentSessionRepository;
 import ru.agimate.controlapi.database.repositories.ToolCallLogRepository;
 import ru.agimate.controlapi.service.dto.IToolResult;
 import ru.agimate.controlapi.service.dto.IToolCall;
@@ -37,7 +39,8 @@ import java.util.UUID;
 public class ToolCallLogService {
 
     private final ToolCallLogRepository toolCallLogRepository;
-    private final ConnectionRepository connectionRepository;
+    private final AgentRunRepository agentRunRepository;
+    private final AgentSessionRepository agentSessionRepository;
 
     public Optional<ToolCallLog> findByExternalIdAndAgentId(String externalId, UUID agentId) {
         return toolCallLogRepository.findByExternalIdAndAgentId(externalId, agentId);
@@ -104,19 +107,29 @@ public class ToolCallLogService {
         return toolCallLogRepository.findRecoverableDispatches(now, PageRequest.of(0, limit));
     }
 
+    /** The resolved run/session context: both are owned by the log's agent or absent. */
+    private record CallContext(UUID runId, String agentSessionId) {}
+
+    /**
+     * The journal row is the trusted state every downstream consumer reads (run events, cancel flag,
+     * usage, connector env), so the connector code and connection come from the resolved connection,
+     * and {@code runId}/{@code agentSessionId} are checked to belong to the agent. Malformed UUIDs
+     * are ignored as absent; a well-formed id of another agent or a missing one is 404.
+     */
     @Transactional
-    public ToolCallLog createLog(Agent agent, IToolCall toolCall, String agentSessionId,
+    public ToolCallLog createLog(Agent agent, Connection connection, IToolCall toolCall, String agentSessionId,
                                 String runId, AccessEffect effect, String error, ToolCallInitiator initiator) {
+        CallContext context = resolveCallContext(agent.getId(), agentSessionId, runId);
         var toolCallLog = ToolCallLog.builder()
                 .agentId(agent.getId())
                 .userId(agent.getUserId())
-                .connectorCode(resolveConnectorCode(toolCall, agent.getUserId()))
-                .connectionId(toolCall.getConnectionId())
+                .connectorCode(connection.getConnectorCode())
+                .connectionId(connection.getId().toString())
                 .externalId(toolCall.getId())
                 .name(toolCall.getName())
                 .input(toolCall.getInput())
-                .agentSessionId(agentSessionId)
-                .runId(parseUuidOrNull(runId))
+                .agentSessionId(context.agentSessionId())
+                .runId(context.runId())
                 .accessEffect(effect)
                 .error(error)
                 .initiator(initiator)
@@ -125,35 +138,37 @@ public class ToolCallLogService {
         return toolCallLogRepository.save(toolCallLog);
     }
 
-    /** The initiating run from the worker's string run_id; a non-UUID or empty value → null (the tool is outside a run). */
-    private static UUID parseUuidOrNull(String runId) {
-        if (runId == null || runId.isBlank()) {
+    private CallContext resolveCallContext(UUID agentId, String rawSessionId, String rawRunId) {
+        UUID runId = parseUuidOrNull(rawRunId);
+        if (runId != null) {
+            AgentRun run = agentRunRepository.findByIdAndAgentId(runId, agentId)
+                    .orElseThrow(() -> new NotFoundStatusException("Run not found: " + runId));
+            UUID requestedSession = parseUuidOrNull(rawSessionId);
+            if (requestedSession != null && !requestedSession.equals(run.getSessionId())) {
+                throw new BadRequestStatusException("agentSessionId does not match the session of run " + runId);
+            }
+            return new CallContext(runId, run.getSessionId() == null ? null : run.getSessionId().toString());
+        }
+        UUID sessionId = parseUuidOrNull(rawSessionId);
+        if (sessionId == null) {
+            return new CallContext(null, null);
+        }
+        if (!agentSessionRepository.existsByIdAndAgentId(sessionId, agentId)) {
+            throw new NotFoundStatusException("Session not found: " + sessionId);
+        }
+        return new CallContext(null, sessionId.toString());
+    }
+
+    /** A string UUID, or {@code null} when it is absent or not a UUID (the tool is outside a run). */
+    private static UUID parseUuidOrNull(String value) {
+        if (value == null || value.isBlank()) {
             return null;
         }
         try {
-            return UUID.fromString(runId);
+            return UUID.fromString(value.trim());
         } catch (IllegalArgumentException e) {
             return null;
         }
-    }
-
-    /**
-     * The connector code is optional in the request (a generic reply, for instance, does not store it) —
-     * when absent we derive it from the connection ({@code connections.connector_code}) by
-     * {@code connectionId}.
-     */
-    private String resolveConnectorCode(IToolCall toolCall, UUID userId) {
-        String code = toolCall.getConnectorCode();
-        if (code != null && !code.isBlank()) {
-            return code;
-        }
-        String connectionId = toolCall.getConnectionId();
-        if (connectionId == null || connectionId.isBlank()) {
-            throw new BadRequestStatusException("connectorCode or connectionId is required");
-        }
-        return connectionRepository.findByIdAndUserIdNotDeleted(UUID.fromString(connectionId), userId)
-                .map(Connection::getConnectorCode)
-                .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + connectionId));
     }
 
     /**

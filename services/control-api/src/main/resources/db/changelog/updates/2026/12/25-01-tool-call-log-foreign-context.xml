@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+         http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+
+    <!-- Before the gate validated caller-supplied runId/agentSessionId, a tool call row could point
+         at another agent's run or session — those references were fed into run events, cancellation,
+         usage and connector env. Nothing can own them now, so clear them rather than rewrite audit. -->
+    <changeSet id="tool-call-log-clear-foreign-run" author="agimate">
+        <sql>
+            UPDATE tool_call_logs t
+            SET run_id = NULL
+            WHERE t.run_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM agent_runs r
+                  WHERE r.id = t.run_id AND r.agent_id = t.agent_id
+              );
+        </sql>
+    </changeSet>
+
+    <changeSet id="tool-call-log-clear-foreign-session" author="agimate">
+        <sql>
+            UPDATE tool_call_logs t
+            SET agent_session_id = NULL
+            WHERE t.agent_session_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM agent_sessions s
+                  WHERE s.id::text = t.agent_session_id AND s.agent_id = t.agent_id
+              );
+        </sql>
+    </changeSet>
+</databaseChangeLog>

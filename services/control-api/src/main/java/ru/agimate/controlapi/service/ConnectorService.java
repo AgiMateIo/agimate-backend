@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.agimate.common.rest.error.BadRequestStatusException;
+import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.connectors.core.execution.ToolExecutionService;
 import ru.agimate.controlapi.database.entities.Connector;
@@ -46,6 +47,10 @@ public class ConnectorService {
                     + "the executor may not see the uncommitted tool_call_log row. toolCall={}",
                     toolCallLog.getExternalId());
         }
+        // Last line of defence: the stored row may predate the execution gate. Its connection must be
+        // the caller's and its connector must be the connection's — a row written by an older path
+        // with a substituted connector code must never reach another connector's handler.
+        Connection connection = loadOwnedConnection(toolCallLog);
         Connector connector = connectorRepository.findById(toolCallLog.getConnectorCode())
                 .orElseThrow(() -> new NotFoundStatusException("Connector not found: " + toolCallLog.getConnectorCode()));
 
@@ -53,7 +58,7 @@ public class ConnectorService {
             // In-proc: the handler's @Tool method; outbound calls (the telegram/mcp APIs) happen inside the tool service.
             case BACKEND -> toolExecutionService.executeTool(toolCallLog);
             // The executor connects to us itself — the call is pushed into the app's channel.
-            case APP -> pushToApp(toolCallLog);
+            case APP -> pushToApp(toolCallLog, connection);
             // The calling agent executes it (/tool/check + /tool/result) — dispatching here is the caller's bug.
             case LOOPBACK -> throw new BadRequestStatusException(
                     "Tools of connector '" + toolCallLog.getConnectorCode()
@@ -63,12 +68,25 @@ public class ConnectorService {
         }
     }
 
-    /** Delivery to an APP executor: a push into the connected app's channel. */
-    private void pushToApp(ToolCallLog toolCallLog) {
-        // connectionId = connections.id; the app is taken by connection.app_id.
+    private Connection loadOwnedConnection(ToolCallLog toolCallLog) {
+        UUID connectionId;
+        try {
+            connectionId = UUID.fromString(toolCallLog.getConnectionId());
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new BadRequestStatusException("Invalid connection id: " + toolCallLog.getConnectionId());
+        }
         Connection connection = connectionRepository
-                .findByIdNotDeleted(UUID.fromString(toolCallLog.getConnectionId()))
+                .findByIdAndUserIdNotDeleted(connectionId, toolCallLog.getUserId())
                 .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + toolCallLog.getConnectionId()));
+        if (!connection.getConnectorCode().equals(toolCallLog.getConnectorCode())) {
+            throw new ForbiddenStatusException("Tool call does not match its connection");
+        }
+        return connection;
+    }
+
+    /** Delivery to an APP executor: a push into the connected app's channel. */
+    private void pushToApp(ToolCallLog toolCallLog, Connection connection) {
+        // connectionId = connections.id; the app is taken by connection.app_id.
         var app = appRepository.findByIdAndUserIdNotDeleted(connection.getAppId(), toolCallLog.getUserId())
                 .orElseThrow(() -> new NotFoundStatusException("App not found: " + connection.getAppId()));
         // The channel is addressed by app.id (= connectionId, globally unique) rather than by device_id:

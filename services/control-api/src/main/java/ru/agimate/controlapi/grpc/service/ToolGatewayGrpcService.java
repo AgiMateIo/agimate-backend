@@ -11,6 +11,7 @@ import ru.agimate.controlapi.database.entities.ToolCallLog;
 import ru.agimate.controlapi.database.repositories.AgentRunRepository;
 import ru.agimate.controlapi.grpc.auth.WorkerPoolContextHolder;
 import ru.agimate.controlapi.grpc.mapper.ToolGatewayMapper;
+import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import ru.agimate.controlapi.service.tool.AgentToolCallService;
 import ru.agimate.controlapi.service.tool.ToolCallLogService;
 import ru.agimate.controlapi.service.trigger.RunActivityService;
@@ -46,7 +47,7 @@ public class ToolGatewayGrpcService extends ToolGatewayGrpc.ToolGatewayImplBase 
             UUID agentId = parseUuid(request.getAgentId(), "agent_id");
             touchRun(request.getRunId());
             ToolCallRequest toolCall = ToolGatewayMapper.toToolCallRequest(request, resolveSessionId(request));
-            String toolCallId = agentToolCallService.processToolCall(agentId, toolCall);
+            String toolCallId = agentToolCallService.processToolCall(agentId, toolCall, ToolAudience.MODEL);
             log.info("ToolGateway.ExecuteToolAsync ok pool={} agent={} workflow={} tool={} toolCallId={}",
                     poolId, agentId, request.getWorkflowId(), request.getToolName(), toolCallId);
             responseObserver.onNext(ExecuteToolAsyncAck.newBuilder()

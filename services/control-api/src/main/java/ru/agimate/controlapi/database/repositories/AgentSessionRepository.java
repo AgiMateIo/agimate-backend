@@ -39,6 +39,9 @@ public interface AgentSessionRepository
             @Param("threshold") LocalDateTime threshold
     );
 
+    /** Ownership check for a caller-supplied session id: a foreign or missing session is the same false. */
+    boolean existsByIdAndAgentId(UUID id, UUID agentId);
+
     /** The live session of a connection; at most one exists — {@code uq_agent_sessions_agent_id_connection_id_live}. */
     @Query("""
             SELECT s FROM AgentSession s

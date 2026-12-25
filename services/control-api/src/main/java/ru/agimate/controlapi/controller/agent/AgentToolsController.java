@@ -57,6 +57,6 @@ public class AgentToolsController {
             @PathVariable("connectorCode") String connectorCode,
             @RequestParam(required = false) UUID connectionId) {
         return SuccessResponse.ok(toolCatalogService.toolsForConnector(
-                principal.agentId(), principal.userId(), connectorCode, connectionId));
+                principal.agentId(), connectorCode, connectionId));
     }
 }

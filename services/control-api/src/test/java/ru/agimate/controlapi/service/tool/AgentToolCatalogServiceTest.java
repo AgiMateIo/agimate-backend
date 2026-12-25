@@ -15,22 +15,21 @@ import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
-import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
+import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
 import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.connectors.core.dto.JsonSchema;
 import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
-import ru.agimate.controlapi.database.entities.AgentConnection;
+import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
 import ru.agimate.controlapi.database.entities.Connection;
 import ru.agimate.controlapi.database.entities.Connector;
 import ru.agimate.controlapi.database.enums.ConnectionAuthStatus;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
-import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
-import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
+import ru.agimate.controlapi.service.connection.AgentConnectionAccess;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -60,8 +59,6 @@ class AgentToolCatalogServiceTest {
     private static final UUID CONNECTION_ID = UUID.randomUUID();
 
     @Mock
-    private AgentConnectionRepository agentConnectionRepository;
-    @Mock
     private ConnectionRepository connectionRepository;
     @Mock
     private ConnectorRepository connectorRepository;
@@ -71,6 +68,8 @@ class AgentToolCatalogServiceTest {
     private ConnectionAccessEvaluator accessEvaluator;
     @Mock
     private ConnectorRegistry connectorRegistry;
+    @Mock
+    private AgentConnectionAccess connectionAccess;
 
     @InjectMocks
     private AgentToolCatalogService service;
@@ -95,10 +94,6 @@ class AgentToolCatalogServiceTest {
         return decisions;
     }
 
-    private static AgentConnection binding(UUID connectionId) {
-        return AgentConnection.builder().agentId(AGENT_ID).connectionId(connectionId).build();
-    }
-
     private static Connection conn(UUID id, String code, String fullCode) {
         return Connection.builder()
                 .id(id)
@@ -119,10 +114,7 @@ class AgentToolCatalogServiceTest {
             connection = conn(CONNECTION_ID, "mcp", "mcp_context7");
             connector = Connector.builder().code("mcp").definitionBinding(DefinitionBinding.DYNAMIC).build();
             when(connectorRepository.findById("mcp")).thenReturn(Optional.of(connector));
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.of(connection));
-            when(agentConnectionRepository.findActiveBinding(AGENT_ID, CONNECTION_ID))
-                    .thenReturn(Optional.of(binding(CONNECTION_ID)));
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "mcp")).thenReturn(connection);
             when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("mcp", "files"));
             when(toolDefinitionService.getTools(eq(connection), eq(ConnectorEnvFactory.listing(CONNECTION_ID)),
                     eq(ToolAudience.MODEL)))
@@ -141,7 +133,7 @@ class AgentToolCatalogServiceTest {
         @Test
         @DisplayName("привязанное пригодное подключение — тулы с полными спеками")
         void returnsToolsOfBoundConnection() {
-            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID);
+            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID);
 
             assertEquals(List.of("get_tasks", "upload_file", "download_file"), List.copyOf(tools.keySet()));
         }
@@ -156,7 +148,7 @@ class AgentToolCatalogServiceTest {
                             "upload_file", AccessDecision.allow(null),
                             "download_file", AccessDecision.allow(null)));
 
-            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID);
+            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID);
 
             assertFalse(tools.containsKey("get_tasks"));
             assertTrue(tools.containsKey("upload_file"));
@@ -167,56 +159,49 @@ class AgentToolCatalogServiceTest {
         void requirementHidesTool() {
             when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("mcp"));
 
-            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID);
+            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID);
 
             assertTrue(tools.containsKey("get_tasks"));
             assertFalse(tools.containsKey("upload_file"));
         }
 
         @Test
-        @DisplayName("не привязанное к агенту подключение — 404")
-        void unboundIsNotFound() {
-            when(agentConnectionRepository.findActiveBinding(AGENT_ID, CONNECTION_ID))
-                    .thenReturn(Optional.empty());
+        @DisplayName("ошибка лестницы доступа (404) пробрасывается")
+        void notFoundPropagates() {
+            org.mockito.Mockito.doThrow(new NotFoundStatusException("Connection not found: " + CONNECTION_ID))
+                    .when(connectionAccess).requireAccessible(AGENT_ID, CONNECTION_ID, "mcp");
 
             assertThrows(NotFoundStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID));
+                    () -> service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID));
         }
 
         @Test
-        @DisplayName("чужое подключение — 404")
-        void foreignConnectionIsNotFound() {
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.empty());
-
-            assertThrows(NotFoundStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID));
-        }
-
-        @Test
-        @DisplayName("выключенное или неавторизованное подключение — 403")
-        void unusableIsForbidden() {
-            connection.setEnabled(false);
+        @DisplayName("ошибка лестницы доступа (403) пробрасывается")
+        void forbiddenPropagates() {
+            org.mockito.Mockito.doThrow(
+                            new ForbiddenStatusException("Connection is not available: disabled or not authorized"))
+                    .when(connectionAccess).requireAccessible(AGENT_ID, CONNECTION_ID, "mcp");
 
             assertThrows(ForbiddenStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "mcp", CONNECTION_ID));
+                    () -> service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID));
         }
 
         @Test
-        @DisplayName("код коннектора не совпадает с подключением — 400")
-        void connectorCodeMismatchIsBadRequest() {
-            when(connectorRepository.findById("telegram")).thenReturn(Optional.of(
-                    Connector.builder().code("telegram").definitionBinding(DefinitionBinding.STATIC).build()));
+        @DisplayName("ошибка лестницы доступа (400) пробрасывается")
+        void mismatchPropagates() {
+            org.mockito.Mockito.doThrow(
+                            new BadRequestStatusException("Connection does not belong to connector 'mcp'"))
+                    .when(connectionAccess).requireAccessible(AGENT_ID, CONNECTION_ID, "mcp");
 
             assertThrows(BadRequestStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "telegram", CONNECTION_ID));
+                    () -> service.toolsForConnector(AGENT_ID, "mcp", CONNECTION_ID));
         }
 
         @Test
         @DisplayName("DYNAMIC без connectionId — 400")
         void dynamicWithoutConnectionId() {
             assertThrows(BadRequestStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "mcp", null));
+                    () -> service.toolsForConnector(AGENT_ID, "mcp", null));
         }
 
         @Test
@@ -226,15 +211,13 @@ class AgentToolCatalogServiceTest {
             connector = Connector.builder().code("time").definitionBinding(DefinitionBinding.STATIC).build();
             Connection time = conn(timeId, "time", "time");
             when(connectorRepository.findById("time")).thenReturn(Optional.of(connector));
-            when(connectionRepository.findActiveBoundToAgent(AGENT_ID)).thenReturn(List.of(time));
-            when(agentConnectionRepository.findActiveBinding(AGENT_ID, timeId))
-                    .thenReturn(Optional.of(binding(timeId)));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(time));
             when(toolDefinitionService.getTools(eq(time), eq(ConnectorEnvFactory.listing(timeId)),
                     eq(ToolAudience.MODEL))).thenReturn(Map.of("schedule", spec("schedule", null)));
             when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(timeId), eq(PolicyKind.TOOL), anyCollection()))
                     .thenAnswer(inv -> allowAll(inv.getArgument(3)));
 
-            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, USER_ID, "time", null);
+            Map<String, ConnectorToolSpec> tools = service.toolsForConnector(AGENT_ID, "time", null);
 
             assertEquals(Set.of("schedule"), tools.keySet());
         }
@@ -244,12 +227,12 @@ class AgentToolCatalogServiceTest {
         void staticWithoutConnectionIdTwoBindings() {
             connector = Connector.builder().code("time").definitionBinding(DefinitionBinding.STATIC).build();
             when(connectorRepository.findById("time")).thenReturn(Optional.of(connector));
-            when(connectionRepository.findActiveBoundToAgent(AGENT_ID)).thenReturn(List.of(
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(
                     conn(UUID.randomUUID(), "time", "time_a"),
                     conn(UUID.randomUUID(), "time", "time_b")));
 
             assertThrows(BadRequestStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "time", null));
+                    () -> service.toolsForConnector(AGENT_ID, "time", null));
         }
 
         @Test
@@ -257,10 +240,10 @@ class AgentToolCatalogServiceTest {
         void staticWithoutConnectionIdNoBindings() {
             connector = Connector.builder().code("time").definitionBinding(DefinitionBinding.STATIC).build();
             when(connectorRepository.findById("time")).thenReturn(Optional.of(connector));
-            when(connectionRepository.findActiveBoundToAgent(AGENT_ID)).thenReturn(List.of());
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of());
 
             assertThrows(NotFoundStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "time", null));
+                    () -> service.toolsForConnector(AGENT_ID, "time", null));
         }
 
         @Test
@@ -271,9 +254,9 @@ class AgentToolCatalogServiceTest {
                     Connector.builder().code("channel").definitionBinding(null).build()));
 
             assertThrows(NotFoundStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "nope", null));
+                    () -> service.toolsForConnector(AGENT_ID, "nope", null));
             assertThrows(BadRequestStatusException.class,
-                    () -> service.toolsForConnector(AGENT_ID, USER_ID, "channel", null));
+                    () -> service.toolsForConnector(AGENT_ID, "channel", null));
         }
     }
 
@@ -296,11 +279,8 @@ class AgentToolCatalogServiceTest {
             externalTools.put("schedule", spec("schedule", null));
             externalTools.put("get_tasks", spec("get_tasks", null));
 
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    binding(CONNECTION_ID), binding(external.getId())));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(internal, external));
             when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("time", "mcp"));
-            when(connectionRepository.findByIdInNotDeleted(List.of(CONNECTION_ID, external.getId())))
-                    .thenReturn(List.of(internal, external));
             when(toolDefinitionService.getTools(eq(internal), eq(ConnectorEnvFactory.listing(CONNECTION_ID)),
                     eq(ToolAudience.MODEL))).thenReturn(internalTools);
             when(toolDefinitionService.getTools(eq(external), eq(ConnectorEnvFactory.listing(external.getId())),
@@ -326,33 +306,28 @@ class AgentToolCatalogServiceTest {
             assertEquals("time", time.connectorCode());
             assertEquals("time", time.fullCode());
             assertEquals("schedule", time.name());
-            assertEquals("time.schedule", time.displayName());
+            assertEquals("time__schedule", time.llmName());
             assertEquals("Describes schedule", time.description());
             assertEquals(List.of("text", "when"), time.params());
             assertEquals(List.of("text"), time.inputSchema().required());
         }
 
         @Test
-        @DisplayName("внешний коннектор получает namespace fullCode, одинаковые имена различимы")
-        void namespacesAndDuplicateDisplayNames() {
-            externalTools.put("schedule", spec("schedule", null));
-
+        @DisplayName("внешний коннектор получает namespace fullCode, имена как у воркера и MCP")
+        void namespacesAndLlmNames() {
             List<AgentToolResponse> tools = service.availableTools(AGENT_ID);
 
-            assertEquals(List.of("time.schedule", "mcp_context7.schedule", "mcp_context7.get_tasks"),
-                    tools.stream().map(AgentToolResponse::displayName).toList());
+            assertEquals(List.of("time__schedule", "mcp_context7__schedule", "mcp_context7__get_tasks"),
+                    tools.stream().map(AgentToolResponse::llmName).toList());
         }
 
         @Test
-        @DisplayName("одинаковый namespace — второй displayName получает суффикс _2")
+        @DisplayName("одинаковый namespace — второй llmName получает суффикс _2")
         void sameNamespaceGetsSuffix() {
             UUID secondId = UUID.randomUUID();
             Connection second = conn(secondId, "time", "time");
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
-                    binding(CONNECTION_ID), binding(secondId)));
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of(internal, second));
             when(connectionRepository.findActiveBoundConnectorCodes(AGENT_ID)).thenReturn(Set.of("time"));
-            when(connectionRepository.findByIdInNotDeleted(List.of(CONNECTION_ID, secondId)))
-                    .thenReturn(List.of(internal, second));
             when(toolDefinitionService.getTools(eq(second), eq(ConnectorEnvFactory.listing(secondId)),
                     eq(ToolAudience.MODEL))).thenReturn(internalTools);
             when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(secondId), eq(PolicyKind.TOOL), anyCollection()))
@@ -360,10 +335,19 @@ class AgentToolCatalogServiceTest {
 
             List<AgentToolResponse> tools = service.availableTools(AGENT_ID);
 
-            assertEquals(List.of("time.schedule", "time.schedule_2"),
-                    tools.stream().map(AgentToolResponse::displayName).toList());
+            assertEquals(List.of("time__schedule", "time__schedule_2"),
+                    tools.stream().map(AgentToolResponse::llmName).toList());
             assertEquals(List.of(CONNECTION_ID, secondId),
                     tools.stream().map(AgentToolResponse::connectionId).toList());
+        }
+
+        @Test
+        @DisplayName("имя с точкой санитизируется по компонентам")
+        void dottedToolNameIsSanitized() {
+            externalTools.clear();
+            externalTools.put("get.docs", spec("get.docs", null));
+
+            assertEquals("mcp_context7__get_docs", service.availableTools(AGENT_ID).get(1).llmName());
         }
 
         @Test
@@ -380,18 +364,16 @@ class AgentToolCatalogServiceTest {
         }
 
         @Test
-        @DisplayName("выключенное и неавторизованное подключения не попадают в каталог")
-        void unusableConnectionsAreSkipped() {
-            external.setAuthStatus(ConnectionAuthStatus.AUTH_EXPIRED);
-            internal.setEnabled(false);
-
-            assertTrue(service.availableTools(AGENT_ID).isEmpty());
+        @DisplayName("список строит лестница доступа: пригодные привязки агента")
+        void usesUsableBindings() {
+            assertFalse(service.availableTools(AGENT_ID).isEmpty());
+            org.mockito.Mockito.verify(connectionAccess).listUsable(AGENT_ID);
         }
 
         @Test
-        @DisplayName("нет привязок — пустой список")
+        @DisplayName("нет пригодных привязок — пустой список")
         void noBindings() {
-            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of());
+            when(connectionAccess.listUsable(AGENT_ID)).thenReturn(List.of());
 
             assertTrue(service.availableTools(AGENT_ID).isEmpty());
         }

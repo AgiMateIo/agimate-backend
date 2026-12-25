@@ -18,7 +18,8 @@ public record AgentTriggerResponse(
         @Schema(description = "Trigger name")
         String name,
 
-        @Schema(description = "Display name {namespace}.{name}", example = "telegram.message_received")
+        @Schema(description = "Qualified trigger label for display ({namespace}.{name}); triggers are not "
+                + "LLM function names", example = "telegram_my_bot.message_received")
         String displayName
 ) {
 }

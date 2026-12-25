@@ -20,8 +20,10 @@ public record AgentToolResponse(
         @Schema(description = "Bare tool name for POST /agent/tool/call")
         String name,
 
-        @Schema(description = "LLM-facing display name {namespace}.{name}", example = "time.schedule")
-        String displayName,
+        @Schema(description = "LLM-facing tool name, the same string the worker run context and the MCP "
+                + "catalog expose: {namespace}__{name} over [A-Za-z0-9_-], at most 64 chars; a collision "
+                + "gets a numeric suffix", example = "time__schedule")
+        String llmName,
 
         @Schema(description = "Tool description")
         String description,

@@ -188,7 +188,7 @@ class McpServiceTest {
             // The call would resolve and execute if the gate were absent — that is what makes the
             // no-interaction check below meaningful.
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(Duration.class), any(), any()))
                     .thenReturn(new CallOutcome.Completed(new ToolResult("ext-1", "telegram", "{}", null)));
             when(userActivityService.isSuspended(USER_ID)).thenReturn(true);
 
@@ -263,7 +263,7 @@ class McpServiceTest {
         @DisplayName("успех → content с выводом; structuredContent только при outputSchema")
         void success() {
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(Duration.class), any(), any()))
                     .thenReturn(new CallOutcome.Completed(new ToolResult("ext-1", "telegram", "{\"ok\":true}", null)));
 
             ToolCallResult result = (ToolCallResult) call("tools/call",
@@ -278,7 +278,7 @@ class McpServiceTest {
         @DisplayName("тул с outputSchema → structuredContent разобран")
         void structuredOutput() {
             catalogWith(spec(JsonSchema.any(null)));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(Duration.class), any(), any()))
                     .thenReturn(new CallOutcome.Completed(new ToolResult("ext-1", "telegram", "{\"messageId\":7}", null)));
 
             ToolCallResult result = (ToolCallResult) call("tools/call",
@@ -292,7 +292,7 @@ class McpServiceTest {
         @DisplayName("ошибка тула → isError, а не транспортная ошибка")
         void toolFailureIsResult() {
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(Duration.class), any(), any()))
                     .thenReturn(new CallOutcome.Completed(new ToolResult("ext-1", "telegram", null, "chat not found")));
 
             ToolCallResult result = (ToolCallResult) call("tools/call",
@@ -513,8 +513,8 @@ class McpServiceTest {
         @DisplayName("клиент без капабилити на таймауте получает isError, а не таск")
         void withoutCapabilityKeepsTheOldTimeout() {
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), eq(Duration.ofSeconds(60)),
-                    eq(ToolCallInitiator.AGENT)))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), eq(Duration.ofSeconds(60)),
+                    eq(ToolCallInitiator.AGENT), any()))
                     .thenReturn(new CallOutcome.StillRunning(pending));
 
             ToolCallResult result = (ToolCallResult) call("tools/call",
@@ -529,7 +529,7 @@ class McpServiceTest {
         @DisplayName("объявивший капабилити после grace получает CreateTaskResult")
         void slowCapableCallBecomesTask() {
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), eq(Duration.ofSeconds(10)), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), eq(Duration.ofSeconds(10)), any(), any()))
                     .thenReturn(new CallOutcome.StillRunning(pending));
             ToolCallLog detached = task(null, null);
             when(toolCallLogService.detach(AGENT_ID, "ext-1")).thenReturn(detached);
@@ -547,7 +547,7 @@ class McpServiceTest {
         @DisplayName("тул успел на границе grace: гонку выиграл результат, таска нет")
         void graceRaceHandsBackThePlainResult() {
             catalogWith(spec(null));
-            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(), any(Duration.class), any()))
+            when(agentToolCallService.callAsAgent(eq(AGENT_ID), any(), any(), any(), any(Duration.class), any(), any()))
                     .thenReturn(new CallOutcome.StillRunning(pending));
             ToolCallLog finished = ToolCallLog.builder()
                     .id(pending.getId()).agentId(AGENT_ID).externalId("ext-1")

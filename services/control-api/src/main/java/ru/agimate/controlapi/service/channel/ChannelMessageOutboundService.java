@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import ru.agimate.common.rest.error.NotFoundStatusException;
+import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import ru.agimate.controlapi.controller.agent.dto.ToolCallRequest;
 import ru.agimate.controlapi.service.tool.AgentToolCallService;
 import ru.agimate.controlapi.database.entities.Channel;
@@ -131,7 +132,7 @@ public class ChannelMessageOutboundService {
         int failed = 0;
         for (ToolCallRequest request : requests) {
             try {
-                agentToolCallService.processToolCall(channel.getAgentId(), request);
+                agentToolCallService.processToolCall(channel.getAgentId(), request, ToolAudience.ALL);
             } catch (RuntimeException e) {
                 failed++;
                 if (firstFailure == null) {

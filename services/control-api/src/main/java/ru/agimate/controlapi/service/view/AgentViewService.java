@@ -144,8 +144,9 @@ public class AgentViewService {
             throw new ForbiddenStatusException("Tool '" + request.name() + "' is not callable from a view");
         }
 
-        return switch (agentToolCallService.callAsAgent(agent.getId(), entry.connectorCode(),
-                entry.connectionId(), entry.toolName(), request.arguments(), CALL_TIMEOUT, ToolCallInitiator.VIEW)) {
+        return switch (agentToolCallService.callAsAgent(agent.getId(),
+                entry.connectionId(), entry.toolName(), request.arguments(), CALL_TIMEOUT, ToolCallInitiator.VIEW,
+                ToolAudience.VIEW)) {
             case AgentToolCallService.CallOutcome.Refused(var message) -> ViewToolCallResponse.of(ViewCallResult.error(message));
             case AgentToolCallService.CallOutcome.Completed(var result) -> ViewToolCallResponse.of(toViewResult(entry, result));
             case AgentToolCallService.CallOutcome.StillRunning(var ignored) -> ViewToolCallResponse.of(ViewCallResult.error(

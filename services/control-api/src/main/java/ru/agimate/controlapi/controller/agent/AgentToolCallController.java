@@ -32,8 +32,10 @@ public class AgentToolCallController {
     private final AgentToolCallService agentToolCallService;
 
     @Operation(
-            summary = "Check tool_call permission",
-            description = "Checks if a tool use request is authorized without pushing it to the app",
+            summary = "Check tool_call permission (LOOPBACK only)",
+            description = "LOOPBACK connectors only (the calling agent executes the tool itself). Checks whether a "
+                    + "tool use is authorized without executing or pushing it; any other connector answers 400. "
+                    + "Use GET /agent/tool/result/{toolCallId} to poll and POST /agent/tool/result to report.",
             security = @SecurityRequirement(name = "ApiKey")
     )
     @PostMapping("/check")
@@ -47,8 +49,12 @@ public class AgentToolCallController {
     }
 
     @Operation(
-            summary = "Push tool_call to app",
-            description = "Sends a tool call to a specific app via Centrifugo",
+            summary = "Call a tool",
+            description = "Calls a tool of a connection bound to the agent: connectionId is required, name is the bare "
+                    + "tool name from GET /agent/tools/, connectorCode when present must match the connection's code. "
+                    + "Synchronous validation (404 unbound/foreign connection, 403 disabled or unauthorized, 400 bad "
+                    + "request, 409 id reused for a different call); execution is always async — poll "
+                    + "GET /agent/tool/result/{toolCallId}.",
             security = @SecurityRequirement(name = "ApiKey")
     )
     @PostMapping("/call")
@@ -96,8 +102,8 @@ public class AgentToolCallController {
     }
 
     @Operation(
-            summary = "Save tool_call result",
-            description = "Saves the result of a tool use execution. Only allowed for tool uses with ALLOW permission decision.",
+            summary = "Save tool_call result (LOOPBACK only)",
+            description = "Saves the result of a tool use execution for a LOOPBACK connector call with ALLOW permission.",
             security = @SecurityRequirement(name = "ApiKey")
     )
     @ApiResponses({

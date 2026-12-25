@@ -262,8 +262,9 @@ class AgentViewServiceTest {
         void completedCall() {
             tool(CONNECTION_ID, "mcp", "show", new ToolUi(VIEW, List.of("app")));
             ToolResult result = new ToolResult("x", "mcp", "raw", null);
-            when(agentToolCallService.callAsAgent(AGENT_ID, "mcp", CONNECTION_ID, "show",
-                    Map.of("location", "Tokyo"), java.time.Duration.ofSeconds(30), ToolCallInitiator.VIEW))
+            when(agentToolCallService.callAsAgent(AGENT_ID, CONNECTION_ID, "show",
+                    Map.of("location", "Tokyo"), java.time.Duration.ofSeconds(30), ToolCallInitiator.VIEW,
+                    ru.agimate.controlapi.connectors.core.dto.ToolAudience.VIEW))
                     .thenReturn(new CallOutcome.Completed(result));
             when(viewProvider.toViewResult("raw")).thenReturn(new ViewCallResult(List.of(), Map.of("temp", 12), false));
 

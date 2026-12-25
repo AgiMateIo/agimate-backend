@@ -91,14 +91,14 @@ class ToolRegistryTest {
         @Test
         @DisplayName("коллизия санитизированных имён получает суффикс, оба тула резолвятся в свои бэкенды")
         void collisionSuffixed() {
-            // ns.a.b и (ns.a)+(b) санитизируются в одно имя ns__a__b.
+            // a.b и a_b в одном namespace санитизируются в одно имя ns__a_b.
             ToolRegistry reg = ToolRegistry.build(List.of(
                     spec("a.b", "first", "ns", "conn-1", null),
-                    spec("b", "second", "ns.a", "conn-2", null)));
+                    spec("a_b", "second", "ns", "conn-2", null)));
 
-            assertEquals(List.of("ns__a__b", "ns__a__b_2"), reg.names());
-            assertEquals("first", reg.resolve("ns__a__b").connectorCode());
-            assertEquals("second", reg.resolve("ns__a__b_2").connectorCode());
+            assertEquals(List.of("ns__a_b", "ns__a_b_2"), reg.names());
+            assertEquals("first", reg.resolve("ns__a_b").connectorCode());
+            assertEquals("second", reg.resolve("ns__a_b_2").connectorCode());
         }
 
         @Test

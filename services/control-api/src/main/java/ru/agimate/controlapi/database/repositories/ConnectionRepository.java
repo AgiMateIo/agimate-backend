@@ -76,14 +76,51 @@ public interface ConnectionRepository extends JpaRepository<Connection, UUID> {
 
     Optional<Connection> findByAppIdAndDeletedAtIsNull(UUID appId);
 
+    /**
+     * Every active binding of an agent whose connection is not deleted and belongs to the agent's
+     * user, in binding order. Enabled/authorised are left to {@link Connection#isUsable()}. The
+     * ownership predicate lives in the query, so no caller can forget it.
+     */
+    @Query("""
+            SELECT c FROM Connection c, AgentConnection ac, Agent a
+            WHERE ac.connectionId = c.id
+              AND ac.agentId = :agentId
+              AND ac.deletedAt IS NULL
+              AND c.deletedAt IS NULL
+              AND a.id = ac.agentId
+              AND c.userId = a.userId
+            ORDER BY ac.createdAt, ac.id
+            """)
+    List<Connection> findBoundToAgent(@Param("agentId") UUID agentId);
+
+    /**
+     * One active binding of an agent: the connection belongs to the agent's user, is not deleted and
+     * is bound to the agent. Enabled/authorised are left to the caller — 404 for an empty result,
+     * 403 for a bound but unusable connection.
+     */
+    @Query("""
+            SELECT c FROM Connection c, AgentConnection ac, Agent a
+            WHERE c.id = :connectionId
+              AND ac.connectionId = c.id
+              AND ac.agentId = :agentId
+              AND ac.deletedAt IS NULL
+              AND c.deletedAt IS NULL
+              AND a.id = ac.agentId
+              AND c.userId = a.userId
+            """)
+    Optional<Connection> findActiveBoundConnection(@Param("agentId") UUID agentId,
+                                                   @Param("connectionId") UUID connectionId);
+
     /** Active instances bound to an agent through {@code agent_connections} (the availability gate). */
     @Query("""
-            SELECT c FROM Connection c, AgentConnection ac
+            SELECT c FROM Connection c, AgentConnection ac, Agent a
             WHERE ac.connectionId = c.id
               AND ac.agentId = :agentId
               AND ac.deletedAt IS NULL
               AND c.deletedAt IS NULL
               AND c.enabled = true
+              AND a.id = ac.agentId
+              AND c.userId = a.userId
             ORDER BY c.connectorCode, c.createdAt
             """)
     List<Connection> findActiveBoundToAgent(@Param("agentId") UUID agentId);
@@ -95,12 +132,14 @@ public interface ConnectionRepository extends JpaRepository<Connection, UUID> {
      * refuses a tool answers the same question.
      */
     @Query("""
-            SELECT DISTINCT c.connectorCode FROM Connection c, AgentConnection ac
+            SELECT DISTINCT c.connectorCode FROM Connection c, AgentConnection ac, Agent a
             WHERE ac.connectionId = c.id
               AND ac.agentId = :agentId
               AND ac.deletedAt IS NULL
               AND c.deletedAt IS NULL
               AND c.enabled = true
+              AND a.id = ac.agentId
+              AND c.userId = a.userId
             """)
     Set<String> findActiveBoundConnectorCodes(@Param("agentId") UUID agentId);
 

@@ -7,39 +7,60 @@ import java.util.regex.Pattern;
  * The one rule for a tool's LLM-facing name, shared by control-api (which computes
  * {@code ConnectorToolSpec.llm_name}) and the worker (which falls back to it against an older
  * control-api). The same name must stand in the run's tool listing, in {@code load_tools}
- * arguments and in the turn ledger — a one-character drift between the two sides would break the
- * history match, so the code is shared rather than the description of it.
+ * arguments, in the MCP catalog and in the agent REST catalog — a one-character drift between
+ * any two of them would break the history match and leave an agent unable to address its tools.
  */
 public final class ToolNames {
 
     private static final Pattern UNSAFE_NAME_CHAR = Pattern.compile("[^A-Za-z0-9_-]");
+    private static final int MAX_NAME_LENGTH = 64;
 
     private ToolNames() {
     }
 
     /**
-     * Make {@code {namespace}.{name}} safe for the OpenAI function-calling name field. Dots become
-     * {@code __} so a namespaced name ({@code board.get_tasks}) does not collide with an underscored
-     * one ({@code board_get_tasks}); any remaining unsafe character maps to {@code _}.
+     * The LLM-facing name: {@code {namespace}__{name}} over {@code [A-Za-z0-9_-]}, at most 64
+     * characters. A blank namespace falls back to the connector code; dots and other unsafe
+     * characters inside a component become {@code _} (components are joined by exactly two
+     * underscores). A long name keeps a deterministic hash tail; a collision against
+     * {@code taken} gets a numeric suffix — the later duplicate, walk order preserved.
      */
-    public static String sanitize(String fullName) {
-        return UNSAFE_NAME_CHAR.matcher(fullName.replace(".", "__")).replaceAll("_");
+    public static String llmName(String namespace, String connectorCode, String name, Set<String> taken) {
+        String ns = namespace == null || namespace.isBlank() ? connectorCode : namespace;
+        String base = component(ns) + "__" + component(name);
+        String candidate = cap(base);
+        int n = 2;
+        while (taken.contains(candidate)) {
+            candidate = cap(base + "_" + n);
+            n++;
+        }
+        return candidate;
     }
 
     /**
-     * Sanitizing can collide ({@code ns.a.b} vs namespace {@code ns.a} + tool {@code b} both give
-     * {@code ns__a__b}); a silent overwrite would dispatch one tool into another's backend. The
-     * later duplicate gets a numeric suffix — deterministic as long as both sides walk the specs in
-     * the backend's order.
+     * Make a human-readable qualified label unique: the later duplicate gets a numeric suffix —
+     * deterministic as long as both sides walk the labels in the same order.
      */
-    public static String unique(Set<String> taken, String sanitized) {
-        if (!taken.contains(sanitized)) {
-            return sanitized;
+    public static String unique(Set<String> taken, String label) {
+        if (!taken.contains(label)) {
+            return label;
         }
         int n = 2;
-        while (taken.contains(sanitized + "_" + n)) {
+        while (taken.contains(label + "_" + n)) {
             n++;
         }
-        return sanitized + "_" + n;
+        return label + "_" + n;
+    }
+
+    private static String component(String value) {
+        return UNSAFE_NAME_CHAR.matcher(value == null ? "" : value).replaceAll("_");
+    }
+
+    private static String cap(String name) {
+        if (name.length() <= MAX_NAME_LENGTH) {
+            return name;
+        }
+        String tail = Integer.toHexString(name.hashCode());
+        return name.substring(0, MAX_NAME_LENGTH - tail.length() - 1) + "_" + tail;
     }
 }

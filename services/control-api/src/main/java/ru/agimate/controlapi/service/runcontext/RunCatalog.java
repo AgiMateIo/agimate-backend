@@ -1,6 +1,7 @@
 package ru.agimate.controlapi.service.runcontext;
 
 import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
+import ru.agimate.controlapi.service.connection.ConnectionNamespaces;
 import ru.agimate.controlapi.service.tool.ToolDefinitionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,7 +13,6 @@ import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
-import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.ToolAvailability;
 import ru.agimate.controlapi.connectors.core.ToolProvider;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
@@ -380,14 +380,13 @@ public class RunCatalog {
             Map<String, ConnectorToolSpec> specs = sessionOnly && !ownSession
                     ? Map.of()
                     : toolDefinitionService.getTools(connection, listingEnv, ToolAudience.MODEL);
-            String namespace = namespaceOf(connection);
+            String namespace = ConnectionNamespaces.of(connectorRegistry, connection);
             Disclosure connectorAxis = connector.getDisclosure() != null ? connector.getDisclosure() : Disclosure.EAGER;
             specs.forEach((name, spec) -> {
                 if (!ToolAvailability.visible(spec, boundConnectorCodes)) {
                     return;
                 }
-                String llmName = ToolNames.unique(llmNames, ToolNames.sanitize(
-                        (namespace.isBlank() ? connection.getConnectorCode() : namespace) + "." + name));
+                String llmName = ToolNames.llmName(namespace, connection.getConnectorCode(), name, llmNames);
                 llmNames.add(llmName);
                 Disclosure axis = spec.disclosure() != null ? spec.disclosure() : connectorAxis;
                 tools.add(new RunTool(spec, connection.getConnectorCode(), connection.getId().toString(),
@@ -395,19 +394,6 @@ public class RunCatalog {
             });
         }
         return tools;
-    }
-
-    /**
-     * The instance's namespace for the LLM-facing tool name ({@code {namespace}.{name}}): external
-     * instances → {@code full_code}; internal mode rows → {@code connector_code}. «Internal vs
-     * external» is knowledge of the registry (the handler's type), not a field on the connection.
-     */
-    private String namespaceOf(Connection connection) {
-        boolean internal = connectorRegistry.findHandler(connection.getConnectorCode())
-                .map(InternalConnectorHandler.class::isInstance)
-                .orElse(false);
-        String ns = internal ? connection.getConnectorCode() : connection.getFullCode();
-        return ns == null ? "" : ns;
     }
 
     private static UUID tryParseUuid(String value) {

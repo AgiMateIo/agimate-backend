@@ -35,11 +35,11 @@ class AgentToolsControllerTest {
     private AgentToolsController controller;
 
     @Test
-    @DisplayName("getTools передаёт agentId, userId, connectorCode и connectionId в agent-scoped каталог")
+    @DisplayName("getTools передаёт agentId, connectorCode и connectionId в agent-scoped каталог")
     void getToolsIsAgentScoped() {
         UUID connectionId = UUID.randomUUID();
         ConnectorToolSpec spec = new ConnectorToolSpec("get_tasks", null, null, null, null, null, null, null);
-        when(catalogService.toolsForConnector(AGENT_ID, USER_ID, "board", connectionId))
+        when(catalogService.toolsForConnector(AGENT_ID, "board", connectionId))
                 .thenReturn(Map.of("get_tasks", spec));
 
         SuccessResponse<Map<String, ConnectorToolSpec>> response =
