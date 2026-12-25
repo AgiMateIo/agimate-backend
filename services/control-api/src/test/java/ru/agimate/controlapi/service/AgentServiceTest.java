@@ -18,14 +18,19 @@ import ru.agimate.common.rest.error.ValidationErrorStatusException;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
+import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
+import ru.agimate.controlapi.connectors.core.TriggerProvider;
+import ru.agimate.controlapi.connectors.core.dto.TriggerSpec;
 import ru.agimate.controlapi.connectors.core.dto.ConnectorToolSpec;
 import ru.agimate.controlapi.connectors.core.dto.JsonSchema;
 import ru.agimate.controlapi.connectors.core.dto.ToolAudience;
 import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
+import ru.agimate.controlapi.controller.agent.dto.AgentTriggerResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentResponse;
 import ru.agimate.controlapi.database.entities.AgentConnection;
 import ru.agimate.controlapi.database.entities.AgentPreset;
 import ru.agimate.controlapi.database.entities.Connection;
+import ru.agimate.controlapi.database.entities.ConnectionTrigger;
 import ru.agimate.controlapi.database.entities.Connector;
 import ru.agimate.controlapi.database.enums.DefinitionBinding;
 import ru.agimate.controlapi.database.enums.PolicyKind;
@@ -33,6 +38,7 @@ import ru.agimate.controlapi.database.repositories.AgentConnectionRepository;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AppRepository;
 import ru.agimate.controlapi.database.repositories.ConnectionRepository;
+import ru.agimate.controlapi.database.repositories.ConnectionTriggerRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import ru.agimate.controlapi.database.enums.ContentLanguage;
 import ru.agimate.controlapi.service.seed.ContentLanguageResolver;
@@ -66,6 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -116,6 +123,10 @@ class AgentServiceTest {
     private ConnectorRepository connectorRepository;
     @Mock
     private AgentToolCatalogService agentToolCatalogService;
+    @Mock
+    private ConnectorRegistry connectorRegistry;
+    @Mock
+    private ConnectionTriggerRepository connectionTriggerRepository;
     @Mock
     private ConnectionAccessEvaluator accessEvaluator;
     /** Настоящий, не мок: гард адреса — часть проверяемого здесь поведения, и он ничего не стоит. */
@@ -460,6 +471,85 @@ class AgentServiceTest {
             assertThrows(ForbiddenStatusException.class,
                     () -> service.switchLlmSource(AGENT_ID, USER_ID, LlmSource.BYOK));
             verify(agentRepository, never()).save(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("getAvailableTriggers — каталог триггеров по подключениям")
+    class AvailableTriggers {
+
+        private static final UUID TELEGRAM_ID = UUID.randomUUID();
+        private static final UUID DYNAMIC_ID = UUID.randomUUID();
+
+        private Connection telegram() {
+            return Connection.builder().id(TELEGRAM_ID).connectorCode("telegram").fullCode("telegram_my_bot")
+                    .userId(USER_ID).enabled(true).build();
+        }
+
+        private void staticConnector(Connection connection, String... names) {
+            Map<String, TriggerSpec> specs = new java.util.LinkedHashMap<>();
+            for (String name : names) {
+                specs.put(name, new TriggerSpec("desc", List.of()));
+            }
+            when(connectorRepository.findById("telegram")).thenReturn(Optional.of(Connector.builder()
+                    .code("telegram").definitionBinding(DefinitionBinding.STATIC).build()));
+            TriggerProvider provider = () -> specs;
+            when(connectorRegistry.findCapability("telegram", TriggerProvider.class))
+                    .thenReturn(Optional.of(provider));
+            when(connectionRepository.findByIdNotDeleted(TELEGRAM_ID)).thenReturn(Optional.of(connection));
+            when(connectorRegistry.findHandler("telegram")).thenReturn(Optional.empty());
+        }
+
+        @Test
+        @DisplayName("ALLOW-триггеры видны с displayName, DENY скрыт")
+        void listsAllowedTriggersPerConnection() {
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(TELEGRAM_ID).build()));
+            staticConnector(telegram(), "message_received", "button_pressed");
+            when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(TELEGRAM_ID), eq(PolicyKind.TRIGGER), anyCollection()))
+                    .thenReturn(Map.of(
+                            "message_received", AccessDecision.allow(null),
+                            "button_pressed", AccessDecision.deny("DENY")));
+
+            List<AgentTriggerResponse> triggers = service.getAvailableTriggers(AGENT_ID);
+
+            assertEquals(List.of(new AgentTriggerResponse(TELEGRAM_ID, "telegram", "telegram_my_bot",
+                    "message_received", "telegram_my_bot.message_received")), triggers);
+        }
+
+        @Test
+        @DisplayName("выключенное подключение не попадает в каталог триггеров")
+        void disabledConnectionIsSkipped() {
+            Connection disabled = telegram();
+            disabled.setEnabled(false);
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(TELEGRAM_ID).build()));
+            staticConnector(disabled, "message_received");
+
+            assertTrue(service.getAvailableTriggers(AGENT_ID).isEmpty());
+        }
+
+        @Test
+        @DisplayName("DYNAMIC-триггеры берутся из connection_triggers")
+        void dynamicTriggersComeFromConnectionTriggers() {
+            Connection dynamic = Connection.builder().id(DYNAMIC_ID).connectorCode("mcp").fullCode("mcp_ctx")
+                    .userId(USER_ID).enabled(true).build();
+            when(agentConnectionRepository.findActiveByAgentId(AGENT_ID)).thenReturn(List.of(
+                    AgentConnection.builder().agentId(AGENT_ID).connectionId(DYNAMIC_ID).build()));
+            when(connectionRepository.findByIdNotDeleted(DYNAMIC_ID)).thenReturn(Optional.of(dynamic));
+            when(connectorRepository.findById("mcp")).thenReturn(Optional.of(Connector.builder()
+                    .code("mcp").definitionBinding(DefinitionBinding.DYNAMIC).build()));
+            when(connectionTriggerRepository.findActiveByConnectionId(DYNAMIC_ID)).thenReturn(List.of(
+                    ConnectionTrigger.builder().connectionId(DYNAMIC_ID).name("item_created").build()));
+            when(connectorRegistry.findHandler("mcp")).thenReturn(Optional.empty());
+            when(accessEvaluator.evaluateAll(eq(AGENT_ID), eq(DYNAMIC_ID), eq(PolicyKind.TRIGGER), anyCollection()))
+                    .thenReturn(Map.of("item_created", AccessDecision.allow(null)));
+
+            List<AgentTriggerResponse> triggers = service.getAvailableTriggers(AGENT_ID);
+
+            assertEquals(1, triggers.size());
+            assertEquals("item_created", triggers.get(0).name());
+            assertEquals("mcp_ctx.item_created", triggers.get(0).displayName());
         }
     }
 

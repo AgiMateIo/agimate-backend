@@ -12,12 +12,16 @@ import ru.agimate.common.rest.error.BadRequestStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
 import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.rest.error.ValidationErrorStatusException;
+import ru.agimate.agentworker.ToolNames;
+import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorRegistry;
+import ru.agimate.controlapi.connectors.core.InternalConnectorHandler;
 import ru.agimate.controlapi.connectors.core.TriggerProvider;
 import ru.agimate.controlapi.controller.agent.dto.AgentConfigResponse;
 import ru.agimate.controlapi.controller.agent.dto.AgentContextResponse;
 import ru.agimate.controlapi.controller.agent.dto.AgentToolResponse;
+import ru.agimate.controlapi.controller.agent.dto.AgentTriggerResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgentSkillSummary;
 import ru.agimate.controlapi.controller.manage.dto.CreateAgentRequest;
@@ -218,6 +222,47 @@ public class AgentService {
     public List<AgentToolResponse> getAvailableTools(UUID agentId) {
         findById(agentId);
         return agentToolCatalogService.availableTools(agentId);
+    }
+
+    /** Triggers of the agent's bindings with ownership per connection, minus what ABAC denies. */
+    public List<AgentTriggerResponse> getAvailableTriggers(UUID agentId) {
+        Agent agent = findById(agentId);
+        Set<String> takenDisplayNames = new HashSet<>();
+        List<AgentTriggerResponse> result = new ArrayList<>();
+        for (AgentConnection binding : agentConnectionRepository.findActiveByAgentId(agent.getId())) {
+            Connection connection = connectionRepository.findByIdNotDeleted(binding.getConnectionId()).orElse(null);
+            if (connection == null || !connection.isUsable()) {
+                continue;
+            }
+            Connector connector = connectorRepository.findById(connection.getConnectorCode()).orElse(null);
+            if (connector == null || connector.getDefinitionBinding() == null) {
+                continue;
+            }
+            Set<String> names = triggerNamesOf(connector, connection);
+            Map<String, AccessDecision> decisions = accessEvaluator.evaluateAll(
+                    agent.getId(), connection.getId(), PolicyKind.TRIGGER, names);
+            String namespace = triggerNamespaceOf(connection);
+            names.stream().sorted().forEach(name -> {
+                AccessDecision decision = decisions.get(name);
+                if (decision == null || !decision.allowed()) {
+                    return;
+                }
+                String displayName = ToolNames.unique(takenDisplayNames,
+                        namespace.isBlank() ? name : namespace + "." + name);
+                takenDisplayNames.add(displayName);
+                result.add(new AgentTriggerResponse(connection.getId(), connection.getConnectorCode(),
+                        connection.getFullCode(), name, displayName));
+            });
+        }
+        return result;
+    }
+
+    private String triggerNamespaceOf(Connection connection) {
+        boolean internal = connectorRegistry.findHandler(connection.getConnectorCode())
+                .map(InternalConnectorHandler.class::isInstance)
+                .orElse(false);
+        String namespace = internal ? connection.getConnectorCode() : connection.getFullCode();
+        return namespace == null ? "" : namespace;
     }
 
     private Set<String> availableTriggerNames(Agent agent) {
