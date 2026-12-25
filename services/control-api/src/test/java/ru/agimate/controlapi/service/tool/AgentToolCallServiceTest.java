@@ -221,6 +221,21 @@ class AgentToolCallServiceTest {
             assertThrows(ConflictStatusException.class,
                     () -> service.processAgentToolCall(AGENT_ID, request("current_datetime", Map.of())));
         }
+
+        @Test
+        @DisplayName("тот же id, имя и вход, но другое подключение → конфликт")
+        void differentConnectionConflicts() {
+            existingLog(log("get_tasks", Map.of(), AccessEffect.ALLOW, LocalDateTime.now(), "board"));
+            ToolCallRequest otherConnection = ToolCallRequest.builder()
+                    .id(EXTERNAL_ID)
+                    .connectionId(UUID.randomUUID().toString())
+                    .name("get_tasks")
+                    .input(Map.of())
+                    .build();
+
+            assertThrows(ConflictStatusException.class,
+                    () -> service.processAgentToolCall(AGENT_ID, otherConnection));
+        }
     }
 
     @Nested
@@ -338,14 +353,16 @@ class AgentToolCallServiceTest {
         }
 
         @Test
-        @DisplayName("replay проверяет, что сохранённый лог — LOOPBACK, и отдаёт сохранённый эффект")
-        void replayRequiresLoopbackResult() {
+        @DisplayName("replay проверяет LOOPBACK-лог и пересчитывает решение, а не отдаёт сохранённый эффект")
+        void replayRequiresLoopbackResultAndReevaluates() {
             ToolCallLog stored = log("read_file", Map.of(), AccessEffect.ALLOW, null, "claude-code");
             existingLog(stored);
+            when(toolCallGate.evaluate(agent, request("read_file", Map.of()), Mode.LOOPBACK_CHECK, ToolAudience.ALL))
+                    .thenReturn(resolved(AccessDecision.deny("Denied by policy")));
 
-            assertEquals(AccessEffect.ALLOW, service.checkToolCall(AGENT_ID, request("read_file", Map.of())));
+            assertEquals(AccessEffect.DENY, service.checkToolCall(AGENT_ID, request("read_file", Map.of())));
             verify(toolCallGate).requireLoopbackResult(agent, stored);
-            verify(toolCallGate, never()).evaluate(any(), any(), any(), any());
+            verify(toolCallLogService, never()).createLog(any(), any(), any(), any(), any(), any(), any(), any());
         }
     }
 

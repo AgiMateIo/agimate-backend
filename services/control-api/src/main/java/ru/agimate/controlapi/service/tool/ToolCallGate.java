@@ -73,18 +73,14 @@ public class ToolCallGate {
     }
 
     /**
-     * A tool result may only be reported for a LOOPBACK call whose connection is the agent user's
-     * and whose connector still matches the stored code.
+     * A tool result may only be reported for a LOOPBACK call whose connection is still bound to the
+     * agent, usable, matches the stored code, and belongs to a LOOPBACK connector.
      */
     public void requireLoopbackResult(Agent agent, ToolCallLog log) {
         requireOwnedBy(agent, log);
         UUID connectionId = parseConnectionId(log.getConnectionId());
-        Connection connection = connectionRepository
-                .findByIdAndUserIdNotDeleted(connectionId, agent.getUserId())
-                .orElseThrow(() -> new NotFoundStatusException("Connection not found: " + connectionId));
-        if (!Objects.equals(connection.getConnectorCode(), log.getConnectorCode())) {
-            throw new ForbiddenStatusException("Tool call does not match its connection");
-        }
+        Connection connection = connectionAccess.requireAccessible(agent.getId(), connectionId,
+                log.getConnectorCode());
         Connector connector = connectorRepository.findById(connection.getConnectorCode())
                 .orElseThrow(() -> new NotFoundStatusException("Connector not found: " + connection.getConnectorCode()));
         if (connector.getExecutionKind() != ExecutionKind.LOOPBACK) {

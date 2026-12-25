@@ -79,10 +79,23 @@ public class AgentToolCallService {
      */
     private static EvaluationResult classifyExisting(Agent agent, ToolCallLog existing, ToolCallRequest request) {
         boolean sameCall = Objects.equals(existing.getName(), request.getName())
-                && JsonUtils.jsonEquals(existing.getInput(), request.getInput());
+                && JsonUtils.jsonEquals(existing.getInput(), request.getInput())
+                && sameConnection(existing.getConnectionId(), request.getConnectionId());
         return sameCall
                 ? new EvaluationResult.Replay(agent, existing)
                 : new EvaluationResult.IdConflict(existing);
+    }
+
+    /** The same call id names one connection; a different connectionId is a different call, not a retry. */
+    private static boolean sameConnection(String storedConnectionId, String requestedConnectionId) {
+        if (storedConnectionId == null || requestedConnectionId == null) {
+            return false;
+        }
+        try {
+            return UUID.fromString(storedConnectionId).equals(UUID.fromString(requestedConnectionId.trim()));
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**
@@ -182,13 +195,16 @@ public class AgentToolCallService {
 
     /**
      * Evaluate permission without execution — the LOOPBACK protocol ({@code /tool/check}): only a
-     * LOOPBACK connector's tool can be checked here. A replay of the same id answers its stored effect.
+     * LOOPBACK connector's tool can be checked here. A replay of the same call re-evaluates the
+     * decision against the current bindings and policies instead of answering the stored effect.
      */
     public AccessEffect checkToolCall(UUID agentId, ToolCallRequest request) {
         return switch (evaluate(agentId, request, Mode.LOOPBACK_CHECK, ToolAudience.ALL, ToolCallInitiator.AGENT)) {
             case EvaluationResult.Replay(var agent, var log) -> {
                 toolCallGate.requireLoopbackResult(agent, log);
-                yield log.getAccessEffect();
+                // The stored effect is a decision of the past: a policy or binding may have changed since.
+                yield toolCallGate.evaluate(agent, request, Mode.LOOPBACK_CHECK, ToolAudience.ALL)
+                        .decision().accessEffect();
             }
             case EvaluationResult.IdConflict(var ignored) -> throw idConflict(request.getId());
             case EvaluationResult.Created(var log, var decision) -> decision.accessEffect();

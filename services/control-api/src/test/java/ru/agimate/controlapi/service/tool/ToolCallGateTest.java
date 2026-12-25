@@ -341,10 +341,9 @@ class ToolCallGateTest {
         }
 
         @Test
-        @DisplayName("LOOPBACK-коннектор с совпадающим кодом проходит")
+        @DisplayName("LOOPBACK-коннектор привязанного пригодного подключения проходит")
         void loopbackPasses() {
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.of(connection));
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "board")).thenReturn(connection);
             when(connectorRepository.findById("board")).thenReturn(Optional.of(
                     Connector.builder().code("board").executionKind(ExecutionKind.LOOPBACK).build()));
 
@@ -354,28 +353,37 @@ class ToolCallGateTest {
         @Test
         @DisplayName("не-LOOPBACK коннектор → 400")
         void nonLoopbackIsBadRequest() {
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.of(connection));
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "board")).thenReturn(connection);
 
             assertThrows(BadRequestStatusException.class, () -> gate.requireLoopbackResult(agent, stored("board")));
         }
 
         @Test
-        @DisplayName("код лога не совпадает с подключением → 403")
-        void mismatchingCodeIsForbidden() {
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.of(connection));
+        @DisplayName("код лога не совпадает с подключением → 400 лестницы доступа")
+        void mismatchingCodeIsBadRequest() {
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "platform"))
+                    .thenThrow(new BadRequestStatusException("Connection does not belong to connector 'platform'"));
 
-            assertThrows(ForbiddenStatusException.class, () -> gate.requireLoopbackResult(agent, stored("platform")));
+            assertThrows(BadRequestStatusException.class,
+                    () -> gate.requireLoopbackResult(agent, stored("platform")));
         }
 
         @Test
-        @DisplayName("чужое или удалённое подключение → 404")
+        @DisplayName("отвязанное или удалённое подключение → 404")
         void missingConnectionIsNotFound() {
-            when(connectionRepository.findByIdAndUserIdNotDeleted(CONNECTION_ID, USER_ID))
-                    .thenReturn(Optional.empty());
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "board"))
+                    .thenThrow(new NotFoundStatusException("Connection not found: " + CONNECTION_ID));
 
             assertThrows(NotFoundStatusException.class, () -> gate.requireLoopbackResult(agent, stored("board")));
+        }
+
+        @Test
+        @DisplayName("выключенное подключение → 403")
+        void disabledConnectionIsForbidden() {
+            when(connectionAccess.requireAccessible(AGENT_ID, CONNECTION_ID, "board"))
+                    .thenThrow(new ForbiddenStatusException("Connection is not available: disabled or not authorized"));
+
+            assertThrows(ForbiddenStatusException.class, () -> gate.requireLoopbackResult(agent, stored("board")));
         }
     }
 }

@@ -35,7 +35,7 @@ AUTHORIZED), а код коннектора, имя тула и правила A
 | `GET /agent/tools/{connectorCode}` | Тулы коннектора для агента; с `connectionId` — через `AgentConnectionAccess.requireAccessible`, без — единственное пригодное привязанное подключение (STATIC; несколько — 400, ноль — 404) | лестница + видимость + ABAC |
 | `POST /agent/tool/call` | Вызов тула (`AgentToolCallService` → `ToolCallGate`, аудитория `MODEL`) | `connectionId` обязателен; лестница; членство (тул ∈ MODEL-набору подключения); `requiresConnector`; ABAC + `params_filter` |
 | `GET /agent/tool/result/{id}` | Результат своего вызова | `(externalId, agentId)` |
-| `POST /agent/tool/check`, `POST /agent/tool/result` | Протокол LOOPBACK-коннекторов (`claude-code`) | только `ExecutionKind.LOOPBACK`; иной коннектор — 400; результат — только для LOOPBACK-лога |
+| `POST /agent/tool/check`, `POST /agent/tool/result` | Протокол LOOPBACK-коннекторов (`claude-code`) | только `ExecutionKind.LOOPBACK`; иной коннектор — 400; результат — только для LOOPBACK-лога привязанного пригодного подключения; replay `/check` пересчитывает решение, а не отдаёт сохранённый эффект |
 | `GET /agent/triggers/` | Триггеры по подключениям (`AgentService.getAvailableTriggers`) | привязка + владелец + usable + ABAC TRIGGER |
 | `GET /agent/settings` | `tools` — тот же каталог, что `/agent/tools/`; `triggers` — плоские имена | как выше |
 
@@ -46,7 +46,7 @@ AUTHORIZED), а код коннектора, имя тула и правила A
 
 ## Идемпотентность и replay
 
-Существующий `(agentId, id)`: тот же `name`+`input` — replay, иной — 409. Завершённый (или DENY)
+Существующий `(agentId, id)`: тот же `name`+`input`+`connectionId` — replay, иной — 409. Завершённый (или DENY)
 вызов на replay отдаёт id/эффект без исполнения. Незавершённый ALLOW перепроверяется
 `ToolCallGate.evaluateStored` по **сохранённой строке** (не по запросу: подключение привязано и
 пригодно, `log.connectorCode` — код подключения, `log.userId` — пользователь агента, тул в
