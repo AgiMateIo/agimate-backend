@@ -175,18 +175,19 @@ remotePath)` берёт свой `agf_` и пишет на сервер атом
   (`enabled = true`, `deletedAt IS NULL`; пригодность конкретного экземпляра не проверяется —
   внутренний коннектор всегда пригоден).
 - **Каталоги агента.** Тул не попадает в `RunCatalog.collectTools` (ран, `tool-loader`, `forAgent`),
-  `McpToolCatalog.forAgent` (`/mcp`) и `AgentService.availableNames` (`GET /agent/tools/`) без
+  `McpToolCatalog.forAgent` (`/mcp`) и `AgentToolCatalogService` (`GET /agent/tools/`) без
   активной привязки `files`. Предикат один — `ToolAvailability`; фильтр стоит до выдачи LLM-имён,
   чтобы скрытый тул не занимал имя.
-- **Исполнение, а не только видимость.** `AgentToolCallService.evaluate` отказывает вызову, если
-  требование не выполнено. Это единственная точка, через которую проходят все пути: воркер/gRPC,
-  `/mcp`, views и `/agent/tool/call`. Требование берётся из статической карты `ToolRequirements`
-  (пары «код коннектора + имя тула» из `ConnectorRegistry`), поэтому проверка стоит одного lookup,
-  а запрос кодов — только для тулов с требованием. Иначе скрытый тул исполнялся бы по имени в
-  обход каталога — ABAC пропускает, потому что привязка `ssh` есть.
-- **Листинги определений** (`ToolDefinitionService`: каталог manage, редактор ABAC,
-  `GET /agent/tools/{connectorCode}`) тулы видят всегда, как и при `sessionScopedTools`; вызов по
-  имени всё равно проходит проверку исполнения.
+- **Исполнение, а не только видимость.** `ToolCallGate` отказывает вызову, если требование не
+  выполнено. Это единственная точка, через которую проходят все пути: воркер/gRPC, `/mcp`, views,
+  каналы и `/agent/tool/call`. Требование берётся из `ConnectorToolSpec.requiresConnector` всё того
+  же `ToolDefinitionService`, а коды — из `ConnectionRepository.findActiveBoundConnectorCodes`.
+  Иначе скрытый тул исполнялся бы по имени в обход каталога — ABAC пропускает, потому что привязка
+  `ssh` есть.
+- **Листинги определений** (`ToolDefinitionService`: каталог manage, редактор ABAC) тулы видят
+  всегда, как и при `sessionScopedTools`; агентский `GET /agent/tools/{connectorCode}` идёт через
+  `AgentConnectionAccess` и скрывает невыданное. Вызов по имени всё равно проходит проверку
+  исполнения.
 - Семантика — «привязка есть», а не «навык `files` доставлен»: пользователь может привязать
   внутренний коннектор и без навыка.
 - **Не граница безопасности, но и не совет модели.** Файловый слой и так принадлежит пользователю,
@@ -260,9 +261,9 @@ Unit-тесты без Spring context, по конвенциям модуля:
   сбой удаляет temp; путь-каталог с `/` получает имя файла; неизвестный исход не повторяется.
 - Гейт: тул с `requiresConnector` отсутствует в каталоге без привязанного `files` и присутствует с
   ним — в `RunCatalog` (ран, `forAgent` и `tool-loader`), в `McpToolCatalog.forAgent` и в
-  `AgentService.availableNames`; привязанный, но `enabled = false` `files` тулов не даёт; листинг
+  `AgentToolCatalogService`; привязанный, но `enabled = false` `files` тулов не даёт; листинг
   `ToolDefinitionService` тулы видит всегда. Вызов по имени без привязки получает отказ в
-  `AgentToolCallService.evaluate` — на пути воркера, MCP, views и `/agent/tool/call`.
+  `ToolCallGate` — на пути воркера, MCP, views, каналов и `/agent/tool/call`.
 - Пути и перезапись: относительный путь и `~`; симлинк при закачивании разыменовывается; `overwrite`
   без `posix-rename@openssh.com` отклоняется; режим сохраняется; `overwrite = false` на существующей
   цели отказывает до передачи; MIME следует расширению пути, затем `name`, затем префиксу.
@@ -285,7 +286,7 @@ Unit-тесты без Spring context, по конвенциям модуля:
 - [ ] `SshConnectorService`: политика `NON_REPLAYABLE` для `upload_file`.
 - [ ] Поле `requiresConnector` в `@Tool` и `ConnectorToolSpec`, заполнение в `BaseConnectorHandler`;
       общий предикат и фильтр в `RunCatalog.collectTools`, `McpToolCatalog.forAgent`,
-      `AgentService.availableNames`; `ToolRequirements` и проверка в `AgentToolCallService.evaluate`;
+      `AgentToolCatalogService`; проверка в `ToolCallGate`;
       один запрос `findActiveBoundConnectorCodes`; статический страж кодов требований.
 - [ ] Обновить `seed/skills/{ru,en}/ssh/SKILL.md` и добавить миграцию тела навыка (`language =
       'RU'/'EN'`).
