@@ -56,6 +56,7 @@ class BoardServiceTriggerTest {
     private static final UUID CONNECTION_ID = UUID.randomUUID();
     private static final UUID LEAD_ID = UUID.randomUUID();
     private static final UUID WORKER_ID = UUID.randomUUID();
+    private static final UUID OUTSIDER_ID = UUID.randomUUID();
 
     @Mock private BoardRepository boardRepository;
     @Mock private BoardTaskRepository boardTaskRepository;
@@ -73,6 +74,7 @@ class BoardServiceTriggerTest {
     private Board board;
     private Agent lead;
     private Agent worker;
+    private Agent outsider;
 
     @BeforeEach
     void setUp() {
@@ -80,13 +82,15 @@ class BoardServiceTriggerTest {
         board = Board.builder().id(BOARD_ID).userId(USER_ID).agenticTeam(team).name("b").build();
         lead = Agent.builder().id(LEAD_ID).userId(USER_ID).agenticTeamId(TEAM_ID).name("lead").build();
         worker = Agent.builder().id(WORKER_ID).userId(USER_ID).agenticTeamId(TEAM_ID).name("worker").build();
+        outsider = Agent.builder().id(OUTSIDER_ID).userId(USER_ID).name("outsider").build();
 
         lenient().when(boardRepository.findById(BOARD_ID)).thenReturn(Optional.of(board));
         // Membership is a pure check; the mock only has to answer it the real way.
         lenient().when(teamCircleService.isMember(any(), any())).thenCallRealMethod();
         lenient().when(agentRepository.findById(LEAD_ID)).thenReturn(Optional.of(lead));
         lenient().when(agentRepository.findById(WORKER_ID)).thenReturn(Optional.of(worker));
-        lenient().when(agentRepository.findAllById(any())).thenReturn(List.of(lead, worker));
+        lenient().when(agentRepository.findById(OUTSIDER_ID)).thenReturn(Optional.of(outsider));
+        lenient().when(agentRepository.findAllById(any())).thenReturn(List.of(lead, worker, outsider));
         lenient().when(boardTaskRepository.save(any())).thenAnswer(inv -> {
             BoardTask t = inv.getArgument(0);
             if (t.getId() == null) {
@@ -193,6 +197,28 @@ class BoardServiceTriggerTest {
             // Участники: createdBy + assignee; актор (worker) отфильтруется в TriggerAudience.filter.
             assertTrue(trigger.context().audience().targetAgentIds().containsAll(List.of(LEAD_ID, WORKER_ID)));
         }
+
+        @Test
+        @DisplayName("task_changed(comment): участник вне команды не попадает в targets")
+        void nonMemberParticipantExcludedFromTargets() {
+            modeConnectionExists();
+            BoardTask task = BoardTask.builder()
+                    .id(UUID.randomUUID())
+                    .boardId(BOARD_ID)
+                    .userId(USER_ID)
+                    .type(BoardTaskType.TASK)
+                    .title("t")
+                    .createdByAgentId(LEAD_ID)
+                    .assigneeAgentId(OUTSIDER_ID)
+                    .build();
+            when(boardTaskRepository.findById(task.getId())).thenReturn(Optional.of(task));
+
+            service.createComment(BOARD_ID, task.getId(), USER_ID,
+                    new BoardTaskCommentCreateCommand(WORKER_ID, "done"));
+
+            Trigger trigger = routedTrigger();
+            assertEquals(List.of(LEAD_ID), trigger.context().audience().targetAgentIds());
+        }
     }
 
     @Nested
@@ -269,6 +295,46 @@ class BoardServiceTriggerTest {
             assertThrows(BadRequestStatusException.class, () ->
                     service.editTask(null, task.getId(), USER_ID, new BoardTaskEditCommand(
                             WORKER_ID, null, null, WORKER_ID, null)));
+        }
+
+        @Test
+        @DisplayName("правка задачи: assignee вне команды не попадает в targets")
+        void nonMemberAssigneeExcludedFromAudience() {
+            modeConnectionExists();
+            BoardTask task = task(OUTSIDER_ID);
+
+            service.editTask(null, task.getId(), USER_ID, new BoardTaskEditCommand(
+                    WORKER_ID, "new title", null, null, null));
+
+            Trigger trigger = routedTrigger();
+            assertEquals(List.of(LEAD_ID), trigger.context().audience().targetAgentIds());
+        }
+
+        @Test
+        @DisplayName("claim: переназначение с исполнителя, вышедшего из команды, разрешено")
+        void reassignFromNonMemberAllowed() {
+            modeConnectionExists();
+            BoardTask task = task(OUTSIDER_ID);
+
+            service.editTask(null, task.getId(), USER_ID, new BoardTaskEditCommand(
+                    WORKER_ID, null, null, WORKER_ID, null));
+
+            Trigger trigger = routedTrigger();
+            assertEquals(WORKER_ID.toString(), trigger.data().get("assigneeAgentId"));
+        }
+
+        @Test
+        @DisplayName("claim: переназначение с удалённого исполнителя разрешено")
+        void reassignFromDeletedAssigneeAllowed() {
+            modeConnectionExists();
+            BoardTask task = task(OUTSIDER_ID);
+            when(agentRepository.findById(OUTSIDER_ID)).thenReturn(Optional.empty());
+
+            service.editTask(null, task.getId(), USER_ID, new BoardTaskEditCommand(
+                    WORKER_ID, null, null, WORKER_ID, null));
+
+            Trigger trigger = routedTrigger();
+            assertEquals(WORKER_ID.toString(), trigger.data().get("assigneeAgentId"));
         }
 
         @Test

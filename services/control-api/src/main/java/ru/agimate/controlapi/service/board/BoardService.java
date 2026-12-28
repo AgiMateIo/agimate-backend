@@ -295,7 +295,8 @@ public class BoardService {
      * current value does not count as a change — with no changes there is neither a trigger nor events.
      *
      * <p>Assignee follows claim semantics: you may assign an unassigned task, or reassign one away from
-     * yourself; taking someone else's is forbidden — in a race for «who takes it» the first one wins.
+     * yourself; taking someone else's is forbidden while that agent is still in the team — in a race
+     * for «who takes it» the first one wins. A task whose assignee has left the team is free to take.
      * The trigger's discriminator goes by priority: the status changed → {@code change=status} (a
      * workflow-significant event, so filters on it work), otherwise {@code change=edited}; the full
      * list is in {@code changedFields}.
@@ -322,7 +323,11 @@ public class BoardService {
         boolean assigneeChanged = false;
         if (command.assigneeAgentId() != null && !command.assigneeAgentId().equals(previousAssigneeId)) {
             if (previousAssigneeId != null && !previousAssigneeId.equals(actor.getId())) {
-                throw new BadRequestStatusException("Task is already assigned to another agent");
+                Agent previousAssignee = agentRepository.findById(previousAssigneeId).orElse(null);
+                if (previousAssignee != null
+                        && teamCircleService.isMember(board.getAgenticTeam().getId(), previousAssignee)) {
+                    throw new BadRequestStatusException("Task is already assigned to another agent");
+                }
             }
             resolveTeamAgent(board, command.assigneeAgentId());
             task.setAssigneeAgentId(command.assigneeAgentId());
@@ -355,7 +360,7 @@ public class BoardService {
         triggerData.put("actorAgentId", actor.getId().toString());
 
         routeBoardTrigger(userId, board, TASK_CHANGED_TRIGGER, triggerData,
-                new TriggerAudience(actor.getId(), resolveTaskParticipantIds(task, agentsById)));
+                new TriggerAudience(actor.getId(), resolveTaskParticipantIds(board, task, agentsById)));
 
         if (statusChanged) {
             publishBoardEvent(userId, board.getId(), BoardEventType.TASK_STATUS_CHANGED,
@@ -423,7 +428,7 @@ public class BoardService {
 
         Map<UUID, Agent> agentsById = resolveAgentsForTasks(List.of(task));
         routeBoardTrigger(userId, board, TASK_CHANGED_TRIGGER, triggerData,
-                new TriggerAudience(agent.getId(), resolveTaskParticipantIds(task, agentsById)));
+                new TriggerAudience(agent.getId(), resolveTaskParticipantIds(board, task, agentsById)));
 
         publishBoardEvent(userId, board.getId(), BoardEventType.COMMENT_CREATED,
                 new BoardTaskCommentCreatedEvent(
@@ -529,15 +534,16 @@ public class BoardService {
                 .collect(Collectors.toMap(Agent::getId, Function.identity()));
     }
 
-    private List<UUID> resolveTaskParticipantIds(BoardTask task, Map<UUID, Agent> agentsById) {
+    private List<UUID> resolveTaskParticipantIds(Board board, BoardTask task, Map<UUID, Agent> agentsById) {
         Set<UUID> ids = new LinkedHashSet<>();
+        UUID teamId = board.getAgenticTeam().getId();
         Agent createdBy = agentsById.get(task.getCreatedByAgentId());
-        if (createdBy != null) {
+        if (createdBy != null && teamCircleService.isMember(teamId, createdBy)) {
             ids.add(createdBy.getId());
         }
         if (task.getAssigneeAgentId() != null) {
             Agent assignee = agentsById.get(task.getAssigneeAgentId());
-            if (assignee != null) {
+            if (assignee != null && teamCircleService.isMember(teamId, assignee)) {
                 ids.add(assignee.getId());
             }
         }
