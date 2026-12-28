@@ -483,6 +483,18 @@ class AgentServiceTest {
         }
 
         @Test
+        @DisplayName("assignToTeam: пустой список привязок — findByIdInNotDeleted не вызывается")
+        void emptyBindingsSkipSkillLookup() {
+            agent.setLanguage(ContentLanguage.EN);
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(skillRepository, never()).findByIdInNotDeleted(anyCollection());
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
         @DisplayName("assignToTeam: конфликт привязки навыка не глотается")
         void assignPropagatesConflict() {
             agent.setLanguage(ContentLanguage.EN);
@@ -704,18 +716,6 @@ class AgentServiceTest {
             assertNull(agent.getAgenticTeamId());
             assertEquals("agent", agent.getName());
             verifyNoInteractions(agentSkillService);
-        }
-
-        @Test
-        @DisplayName("пустой список привязок — findByIdInNotDeleted не вызывается")
-        void emptyBindingsSkipSkillLookup() {
-            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of());
-
-            service.assignToTeam(AGENT_ID, USER_ID, teamId);
-
-            verify(skillRepository, never()).findByIdInNotDeleted(anyCollection());
-            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
-            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
         }
     }
 

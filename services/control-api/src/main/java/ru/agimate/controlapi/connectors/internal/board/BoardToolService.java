@@ -134,8 +134,9 @@ public class BoardToolService {
             @ToolParam("Task public ID") String taskId,
             @ToolParam(value = "New title", required = false) String title,
             @ToolParam(value = "New description", required = false) String description,
-            @ToolParam(value = "Assignee: agent public ID or 'me' to take the task. Allowed only if "
-                    + "the task is unassigned or assigned to you", required = false)
+            @ToolParam(value = "Assignee: agent public ID or 'me' to take the task. Allowed if the task "
+                    + "is unassigned, assigned to you, or its current assignee is no longer in the team",
+                    required = false)
             String assigneeAgentId,
             @ToolParam(value = "New status (BACKLOG, IN_PROGRESS, REVIEW, DONE)", required = false)
             String status) {

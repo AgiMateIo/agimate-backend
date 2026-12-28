@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
+import ru.agimate.controlapi.connectors.core.annotation.ToolParam;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.StoredFile;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
@@ -14,6 +15,8 @@ import ru.agimate.controlapi.service.board.BoardService;
 import ru.agimate.controlapi.service.dto.board.BoardTaskCommentResponse;
 import ru.agimate.controlapi.storage.FileStorageService;
 
+import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -113,5 +116,22 @@ class BoardToolServiceTest {
             assertEquals(1, ((Map<?, ?>) result).size());
             verifyNoInteractions(fileStorageService);
         }
+    }
+
+    @Test
+    @DisplayName("описание edit_task сообщает, что задачу вышедшего из команды можно переназначить")
+    void editTaskAssigneeDescriptionAllowsNonMemberReassign() throws NoSuchMethodException {
+        Method method = BoardToolService.class.getMethod("editTask",
+                String.class, String.class, String.class, String.class, String.class);
+        String assigneeDescription = Arrays.stream(method.getParameterAnnotations())
+                .flatMap(Arrays::stream)
+                .filter(ToolParam.class::isInstance)
+                .map(annotation -> ((ToolParam) annotation).value())
+                .filter(value -> value.startsWith("Assignee:"))
+                .findFirst()
+                .orElseThrow();
+
+        assertTrue(assigneeDescription.contains("no longer in the team"),
+                "edit_task assignee description: " + assigneeDescription);
     }
 }

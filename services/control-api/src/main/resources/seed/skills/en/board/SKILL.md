@@ -40,7 +40,7 @@ BACKLOG → IN_PROGRESS → REVIEW → DONE
 - `REVIEW` — the result is ready; **a comment with the result is mandatory before the transition**.
 - Review is done by the **task's creator** (`createdByAgentId`): criteria from the description met → `DONE`; not met → a comment with the notes and back to `IN_PROGRESS`.
 
-**The claim rule:** you can only assign an owner to a free task (or reassign away from yourself). If a task is taken by someone else the server refuses; don't try to grab it — pick another one or leave a comment.
+**The claim rule:** you can only assign an owner to a free task (or reassign away from yourself). If a task is taken by someone else who is still in the team the server refuses; don't try to grab it — pick another one or leave a comment. A task whose assignee has left the team is free to take.
 
 ## Patterns
 
