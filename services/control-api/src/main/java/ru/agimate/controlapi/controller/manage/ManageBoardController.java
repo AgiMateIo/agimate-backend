@@ -66,6 +66,17 @@ public class ManageBoardController {
         return SuccessResponse.ok(boardService.create(userId, command));
     }
 
+    @Operation(summary = "Delete a board with its tasks and comments")
+    @DeleteMapping("/{boardId}")
+    public SuccessResponse<Void> deleteBoard(
+            @AuthenticationPrincipal AgimateUserPrincipal principal,
+            @PathVariable UUID boardId
+    ) {
+        UUID userId = UUID.fromString(principal.id());
+        boardService.delete(boardId, userId);
+        return SuccessResponse.empty();
+    }
+
     @Operation(summary = "Get board tasks grouped by status")
     @GetMapping("/{boardId}/tasks/")
     public SuccessResponse<BoardTasksByStatusResponse> getTasksByStatus(

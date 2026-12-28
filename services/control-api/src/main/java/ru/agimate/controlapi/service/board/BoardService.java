@@ -34,6 +34,7 @@ import ru.agimate.controlapi.service.trigger.TriggerAudience;
 import ru.agimate.controlapi.service.trigger.TriggerContext;
 import ru.agimate.controlapi.service.trigger.TriggerRouterService;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -103,6 +104,21 @@ public class BoardService {
 
         log.info("Created board '{}' for agenticTeam={}, user={}", command.name(), team.getId(), userId);
         return BoardResponse.from(board, team);
+    }
+
+    @Transactional
+    public void delete(UUID boardId, UUID userId) {
+        Board board = findBoardById(boardId);
+        validateBoardOwnership(board, userId);
+        List<BoardTask> tasks = boardTaskRepository.findByBoardIdFiltered(boardId, null, null);
+        if (!tasks.isEmpty()) {
+            boardTaskCommentRepository.deleteByBoardTaskIds(
+                    tasks.stream().map(BoardTask::getId).toList());
+            boardTaskRepository.clearParentLinks(boardId, LocalDateTime.now());
+            boardTaskRepository.deleteByBoardId(boardId);
+        }
+        boardRepository.delete(board);
+        log.info("Deleted board id={}", boardId);
     }
 
     // ---- Tasks ----
