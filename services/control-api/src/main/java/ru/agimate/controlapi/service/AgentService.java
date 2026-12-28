@@ -40,6 +40,7 @@ import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
 import ru.agimate.controlapi.service.dto.agent.AgentUpdateCommand;
+import ru.agimate.controlapi.service.dto.agent.TeamChange;
 import ru.agimate.controlapi.database.enums.PolicyKind;
 import ru.agimate.controlapi.database.repositories.AgentPresetRepository;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
@@ -507,7 +508,16 @@ public class AgentService {
      */
     @Transactional
     public AgentResponse patch(UUID id, UUID userId, AgentUpdateCommand command) {
+        return patch(id, userId, command, null);
+    }
+
+    @Transactional
+    public AgentResponse patch(UUID id, UUID userId, AgentUpdateCommand command, TeamChange teamChange) {
         Agent agent = ownedAgent(id, userId);
+        if (teamChange != null && teamChange.teamId() != null) {
+            resolveOwnedTeam(teamChange.teamId(), userId);
+        }
+        UUID previousTeamId = agent.getAgenticTeamId();
 
         AgentType type = command.type() != null ? command.type() : agent.getType();
         boolean leavesWebhook = agent.getType() == AgentType.WEBHOOK && type != AgentType.WEBHOOK;
@@ -537,7 +547,18 @@ public class AgentService {
         if (command.enabled() != null) {
             agent.setEnabled(command.enabled());
         }
+        if (teamChange != null) {
+            agent.setAgenticTeamId(teamChange.teamId());
+        }
         agent = agentRepository.save(agent);
+
+        if (teamChange != null) {
+            if (teamChange.teamId() != null) {
+                ensureTeamSkills(agent, userId);
+            } else if (previousTeamId != null) {
+                removeTeamSkills(agent, userId);
+            }
+        }
 
         log.info("Patched agent id={}", id);
         return detailResponse(agent);

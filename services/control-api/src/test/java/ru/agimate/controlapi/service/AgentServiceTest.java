@@ -60,6 +60,8 @@ import ru.agimate.controlapi.database.repositories.ChannelRepository;
 import ru.agimate.controlapi.database.repositories.SecretRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
+import ru.agimate.controlapi.service.dto.agent.AgentUpdateCommand;
+import ru.agimate.controlapi.service.dto.agent.TeamChange;
 import ru.agimate.controlapi.service.http.PublicOnlyHttp;
 import ru.agimate.controlapi.service.tool.AgentToolCatalogService;
 
@@ -551,6 +553,142 @@ class AgentServiceTest {
             assertNull(agent.getAgenticTeamId());
             verify(agentRepository).save(agent);
             verify(agentSkillService, never()).delete(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("patch — смена команды в той же транзакции")
+    class PatchWithTeam {
+
+        private final UUID teamId = UUID.randomUUID();
+        private final UUID agentsSkillId = UUID.randomUUID();
+        private final UUID boardSkillId = UUID.randomUUID();
+
+        @BeforeEach
+        void team() {
+            agent.setLanguage(ContentLanguage.EN);
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(USER_ID).name("team").build()));
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of());
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "agents", ContentLanguage.EN))
+                    .thenReturn(Optional.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.EN))
+                    .thenReturn(Optional.of(Skill.builder().id(boardSkillId).name("board").build()));
+        }
+
+        private AgentUpdateCommand rename(String name) {
+            return new AgentUpdateCommand(name, null, null, null, null, null, null);
+        }
+
+        private static AgentSkill binding(UUID skillId) {
+            return AgentSkill.builder().id(UUID.randomUUID()).agentId(AGENT_ID).skillId(skillId)
+                    .userId(USER_ID).build();
+        }
+
+        @Test
+        @DisplayName("TeamChange(team) + новое имя — одно сохранение, поле и команда применены, навыки привязаны")
+        void patchWithTeamAndField() {
+            service.patch(AGENT_ID, USER_ID, rename("new name"), new TeamChange(teamId));
+
+            assertEquals("new name", agent.getName());
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentRepository, times(1)).save(agent);
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("TeamChange(null) у агента в команде — команда и системные навыки сняты, одно сохранение")
+        void leaveTeamViaPatch() {
+            agent.setAgenticTeamId(teamId);
+            when(agentSkillRepository.findByAgentId(AGENT_ID))
+                    .thenReturn(List.of(binding(agentsSkillId), binding(boardSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection())).thenReturn(List.of(
+                    Skill.builder().id(agentsSkillId).name("agents")
+                            .userId(SystemSkillBootstrap.SYSTEM_USER_ID).build(),
+                    Skill.builder().id(boardSkillId).name("board")
+                            .userId(SystemSkillBootstrap.SYSTEM_USER_ID).build()));
+
+            service.patch(AGENT_ID, USER_ID, rename("new name"), new TeamChange(null));
+
+            assertNull(agent.getAgenticTeamId());
+            assertEquals("new name", agent.getName());
+            verify(agentRepository, times(1)).save(agent);
+            verify(agentSkillService).delete(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).delete(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("TeamChange(null) у агента без команды — навыки не трогаются, сохранение одно")
+        void leaveWithoutTeam() {
+            service.patch(AGENT_ID, USER_ID, rename("new name"), new TeamChange(null));
+
+            assertNull(agent.getAgenticTeamId());
+            verify(agentRepository, times(1)).save(agent);
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("teamChange == null — команда не меняется, навыки не трогаются")
+        void patchWithoutTeamChange() {
+            agent.setAgenticTeamId(teamId);
+
+            service.patch(AGENT_ID, USER_ID, rename("new name"), null);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("трёхаргументный patch делегирует без смены команды")
+        void threeArgPatchLeavesTeam() {
+            agent.setAgenticTeamId(teamId);
+
+            service.patch(AGENT_ID, USER_ID, new PatchAgentRequest("new name", null, null, null, null, null, null));
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            assertEquals("new name", agent.getName());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("чужая команда — 403 до сохранения, поля не изменены")
+        void foreignTeamRejectedBeforeSave() {
+            UUID foreignTeam = UUID.randomUUID();
+            when(agenticTeamRepository.findById(foreignTeam)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(foreignTeam).userId(UUID.randomUUID()).build()));
+
+            assertThrows(ForbiddenStatusException.class,
+                    () -> service.patch(AGENT_ID, USER_ID, rename("new name"), new TeamChange(foreignTeam)));
+
+            verify(agentRepository, never()).save(any());
+            assertEquals("agent", agent.getName());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("несуществующая команда — 404 до сохранения")
+        void missingTeamRejectedBeforeSave() {
+            UUID missingTeam = UUID.randomUUID();
+            when(agenticTeamRepository.findById(missingTeam)).thenReturn(Optional.empty());
+
+            assertThrows(NotFoundStatusException.class,
+                    () -> service.patch(AGENT_ID, USER_ID, rename("new name"), new TeamChange(missingTeam)));
+
+            verify(agentRepository, never()).save(any());
+            assertEquals("agent", agent.getName());
+        }
+
+        @Test
+        @DisplayName("update (PUT) команду не меняет")
+        void updateLeavesTeam() {
+            agent.setAgenticTeamId(teamId);
+
+            service.update(AGENT_ID, USER_ID, new UpdateAgentRequest(
+                    "new name", null, null, AgentType.CENTRIFUGO, null, null, null));
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verifyNoInteractions(agentSkillService);
         }
     }
 
