@@ -467,11 +467,16 @@ public class BoardService {
     /**
      * Emission of a board trigger. The connector's connection row is shared per user (one for all of
      * their boards), so narrowing the recipients down to the team or the participants is the audience's
-     * job: {@code targetAgentIds} must be populated by every caller. With no connection, no agent is
-     * bound to the boards and there is nobody to deliver to.
+     * job: {@code targetAgentIds} must be populated by every caller. An empty list means «nobody» —
+     * it must never reach the router, where the same empty list means «do not narrow». With no
+     * connection, no agent is bound to the boards and there is nobody to deliver to.
      */
     private void routeBoardTrigger(UUID userId, Board board, String name,
                                    Map<String, Object> data, TriggerAudience audience) {
+        if (audience.targetAgentIds() == null || audience.targetAgentIds().isEmpty()) {
+            log.debug("No targets for board trigger '{}' — not routed", name);
+            return;
+        }
         Optional<Connection> connection = connectionRepository
                 .findByUserIdAndConnectorCodeNotDeleted(userId, CONNECTOR_CODE).stream()
                 .findFirst();

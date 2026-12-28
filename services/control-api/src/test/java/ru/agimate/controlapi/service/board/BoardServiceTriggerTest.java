@@ -106,7 +106,7 @@ class BoardServiceTriggerTest {
     }
 
     private void modeConnectionExists() {
-        when(connectionRepository.findByUserIdAndConnectorCodeNotDeleted(USER_ID, "board"))
+        lenient().when(connectionRepository.findByUserIdAndConnectorCodeNotDeleted(USER_ID, "board"))
                 .thenReturn(List.of(Connection.builder().id(CONNECTION_ID).userId(USER_ID)
                         .connectorCode("board").build()));
     }
@@ -241,6 +241,27 @@ class BoardServiceTriggerTest {
             Trigger trigger = routedTrigger();
             assertEquals(List.of(WORKER_ID), trigger.context().audience().targetAgentIds());
         }
+
+        @Test
+        @DisplayName("task_changed(comment): все участники задачи вне команды — триггер не эмитится")
+        void allParticipantsNonMembersEmitNothing() {
+            modeConnectionExists();
+            BoardTask task = BoardTask.builder()
+                    .id(UUID.randomUUID())
+                    .boardId(BOARD_ID)
+                    .userId(USER_ID)
+                    .type(BoardTaskType.TASK)
+                    .title("t")
+                    .createdByAgentId(OUTSIDER_ID)
+                    .assigneeAgentId(OUTSIDER_ID)
+                    .build();
+            when(boardTaskRepository.findById(task.getId())).thenReturn(Optional.of(task));
+
+            service.createComment(BOARD_ID, task.getId(), USER_ID,
+                    new BoardTaskCommentCreateCommand(WORKER_ID, "done"));
+
+            verify(triggerRouterService, never()).routeTrigger(any(), any());
+        }
     }
 
     @Nested
@@ -357,6 +378,28 @@ class BoardServiceTriggerTest {
 
             Trigger trigger = routedTrigger();
             assertEquals(WORKER_ID.toString(), trigger.data().get("assigneeAgentId"));
+        }
+
+        @Test
+        @DisplayName("правка задачи: все участники вне команды — триггер не эмитится")
+        void allParticipantsNonMembersEmitNothing() {
+            modeConnectionExists();
+            BoardTask task = BoardTask.builder()
+                    .id(UUID.randomUUID())
+                    .boardId(BOARD_ID)
+                    .userId(USER_ID)
+                    .type(BoardTaskType.TASK)
+                    .title("t")
+                    .description("d")
+                    .createdByAgentId(OUTSIDER_ID)
+                    .assigneeAgentId(OUTSIDER_ID)
+                    .build();
+            when(boardTaskRepository.findById(task.getId())).thenReturn(Optional.of(task));
+
+            service.editTask(null, task.getId(), USER_ID, new BoardTaskEditCommand(
+                    WORKER_ID, "new title", null, null, null));
+
+            verify(triggerRouterService, never()).routeTrigger(any(), any());
         }
 
         @Test
