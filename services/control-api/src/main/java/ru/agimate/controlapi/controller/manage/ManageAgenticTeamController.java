@@ -8,10 +8,12 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.agimate.common.rest.SuccessResponse;
 import ru.agimate.common.security.jwt.AgimateUserPrincipal;
+import ru.agimate.controlapi.controller.manage.dto.AgentResponse;
 import ru.agimate.controlapi.controller.manage.dto.AgenticTeamResponse;
 import ru.agimate.controlapi.controller.manage.dto.CreateAgenticTeamRequest;
 import ru.agimate.controlapi.controller.manage.dto.PatchAgenticTeamRequest;
 import ru.agimate.controlapi.controller.manage.dto.UpdateAgenticTeamRequest;
+import ru.agimate.controlapi.service.AgentService;
 import ru.agimate.controlapi.service.AgenticTeamService;
 
 import java.util.List;
@@ -26,6 +28,7 @@ public class ManageAgenticTeamController {
     public static final String PATH = "/manage/agentic-teams";
 
     private final AgenticTeamService agenticTeamService;
+    private final AgentService agentService;
 
     @Operation(summary = "List agentic teams for the current user")
     @GetMapping("/")
@@ -88,6 +91,31 @@ public class ManageAgenticTeamController {
     ) {
         UUID userId = UUID.fromString(principal.id());
         agenticTeamService.delete(id, userId);
+        return SuccessResponse.empty();
+    }
+
+    @Operation(summary = "Assign an agent to the team",
+            description = "Idempotent: an agent already in the team gets any missing team skill bound")
+    @PutMapping("/{id}/agents/{agentId}")
+    public SuccessResponse<AgentResponse> assignAgent(
+            @AuthenticationPrincipal AgimateUserPrincipal principal,
+            @PathVariable UUID id,
+            @PathVariable UUID agentId
+    ) {
+        UUID userId = UUID.fromString(principal.id());
+        return SuccessResponse.ok(agentService.assignToTeam(agentId, userId, id));
+    }
+
+    @Operation(summary = "Remove an agent from the team",
+            description = "Idempotent: an agent not in this team is left unchanged")
+    @DeleteMapping("/{id}/agents/{agentId}")
+    public SuccessResponse<Void> removeAgent(
+            @AuthenticationPrincipal AgimateUserPrincipal principal,
+            @PathVariable UUID id,
+            @PathVariable UUID agentId
+    ) {
+        UUID userId = UUID.fromString(principal.id());
+        agentService.removeFromTeam(agentId, userId, id);
         return SuccessResponse.empty();
     }
 }
