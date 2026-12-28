@@ -23,8 +23,8 @@ delete/regenerate, команды — были намеренно вне кон�
 ## Решение
 
 Коннектор `platform` расширяется до полной дашбордной поверхности в согласованных границах: **79 тулов** (13
-существующих без изменения поведения + 3 расширенных — `create_agent`, `update_agent`,
-`get_agent` — + 63 новых), сгруппированных в пять тул-сервисов
+существующих без изменения поведения + 3 расширенных — `create_agent`, `update_agent` (включая перевод
+агента в команду и вывод из неё через `teamId`), `get_agent` — + 63 новых), сгруппированных в пять тул-сервисов
 (`PlatformAgentToolService`, `PlatformConnectionToolService`, `PlatformLlmToolService`,
 `PlatformWorkspaceToolService`, `PlatformObservabilityToolService`) плюс статические хелперы
 (`PlatformToolsSupport`). Один фасад `PlatformConnectorService` передаёт все модули в
@@ -115,8 +115,6 @@ ABAC уже гейтит (`agent_connections` + `agent_connection_policies`), MC
 - **Загрузка файлов** — multipart не влезает в JSON-аргументы тула; upload остаётся в UI.
 - **Креды подключений** (create с секретом, updateSecret, oauth-complete) — секреты через
   LLM не ходят; deep-link остаётся.
-- **Перевод агента в команду** (`update_agent(teamId)`) — в manage-API вообще нет такой
-  операции (команда задаётся только при создании), сервисного метода нет.
 - **Правка/удаление досок, сообщения сессий, per-connector маппинг навыка,
   per-model extra_body** — нет эндпоинтов либо YAGNI; см. «Отложено».
 
