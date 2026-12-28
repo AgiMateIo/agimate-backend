@@ -690,6 +690,33 @@ class AgentServiceTest {
             assertEquals(teamId, agent.getAgenticTeamId());
             verifyNoInteractions(agentSkillService);
         }
+
+        @Test
+        @DisplayName("валидная команда + невалидное соседнее поле — 400 до сохранения, ничего не применено")
+        void validTeamWithInvalidSiblingFieldChangesNothing() {
+            AgentUpdateCommand invalid = new AgentUpdateCommand(
+                    "new name", null, null, AgentType.WEBHOOK, null, null, null);
+
+            assertThrows(ValidationErrorStatusException.class,
+                    () -> service.patch(AGENT_ID, USER_ID, invalid, new TeamChange(teamId)));
+
+            verify(agentRepository, never()).save(any());
+            assertNull(agent.getAgenticTeamId());
+            assertEquals("agent", agent.getName());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("пустой список привязок — findByIdInNotDeleted не вызывается")
+        void emptyBindingsSkipSkillLookup() {
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of());
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(skillRepository, never()).findByIdInNotDeleted(anyCollection());
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
     }
 
     @Nested

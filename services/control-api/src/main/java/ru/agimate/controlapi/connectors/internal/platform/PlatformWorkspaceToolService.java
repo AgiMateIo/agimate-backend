@@ -272,10 +272,8 @@ public class PlatformWorkspaceToolService {
     // ---- helpers ---------------------------------------------------------------------------
 
     private AgenticTeam findOwnedTeam(String teamId) {
-        UUID id = PlatformToolsSupport.parseUuid(teamId, "teamId");
-        return agenticTeamRepository.findById(id)
-                .filter(team -> team.getUserId().equals(PlatformToolsSupport.userId()))
-                .orElseThrow(() -> new ConnectorException("Team not found"));
+        return PlatformToolsSupport.ownedTeam(agenticTeamRepository,
+                PlatformToolsSupport.parseUuid(teamId, "teamId"));
     }
 
     private static AgentBrief toAgentBrief(Agent agent) {

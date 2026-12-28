@@ -219,6 +219,28 @@ class BoardServiceTriggerTest {
             Trigger trigger = routedTrigger();
             assertEquals(List.of(LEAD_ID), trigger.context().audience().targetAgentIds());
         }
+
+        @Test
+        @DisplayName("task_changed(comment): автор задачи вне команды не попадает в targets")
+        void nonMemberCreatorExcludedFromTargets() {
+            modeConnectionExists();
+            BoardTask task = BoardTask.builder()
+                    .id(UUID.randomUUID())
+                    .boardId(BOARD_ID)
+                    .userId(USER_ID)
+                    .type(BoardTaskType.TASK)
+                    .title("t")
+                    .createdByAgentId(OUTSIDER_ID)
+                    .assigneeAgentId(WORKER_ID)
+                    .build();
+            when(boardTaskRepository.findById(task.getId())).thenReturn(Optional.of(task));
+
+            service.createComment(BOARD_ID, task.getId(), USER_ID,
+                    new BoardTaskCommentCreateCommand(WORKER_ID, "done"));
+
+            Trigger trigger = routedTrigger();
+            assertEquals(List.of(WORKER_ID), trigger.context().audience().targetAgentIds());
+        }
     }
 
     @Nested
