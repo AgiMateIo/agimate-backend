@@ -14,6 +14,7 @@ import ru.agimate.controlapi.connectors.core.ConnectorEnv;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.database.entities.Agent;
 import ru.agimate.controlapi.database.entities.AgentSkill;
+import ru.agimate.controlapi.database.entities.AgenticTeam;
 import ru.agimate.controlapi.database.entities.Skill;
 import ru.agimate.controlapi.database.entities.StoredFile;
 import ru.agimate.controlapi.database.enums.AgentType;
@@ -21,6 +22,7 @@ import ru.agimate.controlapi.database.enums.FileStatus;
 import ru.agimate.controlapi.database.enums.LlmSource;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillRepository;
+import ru.agimate.controlapi.database.repositories.AgenticTeamRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.database.repositories.StoredFileRepository;
 import ru.agimate.controlapi.service.AgentService;
@@ -29,6 +31,7 @@ import ru.agimate.controlapi.service.AgentSkillService;
 import ru.agimate.controlapi.service.SkillService;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
 import ru.agimate.controlapi.service.dto.agent.AgentUpdateCommand;
+import ru.agimate.controlapi.service.dto.agent.TeamChange;
 import ru.agimate.controlapi.service.file.UserFileService;
 import ru.agimate.controlapi.storage.FileIds;
 
@@ -48,8 +51,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -70,12 +76,14 @@ class PlatformAgentToolServiceTest {
     private final SkillService skillService = mock(SkillService.class);
     private final AgentSkillService agentSkillService = mock(AgentSkillService.class);
     private final UserFileService userFileService = mock(UserFileService.class);
+    private final AgenticTeamRepository agenticTeamRepository = mock(AgenticTeamRepository.class);
 
     private final PlatformAgentToolService agentTools = new PlatformAgentToolService(
             agentRepository, agentSkillRepository, skillRepository,
             storedFileRepository, agentService, skillService, agentSkillService, userFileService,
             mock(ru.agimate.controlapi.service.seed.ContentLanguageResolver.class),
-            mock(ru.agimate.controlapi.service.AgentStarterService.class));
+            mock(ru.agimate.controlapi.service.AgentStarterService.class),
+            agenticTeamRepository);
     private final PlatformConnectorService handler = new PlatformConnectorService(
             agentTools, mock(PlatformConnectionToolService.class), mock(PlatformLlmToolService.class),
             mock(PlatformWorkspaceToolService.class), mock(PlatformObservabilityToolService.class));
@@ -275,6 +283,51 @@ class PlatformAgentToolServiceTest {
             assertEquals(AgentType.GENERIC, captor.getValue().type());
         }
 
+        @Test
+        @DisplayName("create_agent с чужой командой — Team not found, сервис не вызывается")
+        void foreignTeamRejected() {
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(OTHER_USER_ID).name("Theirs").build()));
+
+            var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(selfEnv(),
+                    "create_agent", Map.of("name", "Bot", "teamId", teamId.toString())));
+            assertTrue(ex.getMessage().contains("Team not found"));
+            verify(agentService, never()).create(eq(USER_ID), any(AgentCreateCommand.class));
+        }
+
+        @Test
+        @DisplayName("create_agent с несуществующей командой — Team not found, сервис не вызывается")
+        void missingTeamRejected() {
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.empty());
+
+            var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(selfEnv(),
+                    "create_agent", Map.of("name", "Bot", "teamId", teamId.toString())));
+            assertTrue(ex.getMessage().contains("Team not found"));
+            verify(agentService, never()).create(eq(USER_ID), any(AgentCreateCommand.class));
+        }
+
+        @Test
+        @DisplayName("create_agent со своей командой — проверка проходит, teamId доходит до команды")
+        void ownedTeamPasses() {
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(USER_ID).name("Team").build()));
+            UUID agentId = UUID.randomUUID();
+            Agent agent = Agent.builder().id(agentId).userId(USER_ID).name("Bot")
+                    .type(AgentType.GENERIC).build();
+            when(agentService.create(eq(USER_ID), any(AgentCreateCommand.class)))
+                    .thenReturn(new AgentCreateResult(agent, null, "key"));
+
+            handler.executeTool(selfEnv(), "create_agent",
+                    Map.of("name", "Bot", "teamId", teamId.toString()));
+
+            ArgumentCaptor<AgentCreateCommand> captor = ArgumentCaptor.forClass(AgentCreateCommand.class);
+            verify(agentService).create(eq(USER_ID), captor.capture());
+            assertEquals(teamId, captor.getValue().agenticTeamId());
+        }
+
     }
 
     @Nested
@@ -312,7 +365,7 @@ class PlatformAgentToolServiceTest {
                     Map.of("agentId", agentId.toString(), "name", "New Name"));
 
             ArgumentCaptor<AgentUpdateCommand> captor = ArgumentCaptor.forClass(AgentUpdateCommand.class);
-            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture());
+            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture(), isNull());
             AgentUpdateCommand cmd = captor.getValue();
             assertEquals("New Name", cmd.name());
             // Nothing else was passed, so patch leaves it alone — the tool no longer copies values back in
@@ -333,7 +386,7 @@ class PlatformAgentToolServiceTest {
                     Map.of("agentId", agentId.toString(), "type", ""));
 
             ArgumentCaptor<AgentUpdateCommand> captor = ArgumentCaptor.forClass(AgentUpdateCommand.class);
-            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture());
+            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture(), isNull());
             assertNull(captor.getValue().type());
         }
 
@@ -351,12 +404,135 @@ class PlatformAgentToolServiceTest {
                     "webhookUrl", "https://hooks.example.com/x"));
 
             ArgumentCaptor<AgentUpdateCommand> captor = ArgumentCaptor.forClass(AgentUpdateCommand.class);
-            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture());
+            verify(agentService).patch(eq(agentId), eq(USER_ID), captor.capture(), isNull());
             AgentUpdateCommand cmd = captor.getValue();
             assertEquals(AgentType.WEBHOOK, cmd.type());
             assertEquals("https://hooks.example.com/x", cmd.webhookUrl());
             assertNull(cmd.webhookAuthHeader());
             assertNull(cmd.name());
+        }
+
+        private UUID stubAgent() {
+            UUID agentId = UUID.randomUUID();
+            when(agentRepository.findById(agentId)).thenReturn(Optional.of(Agent.builder()
+                    .id(agentId).userId(USER_ID).name("Old").type(AgentType.GENERIC).build()));
+            when(agentSkillRepository.findByAgentId(agentId)).thenReturn(List.of());
+            return agentId;
+        }
+
+        @Test
+        @DisplayName("teamId = UUID своей команды — уходит в patch как TeamChange(teamId)")
+        void teamIdPassesTeamChange() {
+            UUID agentId = stubAgent();
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(USER_ID).name("Team").build()));
+
+            handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", teamId.toString()));
+
+            ArgumentCaptor<TeamChange> teamCaptor = ArgumentCaptor.forClass(TeamChange.class);
+            verify(agentService).patch(eq(agentId), eq(USER_ID), any(AgentUpdateCommand.class), teamCaptor.capture());
+            assertEquals(teamId, teamCaptor.getValue().teamId());
+        }
+
+        @Test
+        @DisplayName("teamId = пустая строка — TeamChange(null), выход из команды")
+        void emptyTeamIdLeavesTeam() {
+            UUID agentId = stubAgent();
+
+            handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", ""));
+
+            ArgumentCaptor<TeamChange> teamCaptor = ArgumentCaptor.forClass(TeamChange.class);
+            verify(agentService).patch(eq(agentId), eq(USER_ID), any(AgentUpdateCommand.class), teamCaptor.capture());
+            assertNull(teamCaptor.getValue().teamId());
+            verifyNoInteractions(agenticTeamRepository);
+        }
+
+        @Test
+        @DisplayName("teamId = пробелы — тоже выход из команды")
+        void blankTeamIdLeavesTeam() {
+            UUID agentId = stubAgent();
+
+            handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", "   "));
+
+            ArgumentCaptor<TeamChange> teamCaptor = ArgumentCaptor.forClass(TeamChange.class);
+            verify(agentService).patch(eq(agentId), eq(USER_ID), any(AgentUpdateCommand.class), teamCaptor.capture());
+            assertNull(teamCaptor.getValue().teamId());
+            verifyNoInteractions(agenticTeamRepository);
+        }
+
+        @Test
+        @DisplayName("teamId не передан — TeamChange отсутствует")
+        void absentTeamIdKeepsTeam() {
+            UUID agentId = stubAgent();
+
+            handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "name", "New"));
+
+            verify(agentService).patch(eq(agentId), eq(USER_ID), any(AgentUpdateCommand.class), isNull());
+            verifyNoInteractions(agenticTeamRepository);
+        }
+
+        @Test
+        @DisplayName("teamId = кривой UUID — ConnectorException до вызова сервиса")
+        void invalidTeamIdRejected() {
+            UUID agentId = stubAgent();
+
+            assertThrows(ConnectorException.class, () -> handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", "not-uuid")));
+
+            verify(agentService, never()).patch(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("teamId = чужая команда — Team not found, сервис не вызывается")
+        void foreignTeamRejected() {
+            UUID agentId = stubAgent();
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(OTHER_USER_ID).name("Theirs").build()));
+
+            var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", teamId.toString())));
+            assertTrue(ex.getMessage().contains("Team not found"));
+            verify(agentService, never()).patch(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("teamId = несуществующая команда — Team not found, сервис не вызывается")
+        void missingTeamRejected() {
+            UUID agentId = stubAgent();
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.empty());
+
+            var ex = assertThrows(ConnectorException.class, () -> handler.executeTool(selfEnv(), "update_agent",
+                    Map.of("agentId", agentId.toString(), "teamId", teamId.toString())));
+            assertTrue(ex.getMessage().contains("Team not found"));
+            verify(agentService, never()).patch(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("teamId + невалидное соседнее поле — один вызов patch, откат обеспечит транзакция сервиса")
+        void teamIdAndInvalidSiblingFieldIsOneCall() {
+            UUID agentId = stubAgent();
+            UUID teamId = UUID.randomUUID();
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(USER_ID).name("Team").build()));
+
+            handler.executeTool(selfEnv(), "update_agent", Map.of(
+                    "agentId", agentId.toString(),
+                    "type", "WEBHOOK",
+                    "teamId", teamId.toString()));
+
+            ArgumentCaptor<AgentUpdateCommand> commandCaptor = ArgumentCaptor.forClass(AgentUpdateCommand.class);
+            ArgumentCaptor<TeamChange> teamCaptor = ArgumentCaptor.forClass(TeamChange.class);
+            verify(agentService, times(1)).patch(eq(agentId), eq(USER_ID), commandCaptor.capture(), teamCaptor.capture());
+            assertNull(commandCaptor.getValue().webhookUrl());
+            assertEquals(AgentType.WEBHOOK, commandCaptor.getValue().type());
+            assertEquals(teamId, teamCaptor.getValue().teamId());
         }
     }
 

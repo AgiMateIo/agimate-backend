@@ -115,7 +115,8 @@ class McpAdminSurfaceTest {
             mock(AgentService.class), mock(SkillService.class), agentSkillService,
             mock(ru.agimate.controlapi.service.file.UserFileService.class),
             mock(ru.agimate.controlapi.service.seed.ContentLanguageResolver.class),
-            mock(ru.agimate.controlapi.service.AgentStarterService.class));
+            mock(ru.agimate.controlapi.service.AgentStarterService.class),
+            mock(ru.agimate.controlapi.database.repositories.AgenticTeamRepository.class));
     private final PlatformConnectionToolService connectionTools = new PlatformConnectionToolService(
             connectorRepository, connectionRepository, agentConnectionRepository,
             mock(ConnectorRegistry.class), mock(ToolDefinitionService.class),

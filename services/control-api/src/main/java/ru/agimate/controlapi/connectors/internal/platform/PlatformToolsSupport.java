@@ -5,10 +5,12 @@ import ru.agimate.common.rest.error.BaseHttpStatusException;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvHolder;
 import ru.agimate.controlapi.connectors.core.ConnectorException;
 import ru.agimate.controlapi.database.entities.Agent;
+import ru.agimate.controlapi.database.entities.AgenticTeam;
 import ru.agimate.controlapi.database.entities.Skill;
 import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.enums.ContentLanguage;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
+import ru.agimate.controlapi.database.repositories.AgenticTeamRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.service.seed.ContentLanguageResolver;
 
@@ -100,6 +102,13 @@ final class PlatformToolsSupport {
             throw new ConnectorException("Parameter '" + field + "' is required");
         }
         return v;
+    }
+
+    /** An agentic team owned by the calling user; a missing or foreign one reads as not found. */
+    static AgenticTeam ownedTeam(AgenticTeamRepository repository, UUID teamId) {
+        return repository.findById(teamId)
+                .filter(team -> team.getUserId().equals(userId()))
+                .orElseThrow(() -> new ConnectorException("Team not found"));
     }
 
     static UUID parseUuid(String value, String field) {

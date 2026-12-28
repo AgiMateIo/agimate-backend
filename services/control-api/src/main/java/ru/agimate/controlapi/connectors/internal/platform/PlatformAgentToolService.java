@@ -37,6 +37,7 @@ import ru.agimate.controlapi.database.entities.StoredFile;
 import ru.agimate.controlapi.database.enums.AgentType;
 import ru.agimate.controlapi.database.repositories.AgentRepository;
 import ru.agimate.controlapi.database.repositories.AgentSkillRepository;
+import ru.agimate.controlapi.database.repositories.AgenticTeamRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
 import ru.agimate.controlapi.database.repositories.SkillSpecs;
 import ru.agimate.controlapi.database.repositories.StoredFileRepository;
@@ -48,6 +49,7 @@ import ru.agimate.controlapi.service.SystemSkillBootstrap;
 import ru.agimate.controlapi.service.dto.agent.AgentCreateCommand;
 import ru.agimate.controlapi.service.dto.agent.AgentStarters;
 import ru.agimate.controlapi.service.dto.agent.AgentUpdateCommand;
+import ru.agimate.controlapi.service.dto.agent.TeamChange;
 import ru.agimate.controlapi.service.file.UserFileService;
 import ru.agimate.controlapi.service.seed.ContentLanguageResolver;
 import ru.agimate.controlapi.storage.FileIds;
@@ -87,6 +89,7 @@ public class PlatformAgentToolService {
     private final UserFileService userFileService;
     private final ContentLanguageResolver contentLanguageResolver;
     private final AgentStarterService agentStarterService;
+    private final AgenticTeamRepository agenticTeamRepository;
 
     // ---- agents & skills -------------------------------------------------------------------
 
@@ -146,6 +149,10 @@ public class PlatformAgentToolService {
         AgentType agentType = PlatformToolsSupport.parseAgentType(type);
         List<UUID> skills = skillIds == null ? null : skillIds.stream()
                 .map(id -> PlatformToolsSupport.parseUuid(id, "skillIds")).toList();
+        UUID teamUuid = PlatformToolsSupport.parseUuidOrNull(teamId, "teamId");
+        if (teamUuid != null) {
+            PlatformToolsSupport.ownedTeam(agenticTeamRepository, teamUuid);
+        }
         // WEBHOOK validation (webhookUrl required) is the service's job — the connector only blanks
         // empty strings and lets AgentService.validateWebhookFields refuse a WEBHOOK without an address.
         // webhookAuthHeader is deliberately absent: a secret never travels through the model — the
@@ -153,7 +160,7 @@ public class PlatformAgentToolService {
         var command = new AgentCreateCommand(PlatformToolsSupport.requireText(name, "name"),
                 PlatformToolsSupport.blankToNull(description), PlatformToolsSupport.blankToNull(instructions),
                 agentType, PlatformToolsSupport.blankToNull(webhookUrl), null,
-                PlatformToolsSupport.parseUuidOrNull(teamId, "teamId"), skills, null,
+                teamUuid, skills, null,
                 PlatformToolsSupport.callerLanguage(agentRepository, contentLanguageResolver));
         var result = PlatformToolsSupport.domain(() -> agentService.create(PlatformToolsSupport.userId(), command));
         return new CreatedAgent(result.agent().getId().toString(), result.agent().getName(),
@@ -240,13 +247,14 @@ public class PlatformAgentToolService {
     }
 
     @Tool(name = "update_agent",
-            description = "Update an agent: name, description, instructions, type, webhookUrl, enabled. "
-                    + "Omitted params are left unchanged; an empty string clears a "
+            description = "Update an agent: name, description, instructions, type, webhookUrl, enabled, "
+                    + "teamId. Omitted params are left unchanged; an empty string clears a "
                     + "string field except type, where an empty value means \"not sent\" (a type has no "
-                    + "cleared state). Switching type away from WEBHOOK clears webhookUrl and the stored "
-                    + "webhook auth header on the server. The auth header itself is never a tool parameter — "
-                    + "the user enters it on the agent page the keyUrl opens (replace only; clearing it "
-                    + "without leaving WEBHOOK is a UI action, not a tool one). "
+                    + "cleared state). teamId moves the agent into an agentic team you own; an empty "
+                    + "string removes it from its team. Switching type away from WEBHOOK clears webhookUrl "
+                    + "and the stored webhook auth header on the server. The auth header itself is never "
+                    + "a tool parameter — the user enters it on the agent page the keyUrl opens (replace "
+                    + "only; clearing it without leaving WEBHOOK is a UI action, not a tool one). "
                     + "Changing type to a non-push type is refused while the agent has channels",
             annotations = @ToolAnnotations(destructiveHint = true, openWorldHint = false))
     public AgentDetail updateAgent(
@@ -257,7 +265,9 @@ public class PlatformAgentToolService {
             @ToolParam(value = "New type: GENERIC, CENTRIFUGO, MCP or WEBHOOK", required = false) String type,
             @ToolParam(value = "New webhook URL; empty string clears (WEBHOOK requires it)", required = false)
             String webhookUrl,
-            @ToolParam(value = "Enable or disable the agent", required = false) Boolean enabled) {
+            @ToolParam(value = "Enable or disable the agent", required = false) Boolean enabled,
+            @ToolParam(value = "Agentic team public ID to move the agent into; an empty string removes it "
+                    + "from its team", required = false) String teamId) {
         UUID id = PlatformToolsSupport.parseUuid(agentId, "agentId");
         PlatformToolsSupport.requireNotSelf(id);
         PlatformToolsSupport.ownedAgent(agentRepository, id);
@@ -268,10 +278,21 @@ public class PlatformAgentToolService {
         // default belongs to create_agent alone — applying it here would silently rewrite a WEBHOOK
         // agent into GENERIC and wipe its webhook configuration. The auth header is always "not sent":
         // it is entered by the user on the agent page, never through the model.
+        TeamChange teamChange = null;
+        if (teamId != null) {
+            if (teamId.isBlank()) {
+                teamChange = new TeamChange(null);
+            } else {
+                UUID teamUuid = PlatformToolsSupport.parseUuid(teamId, "teamId");
+                PlatformToolsSupport.ownedTeam(agenticTeamRepository, teamUuid);
+                teamChange = new TeamChange(teamUuid);
+            }
+        }
         var command = new AgentUpdateCommand(name, description, instructions,
                 type != null && !type.isBlank() ? PlatformToolsSupport.parseAgentType(type) : null,
                 webhookUrl, null, enabled);
-        PlatformToolsSupport.domain(() -> agentService.patch(id, PlatformToolsSupport.userId(), command));
+        var change = teamChange;
+        PlatformToolsSupport.domain(() -> agentService.patch(id, PlatformToolsSupport.userId(), command, change));
         return getAgent(agentId);
     }
 
