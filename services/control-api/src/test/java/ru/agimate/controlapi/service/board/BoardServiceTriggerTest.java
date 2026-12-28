@@ -106,6 +106,13 @@ class BoardServiceTriggerTest {
     }
 
     private void modeConnectionExists() {
+        when(connectionRepository.findByUserIdAndConnectorCodeNotDeleted(USER_ID, "board"))
+                .thenReturn(List.of(Connection.builder().id(CONNECTION_ID).userId(USER_ID)
+                        .connectorCode("board").build()));
+    }
+
+    /** The connection row exists, but the guard under test may return before consulting it. */
+    private void lenientModeConnectionExists() {
         lenient().when(connectionRepository.findByUserIdAndConnectorCodeNotDeleted(USER_ID, "board"))
                 .thenReturn(List.of(Connection.builder().id(CONNECTION_ID).userId(USER_ID)
                         .connectorCode("board").build()));
@@ -138,7 +145,7 @@ class BoardServiceTriggerTest {
         }
 
         @Test
-        @DisplayName("без assignee: targets = ростер команды (никогда не пустые)")
+        @DisplayName("без assignee: targets = ростер команды")
         void withoutAssigneeTargetsRoster() {
             modeConnectionExists();
             when(teamCircleService.roster(USER_ID, TEAM_ID)).thenReturn(List.of(lead, worker));
@@ -245,7 +252,7 @@ class BoardServiceTriggerTest {
         @Test
         @DisplayName("task_changed(comment): все участники задачи вне команды — триггер не эмитится")
         void allParticipantsNonMembersEmitNothing() {
-            modeConnectionExists();
+            lenientModeConnectionExists();
             BoardTask task = BoardTask.builder()
                     .id(UUID.randomUUID())
                     .boardId(BOARD_ID)
@@ -383,7 +390,7 @@ class BoardServiceTriggerTest {
         @Test
         @DisplayName("правка задачи: все участники вне команды — триггер не эмитится")
         void allParticipantsNonMembersEmitNothing() {
-            modeConnectionExists();
+            lenientModeConnectionExists();
             BoardTask task = BoardTask.builder()
                     .id(UUID.randomUUID())
                     .boardId(BOARD_ID)
