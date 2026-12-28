@@ -52,7 +52,9 @@ import ru.agimate.controlapi.database.repositories.ConnectorJobRepository;
 import ru.agimate.controlapi.database.repositories.ConnectorRepository;
 import ru.agimate.controlapi.database.repositories.SecretRepository;
 import ru.agimate.controlapi.database.repositories.SkillRepository;
+import ru.agimate.controlapi.database.entities.AgentSkill;
 import ru.agimate.controlapi.database.entities.Secret;
+import ru.agimate.controlapi.database.entities.Skill;
 import ru.agimate.controlapi.service.connection.ConnectionBindingService;
 import ru.agimate.controlapi.service.secret.SecretService;
 import ru.agimate.controlapi.util.AgentNames;
@@ -79,8 +81,8 @@ public class AgentService {
     public static final String AGENT_KEY_PREFIX = "agnt";
     /** The Authorization header of outbound webhooks (a single value, AAD owner = agent.id). */
     public static final String WEBHOOK_AUTH_SECRET_ENTITY = "agent_webhook_auth";
-    /** The system skill every agent created in a team gets: taking part in the team's requests is the default. */
-    static final String TEAM_SKILL_NAME = "agents";
+    /** System skills bound to an agent exactly while it belongs to an agentic team. */
+    static final List<String> TEAM_SKILL_NAMES = List.of("agents", "board");
 
     private final AgentRepository agentRepository;
     private final AgentConnectionAccess connectionAccess;
@@ -329,28 +331,99 @@ public class AgentService {
 
         // The wizard's skills go in the same transaction: the agent is created with its final set at once.
         Set<UUID> skillIds = command.skillIds() != null ? new LinkedHashSet<>(command.skillIds()) : new LinkedHashSet<>();
-        if (team != null) {
-            teamSkill(language).filter(skillId -> !skillIds.contains(skillId)).ifPresent(skillIds::add);
-        }
         for (UUID skillId : skillIds) {
             agentSkillService.create(agent.getId(), skillId, userId);
+        }
+        if (team != null) {
+            ensureTeamSkills(agent, userId);
         }
 
         log.info("Created agent id={}, user={}, preset={}", agent.getId(), userId, presetName);
         return new AgentCreateResult(agent, team, generatedKey.fullKey());
     }
 
+    @Transactional
+    public AgentResponse assignToTeam(UUID agentId, UUID userId, UUID teamId) {
+        Agent agent = ownedAgent(agentId, userId);
+        resolveOwnedTeam(teamId, userId);
+        if (!teamId.equals(agent.getAgenticTeamId())) {
+            agent.setAgenticTeamId(teamId);
+            agent = agentRepository.save(agent);
+        }
+        ensureTeamSkills(agent, userId);
+        log.info("Assigned agent id={} to team id={}", agentId, teamId);
+        return detailResponse(agent);
+    }
+
+    @Transactional
+    public void removeFromTeam(UUID agentId, UUID userId, UUID teamId) {
+        Agent agent = ownedAgent(agentId, userId);
+        if (agent.getAgenticTeamId() == null || !teamId.equals(agent.getAgenticTeamId())) {
+            return;
+        }
+        agent.setAgenticTeamId(null);
+        agent = agentRepository.save(agent);
+        removeTeamSkills(agent, userId);
+        log.info("Removed agent id={} from team id={}", agentId, teamId);
+    }
+
+    private AgenticTeam resolveOwnedTeam(UUID teamId, UUID userId) {
+        AgenticTeam team = agenticTeamRepository.findById(teamId)
+                .orElseThrow(() -> new NotFoundStatusException("Agentic team not found"));
+        if (!team.getUserId().equals(userId)) {
+            throw new ForbiddenStatusException("Access denied to the specified team");
+        }
+        return team;
+    }
+
     /**
-     * An agent created in a team takes part in the team's requests from the start — the agents skill
-     * is bound as if the wizard had chosen it; the team is the user's consent. Absent from the
-     * catalogue (a seed that has not run) it is skipped, never a failure of the creation.
+     * Team membership is the consent for the team skills: every missing system skill from
+     * {@link #TEAM_SKILL_NAMES} is bound unless a skill with that name is already bound (the model
+     * addresses skills by name). Absent from the catalogue (a seed that has not run) is skipped,
+     * never a failure of the membership change.
      */
-    private Optional<UUID> teamSkill(ContentLanguage language) {
+    private void ensureTeamSkills(Agent agent, UUID userId) {
+        List<AgentSkill> bindings = agentSkillRepository.findByAgentId(agent.getId());
+        Set<String> boundNames = new HashSet<>();
+        if (!bindings.isEmpty()) {
+            List<UUID> skillIds = bindings.stream().map(AgentSkill::getSkillId).toList();
+            skillRepository.findByIdInNotDeleted(skillIds).forEach(skill -> boundNames.add(skill.getName()));
+        }
+        ContentLanguage language = agent.getLanguage() != null
+                ? agent.getLanguage() : contentLanguageResolver.defaultLanguage();
+        for (String name : TEAM_SKILL_NAMES) {
+            if (boundNames.contains(name)) {
+                continue;
+            }
+            Optional<UUID> skillId = teamSkill(name, language);
+            if (skillId.isPresent()) {
+                agentSkillService.create(agent.getId(), skillId.get(), userId);
+                boundNames.add(name);
+            }
+        }
+    }
+
+    private void removeTeamSkills(Agent agent, UUID userId) {
+        List<AgentSkill> bindings = agentSkillRepository.findByAgentId(agent.getId());
+        if (bindings.isEmpty()) {
+            return;
+        }
+        List<Skill> skills = skillRepository.findByIdInNotDeleted(
+                bindings.stream().map(AgentSkill::getSkillId).toList());
+        for (Skill skill : skills) {
+            if (SystemSkillBootstrap.SYSTEM_USER_ID.equals(skill.getUserId())
+                    && TEAM_SKILL_NAMES.contains(skill.getName())) {
+                agentSkillService.delete(agent.getId(), skill.getId(), userId);
+            }
+        }
+    }
+
+    private Optional<UUID> teamSkill(String name, ContentLanguage language) {
         Optional<UUID> skill = skillRepository
-                .findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, TEAM_SKILL_NAME, language)
-                .map(s -> s.getId());
+                .findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, name, language)
+                .map(Skill::getId);
         if (skill.isEmpty()) {
-            log.warn("System skill '{}' is not seeded — an agent joins its team without it", TEAM_SKILL_NAME);
+            log.warn("System skill '{}' is not seeded — an agent joins its team without it", name);
         }
         return skill;
     }

@@ -13,8 +13,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import ru.agimate.common.rest.error.BadRequestStatusException;
+import ru.agimate.common.rest.error.ConflictStatusException;
 import ru.agimate.common.rest.error.ForbiddenStatusException;
+import ru.agimate.common.rest.error.NotFoundStatusException;
 import ru.agimate.common.rest.error.ValidationErrorStatusException;
+import ru.agimate.controlapi.database.entities.AgentSkill;
 import ru.agimate.controlapi.abac.AccessDecision;
 import ru.agimate.controlapi.abac.ConnectionAccessEvaluator;
 import ru.agimate.controlapi.connectors.core.ConnectorEnvFactory;
@@ -75,10 +78,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -214,6 +219,7 @@ class AgentServiceTest {
 
         private final UUID teamId = UUID.randomUUID();
         private final UUID agentsSkillId = UUID.randomUUID();
+        private final UUID boardSkillId = UUID.randomUUID();
         private final UUID otherSkillId = UUID.randomUUID();
 
         @BeforeEach
@@ -225,9 +231,12 @@ class AgentServiceTest {
                 saved.setId(AGENT_ID);
                 return saved;
             });
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of());
             // The agent's language is the caller's (EN): the team skill is looked up in it.
             when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "agents", ContentLanguage.EN))
                     .thenReturn(Optional.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.EN))
+                    .thenReturn(Optional.of(Skill.builder().id(boardSkillId).name("board").build()));
         }
 
         private AgentCreateCommand command(UUID team, List<UUID> skillIds) {
@@ -235,34 +244,313 @@ class AgentServiceTest {
                     ContentLanguage.EN);
         }
 
+        private static AgentSkill binding(UUID skillId) {
+            return AgentSkill.builder().id(UUID.randomUUID()).agentId(AGENT_ID).skillId(skillId)
+                    .userId(USER_ID).build();
+        }
+
         @Test
-        @DisplayName("созданный в команде получает навык agents вместе с навыками мастера")
-        void teamAgentGetsAgentsSkill() {
+        @DisplayName("созданный в команде получает навыки agents и board вместе с навыками мастера")
+        void teamAgentGetsTeamSkills() {
             service.create(USER_ID, command(teamId, List.of(otherSkillId)));
 
             verify(agentSkillService).create(AGENT_ID, otherSkillId, USER_ID);
             verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
         }
 
         @Test
-        @DisplayName("мастер уже выбрал agents — второй раз не привязывается")
-        void noDuplicateWhenChosen() {
+        @DisplayName("мастер уже выбрал agents — второй раз не привязывается, board привязывается")
+        void noDuplicateWhenAgentsChosen() {
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(binding(agentsSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection()))
+                    .thenReturn(List.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+
             service.create(USER_ID, command(teamId, List.of(agentsSkillId)));
 
-            verify(agentSkillService, times(1)).create(any(), any(), any());
-            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService, times(1)).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService, times(1)).create(AGENT_ID, boardSkillId, USER_ID);
         }
 
         @Test
-        @DisplayName("без команды навык не привязывается; без сида — создание не падает")
+        @DisplayName("мастер уже выбрал board — board не дублируется, agents привязывается")
+        void noDuplicateWhenBoardChosen() {
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(binding(boardSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection()))
+                    .thenReturn(List.of(Skill.builder().id(boardSkillId).name("board").build()));
+
+            service.create(USER_ID, command(teamId, List.of(boardSkillId)));
+
+            verify(agentSkillService, times(1)).create(AGENT_ID, boardSkillId, USER_ID);
+            verify(agentSkillService, times(1)).create(AGENT_ID, agentsSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("пользовательский навык с именем agents — нет 409, системный agents пропущен")
+        void ownAgentsSkillWins() {
+            UUID ownSkillId = UUID.randomUUID();
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(binding(ownSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection())).thenReturn(List.of(
+                    Skill.builder().id(ownSkillId).name("agents").userId(USER_ID).build()));
+
+            service.create(USER_ID, command(teamId, List.of(ownSkillId)));
+
+            verify(agentSkillService, never()).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("без команды навыки не привязываются; без сида — создание не падает")
         void withoutTeamOrSeed() {
             service.create(USER_ID, command(null, null));
             verify(agentSkillService, never()).create(any(), any(), any());
 
             when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "agents", ContentLanguage.EN))
                     .thenReturn(Optional.empty());
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.EN))
+                    .thenReturn(Optional.empty());
             service.create(USER_ID, command(teamId, null));
             verify(agentSkillService, never()).create(any(), any(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("команда агента — назначение и исключение")
+    class TeamMembership {
+
+        private final UUID teamId = UUID.randomUUID();
+        private final UUID agentsSkillId = UUID.randomUUID();
+        private final UUID boardSkillId = UUID.randomUUID();
+
+        @BeforeEach
+        void team() {
+            when(agenticTeamRepository.findById(teamId)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(teamId).userId(USER_ID).name("team").build()));
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of());
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "agents", ContentLanguage.EN))
+                    .thenReturn(Optional.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.EN))
+                    .thenReturn(Optional.of(Skill.builder().id(boardSkillId).name("board").build()));
+        }
+
+        private static AgentSkill binding(UUID skillId) {
+            return AgentSkill.builder().id(UUID.randomUUID()).agentId(AGENT_ID).skillId(skillId)
+                    .userId(USER_ID).build();
+        }
+
+        private void bindBothSystemSkills() {
+            when(agentSkillRepository.findByAgentId(AGENT_ID))
+                    .thenReturn(List.of(binding(agentsSkillId), binding(boardSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection())).thenReturn(List.of(
+                    Skill.builder().id(agentsSkillId).name("agents")
+                            .userId(SystemSkillBootstrap.SYSTEM_USER_ID).build(),
+                    Skill.builder().id(boardSkillId).name("board")
+                            .userId(SystemSkillBootstrap.SYSTEM_USER_ID).build()));
+        }
+
+        @Test
+        @DisplayName("assignToTeam: агент без навыков, язык EN — привязываются agents и board")
+        void assignBindsBothTeamSkills() {
+            agent.setLanguage(ContentLanguage.EN);
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: язык агента null — навыки ищутся в дефолтном (RU)")
+        void assignNullLanguageUsesDefault() {
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "agents", ContentLanguage.RU))
+                    .thenReturn(Optional.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.RU))
+                    .thenReturn(Optional.of(Skill.builder().id(boardSkillId).name("board").build()));
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: чужая команда — 403, агент не сохранён, навыки не тронуты")
+        void assignForeignTeam() {
+            UUID foreignTeam = UUID.randomUUID();
+            when(agenticTeamRepository.findById(foreignTeam)).thenReturn(Optional.of(
+                    AgenticTeam.builder().id(foreignTeam).userId(UUID.randomUUID()).build()));
+
+            assertThrows(ForbiddenStatusException.class,
+                    () -> service.assignToTeam(AGENT_ID, USER_ID, foreignTeam));
+
+            verify(agentRepository, never()).save(any());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: команды нет — 404, агент не сохранён")
+        void assignMissingTeam() {
+            UUID missingTeam = UUID.randomUUID();
+            when(agenticTeamRepository.findById(missingTeam)).thenReturn(Optional.empty());
+
+            assertThrows(NotFoundStatusException.class,
+                    () -> service.assignToTeam(AGENT_ID, USER_ID, missingTeam));
+
+            verify(agentRepository, never()).save(any());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: board не засеян — привязывается только agents, исключения нет")
+        void assignSkipsUnseededSkill() {
+            agent.setLanguage(ContentLanguage.EN);
+            when(skillRepository.findByNameInLanguage(SystemSkillBootstrap.SYSTEM_USER_ID, "board", ContentLanguage.EN))
+                    .thenReturn(Optional.empty());
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService, never()).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: оба навыка не засеяны — команда записана, привязок нет")
+        void assignSkipsAllUnseededSkills() {
+            agent.setLanguage(ContentLanguage.EN);
+            when(skillRepository.findByNameInLanguage(any(), any(), any())).thenReturn(Optional.empty());
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentSkillService, never()).create(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("assignToTeam: уже в этой команде без навыков — не сохраняем, но навыки привязываем")
+        void assignSameTeamHealsSkills() {
+            agent.setAgenticTeamId(teamId);
+            agent.setLanguage(ContentLanguage.EN);
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentRepository, never()).save(any());
+            verify(agentSkillService).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: уже есть системный agents — agents пропущен, board привязан")
+        void assignSkipsExistingAgentsSkill() {
+            agent.setLanguage(ContentLanguage.EN);
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(binding(agentsSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection()))
+                    .thenReturn(List.of(Skill.builder().id(agentsSkillId).name("agents").build()));
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(agentSkillService, never()).create(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).create(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("assignToTeam: уже есть оба системных навыка — create не вызывается")
+        void assignSkipsWhenBothBound() {
+            agent.setLanguage(ContentLanguage.EN);
+            bindBothSystemSkills();
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(agentSkillService, never()).create(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("assignToTeam: перевод из команды A в B — навыки не перепривязываются")
+        void assignMoveBetweenTeams() {
+            agent.setAgenticTeamId(UUID.randomUUID());
+            agent.setLanguage(ContentLanguage.EN);
+            bindBothSystemSkills();
+
+            service.assignToTeam(AGENT_ID, USER_ID, teamId);
+
+            assertEquals(teamId, agent.getAgenticTeamId());
+            verify(agentRepository).save(agent);
+            verify(agentSkillService, never()).create(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("assignToTeam: конфликт привязки навыка не глотается")
+        void assignPropagatesConflict() {
+            agent.setLanguage(ContentLanguage.EN);
+            doThrow(new ConflictStatusException("Skill is already bound to this agent"))
+                    .when(agentSkillService).create(any(), any(), any());
+
+            assertThrows(ConflictStatusException.class,
+                    () -> service.assignToTeam(AGENT_ID, USER_ID, teamId));
+        }
+
+        @Test
+        @DisplayName("removeFromTeam: снимаются системные agents и board")
+        void removeUnbindsBothTeamSkills() {
+            agent.setAgenticTeamId(teamId);
+            bindBothSystemSkills();
+
+            service.removeFromTeam(AGENT_ID, USER_ID, teamId);
+
+            assertNull(agent.getAgenticTeamId());
+            verify(agentSkillService).delete(AGENT_ID, agentsSkillId, USER_ID);
+            verify(agentSkillService).delete(AGENT_ID, boardSkillId, USER_ID);
+        }
+
+        @Test
+        @DisplayName("removeFromTeam: пользовательский одноимённый навык не снимается")
+        void removeLeavesOwnSkill() {
+            UUID ownSkillId = UUID.randomUUID();
+            agent.setAgenticTeamId(teamId);
+            when(agentSkillRepository.findByAgentId(AGENT_ID)).thenReturn(List.of(binding(ownSkillId)));
+            when(skillRepository.findByIdInNotDeleted(anyCollection())).thenReturn(List.of(
+                    Skill.builder().id(ownSkillId).name("agents").userId(USER_ID).build()));
+
+            service.removeFromTeam(AGENT_ID, USER_ID, teamId);
+
+            assertNull(agent.getAgenticTeamId());
+            verify(agentSkillService, never()).delete(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("removeFromTeam: агент в другой команде — no-op")
+        void removeWrongTeam() {
+            agent.setAgenticTeamId(UUID.randomUUID());
+            bindBothSystemSkills();
+
+            service.removeFromTeam(AGENT_ID, USER_ID, teamId);
+
+            assertTrue(agent.getAgenticTeamId() != null);
+            verify(agentRepository, never()).save(any());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("removeFromTeam: агент без команды — no-op")
+        void removeNoTeam() {
+            service.removeFromTeam(AGENT_ID, USER_ID, teamId);
+
+            verify(agentRepository, never()).save(any());
+            verifyNoInteractions(agentSkillService);
+        }
+
+        @Test
+        @DisplayName("removeFromTeam: агент в команде без навыков — команда очищена, delete не вызван")
+        void removeLegacyAgentWithoutSkills() {
+            agent.setAgenticTeamId(teamId);
+
+            service.removeFromTeam(AGENT_ID, USER_ID, teamId);
+
+            assertNull(agent.getAgenticTeamId());
+            verify(agentRepository).save(agent);
+            verify(agentSkillService, never()).delete(any(), any(), any());
         }
     }
 
