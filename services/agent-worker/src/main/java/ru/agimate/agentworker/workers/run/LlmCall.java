@@ -229,6 +229,12 @@ public class LlmCall {
     }
 
     private static final int MAX_ATTEMPTS = 4;
+    /**
+     * Reasoning-only attempts are re-asked at most this many times: reasoning streams to reset the
+     * idle timer and can run to the call ceiling (5m), so two such attempts plus silent timeouts
+     * stay under control-api's STALE_AFTER (15m), while a retry still pays for the reasoning again.
+     */
+    static final int MAX_REASONING_RETRIES = 1;
     private static final long INITIAL_BACKOFF_MS = 1_000;
     private static final long MAX_RETRY_AFTER_MS = 30_000;
     /** How often a running stream reports what has arrived — a handful of lines per long answer. */
@@ -244,9 +250,10 @@ public class LlmCall {
      *
      * <p>Where a break lands decides everything. <b>Before</b> any text or tool call there is nothing
      * to keep: reasoning alone is invisible to the user and invokes nothing, so the attempt is
-     * re-asked like a silent one. <b>After</b> text or a call the tokens are spent and the provider
-     * will bill them again for the same prompt, so the attempt is kept as it is and the turn is
-     * marked incomplete: the text goes into the ledger and the run ends with «the answer was cut
+     * re-asked like a silent one — but at most {@value #MAX_REASONING_RETRIES} time, because thinking
+     * streams to reset the idle timer and can run to the call ceiling, and a retry pays for the
+     * reasoning again. After that, or after text or a call, the attempt is kept as it is and the turn
+     * is marked incomplete: the text goes into the ledger and the run ends with «the answer was cut
      * off». A break inside a tool-call sequence lands in the first case by construction — Spring AI
      * holds those deltas until they merge, so a half-written call never reaches us.
      *
@@ -259,6 +266,7 @@ public class LlmCall {
         slots.acquire();
         try {
             long backoffMs = INITIAL_BACKOFF_MS;
+            int reasoningRetries = 0;
             for (int attempt = 1; ; attempt++) {
                 StreamAssembler turn = new StreamAssembler(mapper);
                 long startedAt = System.nanoTime();
@@ -298,13 +306,19 @@ public class LlmCall {
                     return new Streamed(turn, null);
                 } catch (Exception e) {
                     long elapsedMs = elapsedMs(startedAt);
-                    if (turn.hasAnswer()) {
+                    boolean reasoningOnly = turn.started() && !turn.hasAnswer();
+                    if (turn.hasAnswer()
+                            || (reasoningOnly && (reasoningRetries >= MAX_REASONING_RETRIES
+                                    || attempt >= MAX_ATTEMPTS || !retryable(e)))) {
                         log.warn("LLM stream broke after {} ms ({}) — keeping the partial turn: {}",
                                 elapsedMs, turn.summary(), Failures.detail(e));
                         return new Streamed(turn, LlmResponseIncomplete.Reason.BROKEN);
                     }
                     if (attempt >= MAX_ATTEMPTS || !retryable(e)) {
                         throw e;
+                    }
+                    if (reasoningOnly) {
+                        reasoningRetries++;
                     }
                     long delayMs = Math.max(backoffMs, retryAfterMs(e));
                     log.info("LLM transient error (attempt {}/{}) after {} ms ({}), retrying in {} ms: {}",

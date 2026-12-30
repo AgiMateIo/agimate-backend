@@ -54,7 +54,7 @@ else is a durable step of that workflow, and every checkpoint holds identifiers,
 | Step | Body | Checkpoint |
 |---|---|---|
 | `save_message` | `ChannelMessageLog` — one per dialogue event | `duplicate`/`cancelled`/`steered` flags |
-| `llm_call` | `LlmCall` — credentials inline, the provider request under a per-worker semaphore (`concurrency.llm`), streamed (`stream: true`) and assembled into one turn, retries on 429/5xx and on a waiting budget while nothing has arrived; then `SaveTurn` of the assistant turn | `call_id` (`runId-n`), `turn_index`, `finish_reason`, model, token counts, or the provider's failure |
+| `llm_call` | `LlmCall` — credentials inline, the provider request under a per-worker semaphore (`concurrency.llm`), streamed (`stream: true`) and assembled into one turn, retries on 429/5xx, on a waiting budget while nothing has arrived, and once after a reasoning-only drop; then `SaveTurn` of the assistant turn | `call_id` (`runId-n`), `turn_index`, `finish_reason`, model, token counts, or the provider's failure |
 | `tool_issue` | `ToolCallSteps.issue` — `ExecuteToolAsync` for every call of the turn and the waiting schedule of each (threshold, ceiling, budget) | accepted calls with their three instants, plus the calls the backend refused |
 | — | `DBOS.recv("run_events", …)` in the workflow body, not a step — control-api wakes the wait with a message (`tool_finished`, `steerable`, `cancel_requested`); the timeout is the distance to the nearest decision, capped at a minute | — |
 | `tool_observe` | `ToolCallSteps.observe` — one `GetToolResult` per still-pending call (also the run's sign of life), then the verdict: settled, wait on, or detach | settled outcomes, what is still pending, what must be detached |

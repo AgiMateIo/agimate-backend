@@ -484,7 +484,27 @@ class LlmCallTest {
 
                 assertFalse(result.failed(), () -> "вторая попытка должна дойти: " + result.message());
                 assertEquals("половина", result.assistant().text());
+                assertNull(result.assistant().reasoning(), "рассуждение оборванной попытки не должно протечь");
                 assertNull(result.incomplete());
+                assertEquals(2, requests.get());
+            } finally {
+                server.stop(0);
+            }
+        }
+
+        @Test
+        @DisplayName("повтор после одного рассуждения — не больше одного: далее ход неполный, а не новые оплаты")
+        void stopsAfterOneReasoningOnlyRetry() throws Exception {
+            AtomicInteger requests = new AtomicInteger();
+            HttpServer server = sseServer((exchange, out) -> {
+                requests.incrementAndGet();
+                body(BROKEN_AFTER_REASONING).respond(exchange, out);
+            });
+            try {
+                LlmCall.Reply result = callAgainst(server, Duration.ofSeconds(5));
+
+                assertFalse(result.failed(), () -> "ход должен уцелеть: " + result.message());
+                assertEquals(LlmResponseIncomplete.Reason.BROKEN, result.incomplete());
                 assertEquals(2, requests.get());
             } finally {
                 server.stop(0);

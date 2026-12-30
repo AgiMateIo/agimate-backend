@@ -113,11 +113,15 @@ public class AgentProperties {
      * chunk arrives after a very different pause on a reasoning model than on a flash one, and a
      * gateway that buffers changes both.
      *
-     * <p>Whatever they are set to, the arithmetic must hold:
-     * {@code (LlmCall.MAX_ATTEMPTS − 1) × firstChunkTimeout + callTimeout} has to stay below
-     * control-api's {@code RunActivityService.STALE_AFTER} (15 min) — the model call is the one
-     * long operation of a run that makes no RPC, so it is the only stretch where the run looks
-     * silent to the sweeper.
+     * <p>Whatever they are set to, the arithmetic must hold: up to
+     * {@code LlmCall.MAX_REASONING_RETRIES + 1} attempts may run to {@code callTimeout} (a stream
+     * that only reasons is re-asked at most once), the remaining attempts are bounded by
+     * {@code firstChunkTimeout} — so
+     * {@code (MAX_REASONING_RETRIES + 1) × callTimeout + (MAX_ATTEMPTS − 1 − MAX_REASONING_RETRIES)
+     * × firstChunkTimeout} plus backoff has to stay below control-api's
+     * {@code RunActivityService.STALE_AFTER} (15 min). With defaults that is 2 × 5m + 2 × 90s + 7s
+     * = 13m07s. The model call is the one long operation of a run that makes no RPC, so it is the
+     * only stretch where the run looks silent to the sweeper.
      */
     @Getter
     @Setter
