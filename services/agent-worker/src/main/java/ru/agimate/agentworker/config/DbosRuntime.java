@@ -57,7 +57,8 @@ public class DbosRuntime implements SmartLifecycle {
         AgentRunner runner = new AgentRunner(dbos, client,
                 new LlmCall(client, modelFactory, mapper, templates, props.getConcurrency().getLlm(),
                         props.getLlm()),
-                new ToolCallSteps(client, props.getTool()), templates, props.getAgent().getMaxTurns());
+                new ToolCallSteps(client, props.getTool()), templates, props.getAgent().getMaxTurns(),
+                props.getContext().getMicrocompactAtTokens(), props.getContext().getKeepToolTurns());
         dbos.registerProxy(AgentRunWorkflow.class, runner, Queues.INSTANCE);
     }
 

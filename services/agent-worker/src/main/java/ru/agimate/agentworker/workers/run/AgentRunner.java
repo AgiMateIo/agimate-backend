@@ -51,9 +51,16 @@ public class AgentRunner implements AgentRunWorkflow {
     private final ToolCallSteps toolStep;
     private final ResponseTemplates templates;
     private final int maxTurns;
+    private final int microcompactAtTokens;
+    private final int keepToolTurns;
 
     public AgentRunner(DBOS dbos, AgentWorkerClient client, LlmCall llmCall, ToolCallSteps toolStep,
                         ResponseTemplates templates, int maxTurns) {
+        this(dbos, client, llmCall, toolStep, templates, maxTurns, 0, 2);
+    }
+
+    public AgentRunner(DBOS dbos, AgentWorkerClient client, LlmCall llmCall, ToolCallSteps toolStep,
+                        ResponseTemplates templates, int maxTurns, int microcompactAtTokens, int keepToolTurns) {
         this.dbos = dbos;
         this.client = client;
         this.fetcher = new ContextMaterialsFetcher(client);
@@ -62,6 +69,8 @@ public class AgentRunner implements AgentRunWorkflow {
         this.toolStep = toolStep;
         this.templates = templates;
         this.maxTurns = maxTurns;
+        this.microcompactAtTokens = microcompactAtTokens;
+        this.keepToolTurns = keepToolTurns;
     }
 
     @Override
@@ -166,7 +175,8 @@ public class AgentRunner implements AgentRunWorkflow {
         AgiMateAgent agent = new AgiMateAgent(
                 new LlmCallDispatcher(dbos, llmCall, turnLog, client, agentId, runId),
                 new ToolCallDispatcher(dbos, toolStep, client, agentId, runId, toolRegistry, recorder::absorbedSteering),
-                toolRegistry::toolDefs, maxTurns, templates.wrapUp(), recorder);
+                toolRegistry::toolDefs, maxTurns, templates.wrapUp(), recorder,
+                microcompactAtTokens, keepToolTurns);
         // Turn 0: the inbound message without the ephemeral prefix. Not a loop event, so it is
         // recorded here; without it a direct run's transcript would open with the answer.
         turnLog.record(initialRequest, null);

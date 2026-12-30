@@ -97,6 +97,8 @@ public class AgiMateAgent {
     private final int maxTurns;
     private final String wrapUpNotice;
     private final RunRecorder recorder;
+    private final int microcompactAtTokens;
+    private final int keepToolTurns;
 
     /** @param toolDefs     the tools the model may call, read afresh every turn: a disclosure
      *                      result grows the set mid-run ({@link ToolRegistry#disclose})
@@ -105,12 +107,25 @@ public class AgiMateAgent {
      *                      the dialogue's language, not this class */
     public AgiMateAgent(LlmCaller llmCaller, ToolDispatcher toolDispatcher, Supplier<List<ToolDef>> toolDefs,
                        int maxTurns, String wrapUpNotice, RunRecorder recorder) {
+        this(llmCaller, toolDispatcher, toolDefs, maxTurns, wrapUpNotice, recorder, 0, 2);
+    }
+
+    /**
+     * @param microcompactAtTokens prompt tokens of the previous call above which old tool results
+     *                             are cleared before the next call; zero or less disables it
+     * @param keepToolTurns        how many newest tool-result turns stay verbatim
+     */
+    public AgiMateAgent(LlmCaller llmCaller, ToolDispatcher toolDispatcher, Supplier<List<ToolDef>> toolDefs,
+                       int maxTurns, String wrapUpNotice, RunRecorder recorder,
+                       int microcompactAtTokens, int keepToolTurns) {
         this.llmCaller = llmCaller;
         this.toolDispatcher = toolDispatcher;
         this.toolDefs = toolDefs;
         this.maxTurns = maxTurns;
         this.wrapUpNotice = wrapUpNotice;
         this.recorder = recorder != null ? recorder : RunRecorder.NOOP;
+        this.microcompactAtTokens = microcompactAtTokens;
+        this.keepToolTurns = keepToolTurns;
     }
 
     /**
@@ -125,6 +140,7 @@ public class AgiMateAgent {
         AgentChatMessage injectedWrapUp = null;
         // Collected as we go rather than scanned off `messages`, which opens with earlier runs' history.
         LinkedHashSet<String> executed = new LinkedHashSet<>();
+        Integer lastPromptTokens = null;
         while (turnBudget.next()) {
             // The seam: the message list is whole here, so the run can be left loadable. Cancellation
             // goes first — a stop must not absorb new work on its way out.
@@ -151,11 +167,15 @@ public class AgiMateAgent {
                 injectedWrapUp = AgentChatMessage.user(wrapUpNotice);
                 messages.add(injectedWrapUp);
             }
+            compactIfNeeded(messages, lastPromptTokens, turn);
             log.info("turn {}/{}: requesting LLM{}", turn, turnBudget.max(), turnBudget.toolless() ? " (tool-less final)" : "");
             LlmReply reply = llmCaller.call(messages, turnBudget.toolless() ? List.of() : toolDefs.get());
             // Before any decision: a truncated call has already spent its tokens while the turn is
             // about to break off.
             notifyUsage(reply.usage());
+            if (reply.usage() != null) {
+                lastPromptTokens = reply.usage().promptTokens();
+            }
             if (reply.incompleteReason() != null) {
                 throw new LlmResponseIncomplete(reply.incompleteReason());
             }
@@ -220,6 +240,24 @@ public class AgiMateAgent {
             if (!result.failed() && result.name() != null) {
                 executed.add(result.name());
             }
+        }
+    }
+
+    /**
+     * Microcompaction before a call: the provider's own prompt count of the previous call is the
+     * exact size of the context (system prompt, history, tool schemas and messages), so no tokenizer
+     * is needed. Above the budget, old tool outputs are replaced with a placeholder — newer turns
+     * and disclosed material stay. Replay-safe: the previous reply's usage comes from the step
+     * checkpoint.
+     */
+    private void compactIfNeeded(List<AgentChatMessage> messages, Integer lastPromptTokens, int turn) {
+        if (microcompactAtTokens <= 0 || lastPromptTokens == null || lastPromptTokens <= microcompactAtTokens) {
+            return;
+        }
+        int cleared = ToolResultCompactor.clearOlder(messages, keepToolTurns);
+        if (cleared > 0) {
+            log.info("turn {}: cleared {} old tool result(s) — previous prompt was {} tokens (budget {})",
+                    turn, cleared, lastPromptTokens, microcompactAtTokens);
         }
     }
 

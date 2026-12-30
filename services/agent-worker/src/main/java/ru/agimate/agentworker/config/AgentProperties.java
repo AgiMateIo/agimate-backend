@@ -23,6 +23,7 @@ public class AgentProperties {
 
     private Grpc grpc = new Grpc();
     private Agent agent = new Agent();
+    private Context context = new Context();
     private Llm llm = new Llm();
     private Concurrency concurrency = new Concurrency();
     private App app = new App();
@@ -84,6 +85,24 @@ public class AgentProperties {
          * run ends with a degraded answer instead of a hard failure.
          */
         private int maxTurns = 30;
+    }
+
+    /**
+     * The run's own context budget. Tool outputs ride in every later call of a run, so a long
+     * run grows linearly unless old ones are cleared; the provider's prompt count of the previous
+     * call is the exact size, no tokenizer needed.
+     */
+    @Getter
+    @Setter
+    public static class Context {
+        /**
+         * Prompt tokens of the previous call above which old tool results are replaced with a
+         * placeholder before the next call. Default sits below common windows with room for the
+         * output cap; zero or less disables microcompaction.
+         */
+        private int microcompactAtTokens = 80_000;
+        /** How many newest tool-result turns stay verbatim when older ones are cleared. */
+        private int keepToolTurns = 2;
     }
 
     /**
