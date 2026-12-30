@@ -64,18 +64,22 @@ class AgentRunnerTest {
     }
 
     @Test
-    @DisplayName("LENGTH и BROKEN → llm.response_truncated с reason; CONTENT_FILTER → llm.response_filtered")
+    @DisplayName("LENGTH и BROKEN → llm.response_truncated с reason, но разные тексты; фильтр → llm.response_filtered")
     void incomplete() {
         when(templates.truncated()).thenReturn("обрезано");
+        when(templates.streamBroken()).thenReturn("оборвано");
         when(templates.filtered()).thenReturn("отфильтровано");
 
-        for (LlmResponseIncomplete.Reason reason : List.of(
-                LlmResponseIncomplete.Reason.LENGTH, LlmResponseIncomplete.Reason.BROKEN)) {
-            AgentRunAborted e = runner.abortFor(new LlmResponseIncomplete(reason), "ctx");
-            assertEquals("обрезано", e.userNotice());
-            assertEquals(new ErrorNotice("llm.response_truncated", Map.of("reason", reason.name())),
-                    e.error());
-        }
+        AgentRunAborted length = runner.abortFor(
+                new LlmResponseIncomplete(LlmResponseIncomplete.Reason.LENGTH), "ctx");
+        assertEquals("обрезано", length.userNotice());
+        assertEquals(new ErrorNotice("llm.response_truncated", Map.of("reason", "LENGTH")), length.error());
+
+        AgentRunAborted broken = runner.abortFor(
+                new LlmResponseIncomplete(LlmResponseIncomplete.Reason.BROKEN), "ctx");
+        assertEquals("оборвано", broken.userNotice());
+        assertEquals(new ErrorNotice("llm.response_truncated", Map.of("reason", "BROKEN")), broken.error());
+
         AgentRunAborted filtered = runner.abortFor(
                 new LlmResponseIncomplete(LlmResponseIncomplete.Reason.CONTENT_FILTER), "ctx");
         assertEquals("отфильтровано", filtered.userNotice());

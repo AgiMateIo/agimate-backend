@@ -65,7 +65,7 @@ proto, payload события, HTTP-ответ. JSON везде один:
 | `llm.auth_failed` | воркер, `LlmCallError` с HTTP 401/403 | 2 | `httpStatus`: `401` \| `403` |
 | `llm.call_failed` | воркер, `LlmCallError` прочее: HTTP 5xx/429/400, сеть, отказ выдачи credentials | 2 | `httpStatus` — есть только у HTTP-ошибки |
 | `llm.empty_response` | воркер, `EmptyAnswerExhausted` | 2 | — |
-| `llm.response_truncated` | воркер, `LlmResponseIncomplete` (`LENGTH` или `BROKEN`) | 2 | `reason`: `LENGTH` \| `BROKEN` |
+| `llm.response_truncated` | воркер, `LlmResponseIncomplete` (`LENGTH` или `BROKEN`); у `BROKEN` свой текст об обрыве соединения | 2 | `reason`: `LENGTH` \| `BROKEN` |
 | `llm.response_filtered` | воркер, `LlmResponseIncomplete` (`CONTENT_FILTER`) | 2 | — |
 | `internal.error` | воркер, `reportInfraFailure` (исчерпаны ретраи шагов, control-api недоступен и т. п.) | 2 | — |
 

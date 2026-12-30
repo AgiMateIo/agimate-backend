@@ -195,10 +195,12 @@ public class AgentRunner implements AgentRunWorkflow {
             case LlmResponseIncomplete ex -> {
                 String detail = "llm response incomplete (" + ex.reason() + ") " + context + ": " + ex.getMessage();
                 yield switch (ex.reason()) {
-                    // BROKEN shares the notice with LENGTH on purpose: to the user both are one
-                    // thing — the answer stops mid-sentence — and only the log needs to know
-                    // whether the model ran out of tokens or the stream died under it.
-                    case LENGTH, BROKEN -> new AgentRunAborted(templates.truncated(), detail,
+                    // A broken stream reads as «hit the limit» when told to shorten the request; the
+                    // provider never said the answer was too long — the connection died under it.
+                    case LENGTH -> new AgentRunAborted(templates.truncated(), detail,
+                            new ErrorNotice(WorkerErrorCodes.LLM_RESPONSE_TRUNCATED,
+                                    Map.of("reason", ex.reason().name())));
+                    case BROKEN -> new AgentRunAborted(templates.streamBroken(), detail,
                             new ErrorNotice(WorkerErrorCodes.LLM_RESPONSE_TRUNCATED,
                                     Map.of("reason", ex.reason().name())));
                     case CONTENT_FILTER -> new AgentRunAborted(templates.filtered(), detail,

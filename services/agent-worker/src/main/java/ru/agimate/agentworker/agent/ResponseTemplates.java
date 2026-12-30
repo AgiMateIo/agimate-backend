@@ -63,6 +63,11 @@ public class ResponseTemplates {
         return get("notice.truncated");
     }
 
+    /** The provider dropped the stream mid-answer — not a limit of the model, so don't suggest a shorter request. */
+    public String streamBroken() {
+        return get("notice.stream-broken");
+    }
+
     public String filtered() {
         return get("notice.filtered");
     }
