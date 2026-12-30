@@ -82,8 +82,11 @@ assembly.
    the `skill-loader`/`tool-loader` connectors' `load_skill`/`load_tools` disclosing on
    demand, the disclosed set derived from the history window by the backend-computed `llm_name`. A search over the catalog stays open there for
    catalogs of hundreds of tools.
-4. **Token budget & history compaction** — per-part size accounting in `ContextBuilder`; a
-   history builder appears together with compaction (deliberately not created empty today).
+4. **Token budget & history compaction** — history compaction between runs is implemented
+   ([context-compaction.md](../decisions/context-compaction.md)); the effective window cap and
+   worker-side microcompaction of old tool results are partial
+   ([context-budget.md](../decisions/context-budget.md)); per-part size accounting in
+   `ContextBuilder` and a window-aware worker threshold remain open.
 
 ## Protocol (stage 2 — implemented)
 

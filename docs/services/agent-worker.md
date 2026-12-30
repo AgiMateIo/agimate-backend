@@ -139,6 +139,12 @@ OpenAI шлёт `tool_calls`, Spring AI отдаёт имя enum'а SDK — `TOO
 Выброшенные ходы эфемерны: ни в историю, ни в канал они не проецируются. Токены каждой попытки при
 этом учитываются — `onUsage` идёт до решения о судьбе хода.
 
+**Микрокомпакция контекста.** Выводы тулов едут в каждом следующем запросе рана, поэтому после
+ответа, чей `usage.promptTokens` выше `agent.context.microcompact-at-tokens` (дефолт 80 000), перед
+следующим вызовом содержимое старых TOOL-ходов (кроме последних `keep-tool-turns`, дефолт 2)
+заменяется заглушкой; `SKILL`/`TOOLS` не трогаются, журнал ходов не переписывается — см.
+[context-budget.md](../decisions/context-budget.md).
+
 ### Producer contract (shared code, not config)
 The queue/class/workflow/instance names (`agent_exec`/`AgentRunWorkflow`/`run_agent`/`default`)
 live in **`ru.agimate.agentworker.WorkerProtocol`** (`libs/agentworker-proto`), compiled into
@@ -164,7 +170,7 @@ single-writer'а и контрактное требование к трансп�
 
 Bound from `application.yaml` under `agent.*`; every value is overridable via env (relaxed
 binding, e.g. `AGENT_GRPC_TARGET`, `AGENT_DBOS_DATABASE_URL`). See `.env.example`. Key sections:
-`grpc` (target/tls/auth-token), `agent` (id/max-turns), `llm` (три бюджета вокруг вызова модели:
+`grpc` (target/tls/auth-token), `agent` (id/max-turns), `context` (microcompact-at-tokens/keep-tool-turns), `llm` (три бюджета вокруг вызова модели:
 `first-chunk-timeout` — сколько модели позволено думать до первой дельты, `idle-timeout` — пауза
 между дельтами, после которой стрим считается мёртвым, `call-timeout` — потолок всего вызова,
 уезжает в HTTP-клиент; первые два меряют ожидание и живут на потоке чанков. Инвариант:
