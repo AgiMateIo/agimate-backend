@@ -6,6 +6,8 @@
 # https://openrouter.ai/api/v1/models and keyed by its router id (vendor/model): that id is
 # unambiguous and there is no routing between hosters, so it is a usable global key. Gateways that
 # reuse the same namespace (Polza and other OpenAI-compatible proxies) hit these rows too.
+# Appended at the end are the direct DeepSeek API ids (deepseek-flash, deepseek-v4-pro): they are
+# bare, not vendor-prefixed, and /models reports no supported_parameters for them.
 #
 # The file mirrors the live listing: a model the listing no longer serves is removed. That does not
 # delete an already-seeded row from an installation — the bootstrap only upserts what the file

@@ -127,8 +127,9 @@ providers:
     baseUrl: https://api.deepseek.com/v1
     apiKeyUrl: https://platform.deepseek.com/api_keys
     sortOrder: 40
-    # Chat only: the API takes no image input and serves no image or audio models (vendor docs,
-    # July 2026). The old `deepseek-v4-flash` is only an alias of `deepseek-flash` now.
+    # Chat only: the API serves no image or audio generation. `deepseek-flash` accepts image input
+    # per /models; `deepseek-v4-pro` is text-only (July 2026 vendor docs predate flash's image
+    # input). The old `deepseek-v4-flash` is only an alias of `deepseek-flash` now.
     purposePriority:
       CHAT:
         - deepseek-flash
