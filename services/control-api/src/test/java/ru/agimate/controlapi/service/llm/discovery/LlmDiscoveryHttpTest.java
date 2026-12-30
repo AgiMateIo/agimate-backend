@@ -81,6 +81,40 @@ class LlmDiscoveryHttpTest {
     }
 
     @Test
+    @DisplayName("приоритет полей: OpenRouter-форма бьёт DeepSeek-ову")
+    void prefersOpenRouterFieldsWhenBothPresent() throws Exception {
+        String json = """
+            { "data": [ {
+                "id": "dual",
+                "context_length": 1000,
+                "context_window": 2000,
+                "architecture": { "input_modalities": ["text"],
+                                  "output_modalities": ["text"] },
+                "input_modalities": ["image"],
+                "output_modalities": ["image"],
+                "max_completion_tokens": 500,
+                "max_output_tokens": 999
+            } ] }""";
+
+        LlmModelInfo m = LlmDiscoveryHttp.extractModels(response(json), "data", "id", null).get(0);
+
+        assertEquals(1000, m.contextWindow());
+        assertEquals(500, m.maxOutputTokens());
+        assertEquals(List.of("text"), m.inputModalities());
+        assertEquals(List.of("text"), m.outputModalities());
+    }
+
+    @Test
+    @DisplayName("корневой max_completion_tokens без top_provider читается")
+    void readsRootMaxCompletionTokens() throws Exception {
+        LlmModelInfo m = LlmDiscoveryHttp.extractModels(
+                response("{ \"data\": [ { \"id\": \"m\", \"max_completion_tokens\": 1234 } ] }"),
+                "data", "id", null).get(0);
+
+        assertEquals(1234, m.maxOutputTokens());
+    }
+
+    @Test
     @DisplayName("голый id без метаданных (OpenAI-стиль) → всё null, кроме id")
     void parsesBareEntry() throws Exception {
         List<LlmModelInfo> models = LlmDiscoveryHttp.extractModels(

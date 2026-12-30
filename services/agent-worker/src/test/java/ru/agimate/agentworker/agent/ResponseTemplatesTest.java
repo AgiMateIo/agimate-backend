@@ -19,6 +19,8 @@ class ResponseTemplatesTest {
         assertTrue(templates("ru").maxTurns().startsWith("Извини"));
         assertNotEquals(templates("en").filtered(), templates("ru").filtered());
         assertNotEquals(templates("en").streamBroken(), templates("ru").streamBroken());
+        assertNotEquals(templates("en").streamBroken(), templates("en").truncated());
+        assertNotEquals(templates("ru").streamBroken(), templates("ru").truncated());
         assertNotEquals(templates("en").noModel(), templates("ru").noModel());
         // Model-facing тоже живёт в бандле — иначе он был бы захардкожен на одном языке.
         assertNotEquals(templates("en").wrapUp(), templates("ru").wrapUp());
