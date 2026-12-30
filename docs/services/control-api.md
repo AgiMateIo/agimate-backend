@@ -185,6 +185,11 @@ OpenRouter это `provider.require_parameters` (не отдавать запр�
 `llm_model_defaults` — курируемый фолбэк для провайдеров, чей `/models` отдаёт голые id без
 метаданных (OpenAI, Anthropic). Накладывается по полям в `refresh-models`, значение из дискавери
 всегда бьёт снапшот, отсутствие строки означает «неизвестно» — ровно как до появления таблицы.
+В снапшоте есть и прямые id DeepSeek (`deepseek-flash`, `deepseek-v4-pro`): его `/models` отдаёт
+окно, потолок вывода и модальности, но не `supported_parameters`, а без него `registryDefaults` не
+шлёт `max_tokens`. Дискавери читает обе формы листинга — OpenRouter (`context_length`,
+`architecture.*`, `top_provider.max_completion_tokens`) и DeepSeek (`context_window`,
+`max_output_tokens` и корневые модальности).
 
 Снапшот живёт в `resources/seed/llm-models.yaml` и сидится тем же способом, что и каталог:
 `LlmModelDefaultsBootstrap` делает upsert по `model` на каждом старте, записи вне файла не трогает,

@@ -86,6 +86,25 @@ class LlmModelDefaultsSeedTest {
     }
 
     @Test
+    @DisplayName("прямые id DeepSeek описаны: окно, потолок и max_tokens для дефолтов запроса")
+    void deepSeekApiModelsAreCovered() {
+        // /models отдаёт контекст и потолок, но не supported_parameters: без этой строки
+        // registryDefaults не шлёт max_tokens, а порог компакции не знает окно модели.
+        for (String model : List.of("deepseek-flash", "deepseek-v4-pro")) {
+            LlmModelDefaultsSeedEntry entry = ENTRIES.stream()
+                    .filter(e -> e.model().equals(model))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("нет строки для " + model));
+            assertEquals(1048576, entry.contextWindow(), model);
+            assertEquals(393216, entry.maxOutputTokens(), model);
+            assertNotNull(entry.supportedParameters(), model);
+            assertTrue(entry.supportedParameters().contains("max_tokens"), model);
+            assertTrue(entry.inputModalities().contains("text"), model);
+            assertTrue(entry.outputModalities().contains("text"), model);
+        }
+    }
+
+    @Test
     @DisplayName("каждая модель из рекомендаций OpenRouter описана в снапшоте")
     void catalogRecommendationsAreCovered() {
         // Снапшот снят с листинга OpenRouter, поэтому сверяем только запись openrouter: у Polza своё

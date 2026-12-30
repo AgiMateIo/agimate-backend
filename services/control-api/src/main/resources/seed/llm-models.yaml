@@ -3523,3 +3523,20 @@ models:
     inputUsdPerMtok: 1.2
     outputUsdPerMtok: 4
     cacheReadUsdPerMtok: 0.24
+  # Direct DeepSeek API ids (api.deepseek.com) are bare, not vendor-prefixed. /models reports the
+  # window, output cap and modalities but no supported_parameters, so without this row the request
+  # defaults send no max_tokens and the compaction threshold knows no window.
+  - model: "deepseek-flash"
+    displayName: "DeepSeek-V4.1-Flash"
+    contextWindow: 1048576
+    maxOutputTokens: 393216
+    inputModalities: ["text", "image"]
+    outputModalities: ["text"]
+    supportedParameters: ["frequency_penalty", "max_tokens", "presence_penalty", "reasoning_effort", "response_format", "stop", "temperature", "thinking", "tool_choice", "tools", "top_p"]
+  - model: "deepseek-v4-pro"
+    displayName: "DeepSeek-V4-Pro"
+    contextWindow: 1048576
+    maxOutputTokens: 393216
+    inputModalities: ["text"]
+    outputModalities: ["text"]
+    supportedParameters: ["frequency_penalty", "max_tokens", "presence_penalty", "reasoning_effort", "response_format", "stop", "temperature", "thinking", "tool_choice", "tools", "top_p"]
