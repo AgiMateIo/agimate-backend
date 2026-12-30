@@ -67,5 +67,15 @@ class SessionTranscriptTest {
         assertTrue(text.length() <= 80, () -> "бюджет превышен: " + text.length());
         assertTrue(text.startsWith(SessionTranscript.OMITTED), text);
         assertTrue(text.endsWith("Agent: финал"), text);
+        assertFalse(text.contains("x"), "хвост должен начинаться с целой строки, а не с обрывка: " + text);
+    }
+
+    @Test
+    @DisplayName("бюджет меньше маркера: результат всё равно не превышает бюджет")
+    void tinyBudgetStaysWithinCap() {
+        String text = SessionTranscript.render(
+                List.of(List.of(turn(AgentTurnRole.USER, "x".repeat(200)))), 10);
+
+        assertTrue(text.length() <= 10, () -> "бюджет превышен: " + text.length());
     }
 }

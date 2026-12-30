@@ -23,7 +23,10 @@ class SessionTranscript {
 
     /**
      * The runs, oldest first, each as its own block; blocks are dropped from the oldest end once
-     * {@code budgetChars} is spent — the newest part is what the summary must not lose.
+     * {@code budgetChars} is spent — the newest part is what the summary must not lose. The budget
+     * bounds the blocks themselves: the {@link #OMITTED} marker and block separators are overhead on
+     * top when older runs are dropped, while an oversized newest block is clipped to fit the budget
+     * including the marker.
      *
      * @param runs the turns of each run, runs oldest first
      */
@@ -62,10 +65,13 @@ class SessionTranscript {
      * tokens for it. Keep the end of the block: the summary needs what came last.
      */
     private static String tailWithin(String block, int budgetChars) {
+        if (budgetChars <= 0) {
+            return "";
+        }
         String head = OMITTED + "\n";
         int room = budgetChars - head.length();
         if (room <= 0) {
-            return OMITTED;
+            return budgetChars >= OMITTED.length() ? OMITTED : OMITTED.substring(0, budgetChars);
         }
         int start = Math.max(0, block.length() - room);
         if (start > 0) {
