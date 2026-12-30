@@ -64,4 +64,42 @@ class ToolResultCompactorTest {
         List<AgentChatMessage> one = new ArrayList<>(List.of(tool(result("a", ContextMaterial.NONE))));
         assertEquals(1, ToolResultCompactor.clearOlder(one, 0));
     }
+
+    @Test
+    @DisplayName("отрицательный keep читается как ноль; id, имя и failed сохраняются")
+    void negativeKeepClearsAllAndPreservesShape() {
+        AgentChatMessage.ToolResult failed = new AgentChatMessage.ToolResult("c1", "search", BIG, true);
+        List<AgentChatMessage> messages = new ArrayList<>(List.of(tool(failed)));
+
+        assertEquals(1, ToolResultCompactor.clearOlder(messages, -5));
+
+        AgentChatMessage.ToolResult cleared = messages.get(0).toolResults().get(0);
+        assertEquals("c1", cleared.id());
+        assertEquals("search", cleared.name());
+        assertEquals(true, cleared.failed());
+        assertEquals(ToolResultCompactor.CLEARED_JSON, cleared.contentJson());
+    }
+
+    @Test
+    @DisplayName("в одном TOOL-ходе чистится только обычный результат, SKILL остаётся")
+    void clearsOnlyPlainResultsInMixedMessage() {
+        List<AgentChatMessage> messages = new ArrayList<>(List.of(
+                tool(result("skill", ContextMaterial.SKILL), result("plain", ContextMaterial.NONE))));
+
+        assertEquals(1, ToolResultCompactor.clearOlder(messages, 0));
+
+        assertEquals(BIG, messages.get(0).toolResults().get(0).contentJson());
+        assertEquals(ToolResultCompactor.CLEARED_JSON,
+                messages.get(0).toolResults().get(1).contentJson());
+    }
+
+    @Test
+    @DisplayName("повторная зачистка идемпотентна")
+    void isIdempotent() {
+        List<AgentChatMessage> messages = new ArrayList<>(List.of(tool(result("a", ContextMaterial.NONE))));
+
+        assertEquals(1, ToolResultCompactor.clearOlder(messages, 0));
+        assertEquals(0, ToolResultCompactor.clearOlder(messages, 0));
+        assertEquals(ToolResultCompactor.CLEARED_JSON, messages.get(0).toolResults().get(0).contentJson());
+    }
 }
