@@ -112,13 +112,18 @@ public final class StreamAssembler {
         return carried;
     }
 
-    /**
-     * Has any of the answer arrived yet? The line a broken stream is judged by: before it nothing
-     * has been produced and the attempt can be repeated, after it the tokens are spent and a repeat
-     * would buy them again.
-     */
+    /** Has anything at all arrived — the line the waiting budgets' error text is judged by. */
     public boolean started() {
-        return !text.isEmpty() || reasoning != null || !toolCalls.isEmpty();
+        return hasAnswer() || reasoning != null;
+    }
+
+    /**
+     * Has the model produced any part of the answer itself — text or a tool call? Reasoning alone is
+     * not an answer: nothing was shown and no tool was invoked, so a broken attempt can be re-asked;
+     * after text or a call a repeat would buy the same generation twice.
+     */
+    public boolean hasAnswer() {
+        return !text.isEmpty() || !toolCalls.isEmpty();
     }
 
     /** The provider's {@code finish_reason}, or {@code null} if the stream ended without one. */

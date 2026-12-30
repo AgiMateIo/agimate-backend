@@ -457,6 +457,40 @@ class LlmCallTest {
 
                 """;
 
+        private static final String REASONING_CHUNK = """
+                data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m",\
+                "choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"думаю"}}]}
+
+                """;
+
+        private static final String BROKEN_AFTER_REASONING = REASONING_CHUNK + """
+                data: {"choices":[{"index":0,"delta":
+
+                """;
+
+        @Test
+        @DisplayName("оборванный после одного рассуждения стрим повторяется: модель ещё ничего не ответила")
+        void retriesWhenOnlyReasoningArrived() throws Exception {
+            AtomicInteger requests = new AtomicInteger();
+            HttpServer server = sseServer((exchange, out) -> {
+                if (requests.incrementAndGet() == 1) {
+                    body(BROKEN_AFTER_REASONING).respond(exchange, out);
+                } else {
+                    body(WHOLE_ANSWER).respond(exchange, out);
+                }
+            });
+            try {
+                LlmCall.Reply result = callAgainst(server, Duration.ofSeconds(5));
+
+                assertFalse(result.failed(), () -> "вторая попытка должна дойти: " + result.message());
+                assertEquals("половина", result.assistant().text());
+                assertNull(result.incomplete());
+                assertEquals(2, requests.get());
+            } finally {
+                server.stop(0);
+            }
+        }
+
         @Test
         @DisplayName("оборванный после контента стрим не повторяется: собранное — ходом, причина BROKEN")
         void keepsPartialTurnInsteadOfPayingTwice() throws Exception {

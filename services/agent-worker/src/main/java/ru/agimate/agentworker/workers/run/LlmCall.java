@@ -242,13 +242,13 @@ public class LlmCall {
      * not kill a run along with the tool work accumulated in it; 4xx other than 429/408 are terminal
      * and go straight to error mapping.
      *
-     * <p>Where a break lands decides everything. <b>Before</b> the first content nothing was
-     * generated, so repeating costs nothing but time. <b>After</b> it the tokens are spent and the
-     * provider will bill them again for the same prompt, so the attempt is kept as it is and the turn
-     * is marked incomplete: the text goes into the ledger, and the run ends with the same «the answer
-     * was cut off» notice a token-limit truncation produces. A break inside a tool-call sequence
-     * lands in the first case by construction — Spring AI holds those deltas until they merge, so a
-     * half-written call never reaches us.
+     * <p>Where a break lands decides everything. <b>Before</b> any text or tool call there is nothing
+     * to keep: reasoning alone is invisible to the user and invokes nothing, so the attempt is
+     * re-asked like a silent one. <b>After</b> text or a call the tokens are spent and the provider
+     * will bill them again for the same prompt, so the attempt is kept as it is and the turn is
+     * marked incomplete: the text goes into the ledger and the run ends with «the answer was cut
+     * off». A break inside a tool-call sequence lands in the first case by construction — Spring AI
+     * holds those deltas until they merge, so a half-written call never reaches us.
      *
      * <p>The concurrency slot is held across the retries: worst case {@value #MAX_ATTEMPTS} attempts,
      * each bounded by the first-chunk budget or by the call ceiling — a deliberate price, and the
@@ -298,7 +298,7 @@ public class LlmCall {
                     return new Streamed(turn, null);
                 } catch (Exception e) {
                     long elapsedMs = elapsedMs(startedAt);
-                    if (turn.started()) {
+                    if (turn.hasAnswer()) {
                         log.warn("LLM stream broke after {} ms ({}) — keeping the partial turn: {}",
                                 elapsedMs, turn.summary(), Failures.detail(e));
                         return new Streamed(turn, LlmResponseIncomplete.Reason.BROKEN);

@@ -190,6 +190,27 @@ class StreamAssemblerTest {
     }
 
     @Test
+    @DisplayName("«есть ответ» — текст или тул-вызов; одно рассуждение ответом не считается")
+    void answerPartsAreTextOrToolCalls() {
+        StreamAssembler reasoningOnly = new StreamAssembler(mapper);
+        reasoningOnly.accept(chunk(thought("думаю"), null));
+        assertTrue(reasoningOnly.started());
+        assertFalse(reasoningOnly.hasAnswer(), "рассуждение без текста и вызовов — не ответ");
+
+        StreamAssembler withText = new StreamAssembler(mapper);
+        withText.accept(chunk(text("п"), null));
+        assertTrue(withText.hasAnswer());
+
+        StreamAssembler withCall = new StreamAssembler(mapper);
+        AssistantMessage call = AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call_0", "function", "time_now", "{}")))
+                .build();
+        withCall.accept(chunk(call, "tool_calls"));
+        assertTrue(withCall.hasAnswer());
+    }
+
+    @Test
     @DisplayName("«принёс что-то» — то, что сбрасывает бюджет: пустая дельта и повтор рассуждения не считаются")
     void tellsACarryingChunkFromAnEmptyOne() {
         StreamAssembler assembler = new StreamAssembler(mapper);
