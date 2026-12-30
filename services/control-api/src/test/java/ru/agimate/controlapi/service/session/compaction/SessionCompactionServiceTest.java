@@ -8,6 +8,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.agimate.controlapi.config.ContextProperties;
 import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
@@ -76,12 +77,15 @@ class SessionCompactionServiceTest {
     @Mock private UsageMeter usageMeter;
     @Mock private SessionCompactionWriter writer;
 
+    private final ContextProperties contextProperties = new ContextProperties();
+
     private SessionCompactionService service;
 
     @BeforeEach
     void setUp() {
         service = new SessionCompactionService(sessionRepository, runRepository, turnRepository, usageLogRepository,
-                providerModelRepository, modelDefaultsRepository, credentialsResolver, http, usageMeter, writer);
+                providerModelRepository, modelDefaultsRepository, credentialsResolver, http, usageMeter, writer,
+                contextProperties);
     }
 
     private static AgentSession session(SessionTitleSource source) {
@@ -97,6 +101,11 @@ class SessionCompactionServiceTest {
 
     /** The run's first call took {@code tokens} of a 100k window. */
     private void firstCall(UUID runId, int tokens) {
+        firstCall(runId, tokens, 100_000);
+    }
+
+    /** The run's first call took {@code tokens} of a {@code window}-token model. */
+    private void firstCall(UUID runId, int tokens, int window) {
         AgentRun run = AgentRun.builder().id(runId).build();
         run.setCreatedAt(T0);
         when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -107,7 +116,7 @@ class SessionCompactionServiceTest {
         when(usageLogRepository.findByCallId("call-1")).thenReturn(Optional.of(UsageLog.builder()
                 .providerId(PROVIDER_ID).model("m").inputTokens(tokens).build()));
         when(providerModelRepository.findByLlmProviderIdAndModel(PROVIDER_ID, "m"))
-                .thenReturn(Optional.of(LlmProviderModel.builder().contextWindow(100_000).build()));
+                .thenReturn(Optional.of(LlmProviderModel.builder().contextWindow(window).build()));
     }
 
     private void routineAnswers(String content) {
@@ -210,6 +219,24 @@ class SessionCompactionServiceTest {
         void noSummaryUnderThreshold() {
             UUID runId = UUID.randomUUID();
             firstCall(runId, 80_000);
+
+            assertEquals(Set.of(), service.due(session(SessionTitleSource.GENERATED), runId));
+        }
+
+        @Test
+        @DisplayName("окно 1M режется эффективным потолком 256k: 250k уже выше порога")
+        void summaryAgainstEffectiveWindowCap() {
+            UUID runId = UUID.randomUUID();
+            firstCall(runId, 250_000, 1_048_576);
+
+            assertEquals(Set.of(Work.SUMMARY), service.due(session(SessionTitleSource.GENERATED), runId));
+        }
+
+        @Test
+        @DisplayName("200k в окне 1M — ниже эффективного порога 256k, сводки ещё нет")
+        void noSummaryUnderEffectiveWindowCap() {
+            UUID runId = UUID.randomUUID();
+            firstCall(runId, 200_000, 1_048_576);
 
             assertEquals(Set.of(), service.due(session(SessionTitleSource.GENERATED), runId));
         }

@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import ru.agimate.common.util.JsonUtils;
+import ru.agimate.controlapi.config.ContextProperties;
 import ru.agimate.controlapi.database.entities.AgentRun;
 import ru.agimate.controlapi.database.entities.AgentRunTurn;
 import ru.agimate.controlapi.database.entities.AgentSession;
@@ -124,6 +125,7 @@ public class SessionCompactionService {
     private final ChatCompletionsHttp http;
     private final UsageMeter usageMeter;
     private final SessionCompactionWriter writer;
+    private final ContextProperties contextProperties;
 
     /**
      * What the session needs now that {@code runId} has finished. Only a conversation with a person
@@ -239,14 +241,18 @@ public class SessionCompactionService {
         return RunHistoryAssembler.sinceAnchor(newestFirst, summary).size() >= SUMMARY_TRIGGER_RUNS;
     }
 
-    /** The window of the model that answered: the provider's registry row, then the shared defaults. */
+    /**
+     * The effective window of the model that answered: the provider's registry row, then the shared
+     * defaults, capped by {@link ContextProperties} so a 1M-token window compacts around 256k.
+     */
     private Integer contextWindow(UsageLog call) {
-        return providerModelRepository.findByLlmProviderIdAndModel(call.getProviderId(), call.getModel())
+        Integer raw = providerModelRepository.findByLlmProviderIdAndModel(call.getProviderId(), call.getModel())
                 .map(LlmProviderModel::getContextWindow)
                 .or(() -> modelDefaultsRepository.findByModelIn(List.of(call.getModel())).stream()
                         .findFirst()
                         .map(LlmModelDefaults::getContextWindow))
                 .orElse(null);
+        return contextProperties.effectiveWindow(raw);
     }
 
     // ===== What is retold =====
