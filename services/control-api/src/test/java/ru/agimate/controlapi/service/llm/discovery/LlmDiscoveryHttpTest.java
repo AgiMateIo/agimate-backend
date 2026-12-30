@@ -55,6 +55,32 @@ class LlmDiscoveryHttpTest {
     }
 
     @Test
+    @DisplayName("DeepSeek-стиль: корневые context_window, max_output_tokens и модальности")
+    void parsesDeepSeekEntry() throws Exception {
+        String json = """
+            { "data": [ {
+                "id": "deepseek-flash",
+                "name": "DeepSeek-V4.1-Flash",
+                "object": "model",
+                "owned_by": "deepseek",
+                "context_window": 1048576,
+                "max_output_tokens": 393216,
+                "input_modalities": ["text", "image"],
+                "output_modalities": ["text"]
+            } ] }""";
+
+        LlmModelInfo m = LlmDiscoveryHttp.extractModels(response(json), "data", "id", "name").get(0);
+
+        assertEquals("deepseek-flash", m.id());
+        assertEquals("DeepSeek-V4.1-Flash", m.displayName());
+        assertEquals(1048576, m.contextWindow());
+        assertEquals(393216, m.maxOutputTokens());
+        assertEquals(List.of("text", "image"), m.inputModalities());
+        assertEquals(List.of("text"), m.outputModalities());
+        assertNull(m.supportedParameters());
+    }
+
+    @Test
     @DisplayName("голый id без метаданных (OpenAI-стиль) → всё null, кроме id")
     void parsesBareEntry() throws Exception {
         List<LlmModelInfo> models = LlmDiscoveryHttp.extractModels(

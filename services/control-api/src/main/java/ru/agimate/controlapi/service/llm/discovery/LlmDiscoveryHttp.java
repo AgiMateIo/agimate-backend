@@ -79,20 +79,34 @@ public class LlmDiscoveryHttp {
         }
         Map<?, ?> arch = entry.get("architecture") instanceof Map<?, ?> a ? a : Map.of();
         return new LlmModelInfo(idStr, displayName,
-                intOrNull(entry.get("context_length")),
+                contextWindow(entry),
                 maxOutputTokens(entry),
-                stringListOrNull(arch.get("input_modalities")),
-                stringListOrNull(arch.get("output_modalities")),
+                modalities(arch, entry, "input_modalities"),
+                modalities(arch, entry, "output_modalities"),
                 stringListOrNull(entry.get("supported_parameters")),
                 rawMetadata(entry));
     }
 
-    /** {@code top_provider.max_completion_tokens} (OpenRouter), falling back to the root key (Polza). */
+    /** OpenRouter puts the window in {@code context_length}, DeepSeek's own API in {@code context_window}. */
+    private static Integer contextWindow(Map<?, ?> entry) {
+        Integer length = intOrNull(entry.get("context_length"));
+        return length != null ? length : intOrNull(entry.get("context_window"));
+    }
+
+    /** {@code top_provider.max_completion_tokens} (OpenRouter), then root {@code max_completion_tokens}
+     * (Polza) and {@code max_output_tokens} (DeepSeek's own API). */
     private static Integer maxOutputTokens(Map<?, ?> entry) {
         if (entry.get("top_provider") instanceof Map<?, ?> tp && tp.get("max_completion_tokens") != null) {
             return intOrNull(tp.get("max_completion_tokens"));
         }
-        return intOrNull(entry.get("max_completion_tokens"));
+        Integer root = intOrNull(entry.get("max_completion_tokens"));
+        return root != null ? root : intOrNull(entry.get("max_output_tokens"));
+    }
+
+    /** OpenRouter nests modalities under {@code architecture}; DeepSeek's own API returns them at the root. */
+    private static List<String> modalities(Map<?, ?> arch, Map<?, ?> entry, String key) {
+        List<String> nested = stringListOrNull(arch.get(key));
+        return nested != null ? nested : stringListOrNull(entry.get(key));
     }
 
     /** The raw entry as-is — keep everything the provider returned, for a future backfill. */

@@ -51,11 +51,11 @@ public class LlmProviderModel extends BaseEntity {
     @Column(name = "display_name", columnDefinition = "TEXT")
     private String displayName;
 
-    /** Context in tokens ({@code context_length} from /models, when the provider reports it). */
+    /** Context in tokens ({@code context_length} or {@code context_window} from /models, when reported). */
     @Column(name = "context_window")
     private Integer contextWindow;
 
-    /** Ceiling on response tokens ({@code top_provider.max_completion_tokens}), when the provider reports it. */
+    /** Ceiling on response tokens ({@code top_provider.max_completion_tokens} / {@code max_output_tokens}), when reported. */
     @Column(name = "max_output_tokens")
     private Integer maxOutputTokens;
 
