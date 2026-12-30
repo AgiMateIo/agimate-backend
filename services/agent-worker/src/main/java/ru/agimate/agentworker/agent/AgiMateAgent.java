@@ -91,6 +91,12 @@ public class AgiMateAgent {
     /** Synthetic result for a call stopped before it was made. */
     private static final String CANCELLED_RESULT_JSON = "{\"error\":\"cancelled by the user\"}";
 
+    /**
+     * Rough chars-per-token for tool output and for the usage-less fallback estimate: provider
+     * usage stays authoritative, this only fills the gap between calls and the no-usage case.
+     */
+    private static final int CHARS_PER_TOKEN = 3;
+
     private final LlmCaller llmCaller;
     private final ToolDispatcher toolDispatcher;
     private final Supplier<List<ToolDef>> toolDefs;
@@ -140,7 +146,12 @@ public class AgiMateAgent {
         AgentChatMessage injectedWrapUp = null;
         // Collected as we go rather than scanned off `messages`, which opens with earlier runs' history.
         LinkedHashSet<String> executed = new LinkedHashSet<>();
+        // Budget state: the previous call's exact prompt/completion, plus the chars of tool results
+        // appended after it — together an estimate of the next request before it is sent.
         Integer lastPromptTokens = null;
+        int lastCompletionTokens = 0;
+        long toolCharsAfterCall = 0;
+        boolean reask = false;
         while (turnBudget.next()) {
             // The seam: the message list is whole here, so the run can be left loadable. Cancellation
             // goes first — a stop must not absorb new work on its way out.
@@ -167,15 +178,29 @@ public class AgiMateAgent {
                 injectedWrapUp = AgentChatMessage.user(wrapUpNotice);
                 messages.add(injectedWrapUp);
             }
-            compactIfNeeded(messages, lastPromptTokens, turn);
+            List<ToolDef> tools = turnBudget.toolless() ? List.of() : toolDefs.get();
+            if (reask) {
+                reask = false;
+            } else {
+                compactIfNeeded(messages,
+                        estimateNextPrompt(messages, tools, lastPromptTokens, lastCompletionTokens,
+                                toolCharsAfterCall),
+                        turn);
+            }
             log.info("turn {}/{}: requesting LLM{}", turn, turnBudget.max(), turnBudget.toolless() ? " (tool-less final)" : "");
-            LlmReply reply = llmCaller.call(messages, turnBudget.toolless() ? List.of() : toolDefs.get());
+            LlmReply reply = llmCaller.call(messages, tools);
             // Before any decision: a truncated call has already spent its tokens while the turn is
             // about to break off.
             notifyUsage(reply.usage());
-            if (reply.usage() != null) {
-                lastPromptTokens = reply.usage().promptTokens();
+            LlmUsage usage = reply.usage();
+            if (usage != null && usage.promptTokens() > 0) {
+                lastPromptTokens = usage.promptTokens();
+                lastCompletionTokens = Math.max(0, usage.completionTokens());
+            } else {
+                lastPromptTokens = null;
+                lastCompletionTokens = 0;
             }
+            toolCharsAfterCall = 0;
             if (reply.incompleteReason() != null) {
                 throw new LlmResponseIncomplete(reply.incompleteReason());
             }
@@ -196,6 +221,7 @@ public class AgiMateAgent {
                     // that produced it — that is the hypothesis: a provider hiccup a re-roll clears.
                     // Keeping the turn is not an option either, strict gateways reject empty content.
                     messages.remove(messages.size() - 1);
+                    reask = true;
                 }
                 case ANSWER -> {
                     String answer = text(assistant);
@@ -215,10 +241,10 @@ public class AgiMateAgent {
                     // The cheapest place to stop: decided, but nothing sent yet — later it is irreversible.
                     if (recorder.cancelRequested()) {
                         log.info("turn {}: cancelled — {} call(s) not made", turn, assistant.toolCalls().size());
-                        recordResults(messages, cancelledResults(assistant.toolCalls()));
+                        toolCharsAfterCall += recordResults(messages, cancelledResults(assistant.toolCalls()));
                         throw new RunCancelled(List.copyOf(executed));
                     }
-                    dispatchTools(messages, assistant, executed, turn);
+                    toolCharsAfterCall += dispatchTools(messages, assistant, executed, turn);
                 }
             }
         }
@@ -230,35 +256,75 @@ public class AgiMateAgent {
      * the names that actually returned — the receipt a stop reports. Non-terminal by construction: a
      * failed call comes back as a failed result, so the loop, not this method, decides what ends a run.
      */
-    private void dispatchTools(List<AgentChatMessage> messages, AgentChatMessage assistant,
+    private long dispatchTools(List<AgentChatMessage> messages, AgentChatMessage assistant,
                                Set<String> executed, int turn) {
         log.info("turn {}: dispatching {} tool call(s): {}", turn, assistant.toolCalls().size(),
                 assistant.toolCalls().stream().map(AgentChatMessage.ToolCall::name).toList());
         List<AgentChatMessage.ToolResult> results = toolDispatcher.dispatchAll(assistant.toolCalls());
-        recordResults(messages, results);
+        long chars = recordResults(messages, results);
         for (AgentChatMessage.ToolResult result : results) {
             if (!result.failed() && result.name() != null) {
                 executed.add(result.name());
             }
         }
+        return chars;
     }
 
     /**
-     * Microcompaction before a call: the provider's own prompt count of the previous call is the
-     * exact size of the context (system prompt, history, tool schemas and messages), so no tokenizer
-     * is needed. Above the budget, old tool outputs are replaced with a placeholder — newer turns
-     * and disclosed material stay. Replay-safe: the previous reply's usage comes from the step
-     * checkpoint.
+     * Microcompaction before a call, against an estimate of the request about to be sent — not the
+     * previous prompt: between the two calls the previous completion and new tool outputs were
+     * appended, and checking only the old prompt would send one oversized request first. Above the
+     * budget, old tool outputs are replaced with a placeholder — newer turns and disclosed material
+     * stay. Replay-safe: the previous reply's usage comes from the step checkpoint.
      */
-    private void compactIfNeeded(List<AgentChatMessage> messages, Integer lastPromptTokens, int turn) {
-        if (microcompactAtTokens <= 0 || lastPromptTokens == null || lastPromptTokens <= microcompactAtTokens) {
+    private void compactIfNeeded(List<AgentChatMessage> messages, int estimatedPromptTokens, int turn) {
+        if (microcompactAtTokens <= 0 || estimatedPromptTokens <= microcompactAtTokens) {
             return;
         }
         int cleared = ToolResultCompactor.clearOlder(messages, keepToolTurns);
         if (cleared > 0) {
-            log.info("turn {}: cleared {} old tool result(s) — previous prompt was {} tokens (budget {})",
-                    turn, cleared, lastPromptTokens, microcompactAtTokens);
+            log.info("turn {}: cleared {} old tool result(s) — estimated next prompt {} tokens (budget {})",
+                    turn, cleared, estimatedPromptTokens, microcompactAtTokens);
         }
+    }
+
+    /**
+     * Prompt tokens of the next request: the previous provider-reported prompt plus its completion
+     * (the assistant turn appended next) and an estimate of the tool outputs added since. When usage
+     * is missing (a gateway that omits it, or prompt_tokens = 0) the messages and tool schemas are
+     * estimated by characters instead, so the budget degrades rather than disappears.
+     */
+    private static int estimateNextPrompt(List<AgentChatMessage> messages, List<ToolDef> tools,
+                                          Integer lastPromptTokens, int lastCompletionTokens,
+                                          long toolCharsAfterCall) {
+        if (lastPromptTokens != null) {
+            long tokens = (long) lastPromptTokens + lastCompletionTokens
+                    + (toolCharsAfterCall + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
+            return (int) Math.min(Integer.MAX_VALUE, tokens);
+        }
+        long chars = 0;
+        for (ToolDef tool : tools) {
+            chars += length(tool.name()) + length(tool.description()) + length(tool.parametersJsonSchema());
+        }
+        for (AgentChatMessage message : messages) {
+            chars += charsOf(message);
+        }
+        return (int) Math.min(Integer.MAX_VALUE, (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN);
+    }
+
+    private static long charsOf(AgentChatMessage message) {
+        long chars = length(message.text()) + length(message.reasoning());
+        for (AgentChatMessage.ToolCall call : message.toolCalls()) {
+            chars += length(call.name()) + length(call.argumentsJson());
+        }
+        for (AgentChatMessage.ToolResult result : message.toolResults()) {
+            chars += length(result.name()) + length(result.contentJson());
+        }
+        return chars;
+    }
+
+    private static int length(String value) {
+        return value == null ? 0 : value.length();
     }
 
     /**
@@ -330,10 +396,15 @@ public class AgiMateAgent {
         };
     }
 
-    private void recordResults(List<AgentChatMessage> messages, List<AgentChatMessage.ToolResult> results) {
+    private long recordResults(List<AgentChatMessage> messages, List<AgentChatMessage.ToolResult> results) {
         AgentChatMessage toolMsg = AgentChatMessage.toolResults(results);
         messages.add(toolMsg);
         notify(List.of(toolMsg), null);
+        long chars = 0;
+        for (AgentChatMessage.ToolResult result : results) {
+            chars += length(result.contentJson());
+        }
+        return chars;
     }
 
     /** Answers every call without making it: a {@code tool_use} with no {@code tool_result} is rejected next run. */

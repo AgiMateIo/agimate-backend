@@ -679,11 +679,23 @@ class AgiMateAgentTest {
     }
 
     private static AgiMateAgent.LlmReply toolTurn(String callId, int promptTokens) {
+        return toolTurn(callId, promptTokens, 10);
+    }
+
+    private static AgiMateAgent.LlmReply toolTurn(String callId, int promptTokens, int completionTokens) {
         return new AgiMateAgent.LlmReply(
                 AgentChatMessage.assistant("", null,
                         List.of(new AgentChatMessage.ToolCall("id-" + callId, "tool", "{}"))),
-                null, new LlmUsage(callId, "p", "m", promptTokens, 10, 0, 0), null,
+                null, new LlmUsage(callId, "p", "m", promptTokens, completionTokens, 0, 0), null,
                 AgiMateAgent.Completion.TOOL_CALLS);
+    }
+
+    private static AgiMateAgent.LlmReply toolTurnWithoutUsage(String callId, int promptTokens) {
+        LlmUsage usage = promptTokens < 0 ? null : new LlmUsage(callId, "p", "m", promptTokens, 0, 0, 0);
+        return new AgiMateAgent.LlmReply(
+                AgentChatMessage.assistant("", null,
+                        List.of(new AgentChatMessage.ToolCall("id-" + callId, "tool", "{}"))),
+                null, usage, null, AgiMateAgent.Completion.TOOL_CALLS);
     }
 
     private static AgiMateAgent.LlmReply finalReply(int promptTokens) {
@@ -693,8 +705,148 @@ class AgiMateAgentTest {
                 AgiMateAgent.Completion.STOP);
     }
 
+    private static AgiMateAgent.LlmReply emptyReply(int promptTokens) {
+        return new AgiMateAgent.LlmReply(
+                AgentChatMessage.assistant("", null, List.of()),
+                null, new LlmUsage("empty", "p", "m", promptTokens, 0, 0, 0), null,
+                AgiMateAgent.Completion.STOP);
+    }
+
     private static String bigOutput() {
         return "{\"data\":\"" + "x".repeat(500) + "\"}";
+    }
+
+    private static List<AgentChatMessage> toolMessages(List<AgentChatMessage> messages) {
+        return messages.stream().filter(m -> m.role() == AgentChatMessage.Role.TOOL).toList();
+    }
+
+    private static void assertClearedFirstKeptSecond(List<List<AgentChatMessage>> requests) {
+        List<AgentChatMessage> tools = toolMessages(requests.get(2));
+        assertEquals(2, tools.size());
+        assertEquals(ToolResultCompactor.CLEARED_JSON, tools.get(0).toolResults().get(0).contentJson());
+        assertEquals(bigOutput(), tools.get(1).toolResults().get(0).contentJson());
+    }
+
+    @Test
+    @DisplayName("оценка следующего запроса включает completion прошлого ответа")
+    void estimateIncludesCompletionTokens() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            int n = turn.incrementAndGet();
+            return n <= 2 ? toolTurn("c" + n, 60, 50) : finalReply(60);
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        // Без completion оценка ~233 (60 + 500/3), с ним ~283 — порог 260 различает эти случаи.
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 260, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        assertClearedFirstKeptSecond(requests);
+    }
+
+    @Test
+    @DisplayName("оценка следующего запроса включает новые выводы тулов")
+    void estimateIncludesNewToolOutput() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            int n = turn.incrementAndGet();
+            return n <= 2 ? toolTurn("c" + n, 60, 0) : finalReply(60);
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 100, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        assertClearedFirstKeptSecond(requests);
+    }
+
+    @Test
+    @DisplayName("без usage воркер оценивает запрос по символам и всё равно чистит старые выводы")
+    void missingUsageFallsBackToCharEstimate() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            int n = turn.incrementAndGet();
+            return n <= 2 ? toolTurnWithoutUsage("c" + n, -1) : finalReply(60);
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 100, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        assertClearedFirstKeptSecond(requests);
+    }
+
+    @Test
+    @DisplayName("нулевой promptTokens не обнуляет учёт бюджета")
+    void zeroPromptTokensDoesNotDisableBudget() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            int n = turn.incrementAndGet();
+            return n <= 2 ? toolTurnWithoutUsage("c" + n, 0) : finalReply(60);
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 100, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        assertClearedFirstKeptSecond(requests);
+    }
+
+    @Test
+    @DisplayName("переспрос пустого ответа идёт тем же запросом — без микрокомпакции")
+    void emptyRetrySkipsCompaction() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            return switch (turn.incrementAndGet()) {
+                case 1 -> toolTurn("c1", 50, 0);
+                case 2 -> toolTurn("c2", 50, 0);
+                case 3 -> emptyReply(1500);
+                default -> finalReply(60);
+            };
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 1000, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        List<AgentChatMessage> tools = toolMessages(requests.get(3));
+        assertEquals(2, tools.size());
+        assertTrue(tools.stream().allMatch(m -> m.toolResults().get(0).contentJson().equals(bigOutput())));
+    }
+
+    @Test
+    @DisplayName("нулевой бюджет микрокомпакции оставляет выводы тулов как есть")
+    void disabledBudgetLeavesToolResultsAlone() {
+        List<List<AgentChatMessage>> requests = new ArrayList<>();
+        AtomicInteger turn = new AtomicInteger();
+        AgiMateAgent.LlmCaller llm = (msgs, defs) -> {
+            requests.add(List.copyOf(msgs));
+            int n = turn.incrementAndGet();
+            return n <= 2 ? toolTurn("c" + n, 150) : finalReply(150);
+        };
+        AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
+                calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 0, 1);
+
+        assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
+
+        assertTrue(toolMessages(requests.get(2)).stream()
+                .allMatch(m -> m.toolResults().get(0).contentJson().equals(bigOutput())));
     }
 
     @Test
@@ -722,7 +874,7 @@ class AgiMateAgentTest {
     }
 
     @Test
-    @DisplayName("микрокомпакция молчит, пока прошлый запрос ниже бюджета")
+    @DisplayName("микрокомпакция молчит, пока оценка следующего запроса ниже бюджета")
     void keepsToolResultsUnderBudget() {
         List<List<AgentChatMessage>> requests = new ArrayList<>();
         AtomicInteger turn = new AtomicInteger();
@@ -733,7 +885,8 @@ class AgiMateAgentTest {
         };
         AgiMateAgent.ToolDispatcher dispatcher = calls -> List.of(new AgentChatMessage.ToolResult(
                 calls.get(0).id(), calls.get(0).name(), bigOutput(), false));
-        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 100, 1);
+        // Оценка следующего запроса ~50 + 10 + 500/3 ≈ 227, бюджет 1000 — чистить нечего.
+        AgiMateAgent agent = new AgiMateAgent(llm, dispatcher, List::of, 10, WRAP_UP, RunRecorder.NOOP, 1000, 1);
 
         assertEquals("готово", agent.run(new ArrayList<>(List.of(AgentChatMessage.user("hi")))));
 

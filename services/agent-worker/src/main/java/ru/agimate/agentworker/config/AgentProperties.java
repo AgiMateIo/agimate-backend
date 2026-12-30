@@ -89,16 +89,17 @@ public class AgentProperties {
 
     /**
      * The run's own context budget. Tool outputs ride in every later call of a run, so a long
-     * run grows linearly unless old ones are cleared; the provider's prompt count of the previous
-     * call is the exact size, no tokenizer needed.
+     * run grows linearly unless old ones are cleared. The estimate of the next request comes from
+     * the previous provider usage (prompt + completion) plus the new tool output; only when usage
+     * is missing is a char-based estimate of messages and tool schemas used.
      */
     @Getter
     @Setter
     public static class Context {
         /**
-         * Prompt tokens of the previous call above which old tool results are replaced with a
-         * placeholder before the next call. Default sits below common windows with room for the
-         * output cap; zero or less disables microcompaction.
+         * Estimated prompt tokens of the next request above which old tool results are replaced with
+         * a placeholder before the call. Default sits below common windows with room for the output
+         * cap; zero or less disables microcompaction.
          */
         private int microcompactAtTokens = 80_000;
         /** How many newest tool-result turns stay verbatim when older ones are cleared. */
