@@ -35,8 +35,12 @@ class SessionTranscript {
             if (block.isEmpty()) {
                 continue;
             }
-            if (spent + block.length() > budgetChars && !kept.isEmpty()) {
-                kept.add(OMITTED);
+            if (spent + block.length() > budgetChars) {
+                if (kept.isEmpty()) {
+                    kept.add(tailWithin(block, budgetChars));
+                } else {
+                    kept.add(OMITTED);
+                }
                 break;
             }
             spent += block.length();
@@ -50,6 +54,30 @@ class SessionTranscript {
             text.append(kept.get(i));
         }
         return text.toString();
+    }
+
+    /**
+     * The newest run alone can exceed the budget, and keeping it whole made the budget a fiction —
+     * a tool-heavy run pulled in a hundred kilobytes and the title job paid tens of thousands of
+     * tokens for it. Keep the end of the block: the summary needs what came last.
+     */
+    private static String tailWithin(String block, int budgetChars) {
+        String head = OMITTED + "\n";
+        int room = budgetChars - head.length();
+        if (room <= 0) {
+            return OMITTED;
+        }
+        int start = Math.max(0, block.length() - room);
+        if (start > 0) {
+            if (Character.isLowSurrogate(block.charAt(start))) {
+                start++;
+            }
+            int newline = block.indexOf('\n', start);
+            if (newline >= 0 && newline + 1 < block.length()) {
+                start = newline + 1;
+            }
+        }
+        return head + block.substring(start);
     }
 
     static String renderRun(List<AgentRunTurn> turns) {

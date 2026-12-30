@@ -54,4 +54,18 @@ class SessionTranscriptTest {
         assertTrue(text.endsWith("User: свежее"), text);
         assertFalse(text.contains("старое"), text);
     }
+
+    @Test
+    @DisplayName("самый свежий ран больше бюджета — берём хвост, а не блок целиком")
+    void capsTheNewestBlockToo() {
+        List<List<AgentRunTurn>> runs = List.of(List.of(
+                turn(AgentTurnRole.USER, "x".repeat(300)),
+                turn(AgentTurnRole.ASSISTANT, "финал")));
+
+        String text = SessionTranscript.render(runs, 80);
+
+        assertTrue(text.length() <= 80, () -> "бюджет превышен: " + text.length());
+        assertTrue(text.startsWith(SessionTranscript.OMITTED), text);
+        assertTrue(text.endsWith("Agent: финал"), text);
+    }
 }
